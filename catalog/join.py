@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+"""join.py — Inner-join two fetched catalog datasets on their shared key and compute
+correlation statistics with robustness checks.
+
+This is the engine for the 'relate' beat of a story AND the integrity layer: it never
+estimates a statistic by eye — every number comes from the actual joined rows.
+
+Importable API (other agents reuse this):
+
+    from catalog.join import inner_join
+
+    result = inner_join(
+        id_a, id_b,                 # catalog dataset ids (must be fetched: data/<id>.csv exists)
+        on=None,                    # list[str] join keys; default = auto (shared key cols)
+        value_a=None, value_b=None, # value column to take from each side; default = first value col
+        data_dir=None,              # override catalog/data
+    )
+
+    result is a dict:
+    {
+      "id_a": str, "id_b": str,
+      "on": [str, ...],             # the join keys actually used
+      "value_a": str, "value_b": str,
+      "n": int,                     # number of joined rows used in the stats
+      "rows": [                     # the joined rows (for plotting the scatter)
+          {"<key>": ..., "value_a": float, "value_b": float, "label": str}, ...
+      ],
+      "stats": {
+          "pearson_r": float | None,        # r over all n joined points
+          "n": int,
+          "pearson_r_drop_extreme": float | None,  # r after dropping the single most
+                                                   # influential point (max |z_a*z_b|)
+          "dropped_point": {... } | None,   # the row that was dropped
+          "pearson_r_log": float | None,    # r on log10(a) vs log10(b); None unless
+                                            # BOTH columns are strictly positive
+          "log_applicable": bool,
+      }
+    }
+
+CLI:
+    python3 catalog/join.py <id_a> <id_b> [--on k1,k2] [--value-a col] [--value-b col]
+    -> prints the join keys, n, and r / robustness stats.
+
+Stdlib only.
+"""
+
+import csv
+import json
+import math
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_DATA_DIR = HERE / "data"
+
+# Key columns that identify an entity/period (used for auto join-key detection).
+# Value columns are everything else.
+KEY_COLS = {"iso3", "m49", "fips", "year", "country", "state"}
+# Columns kept on rows but excluded from the auto join-key-of-record:
+#  - country/state are labels whose spelling varies between sources.
+#  - m49 is functionally determined by iso3 (a derived geo alias for choropleths),
+#    so joining on it as well is redundant and would drop rows lacking an m49 map.
+LABEL_COLS = {"country", "state", "m49"}
+
+
+def _read_tidy(eid: str, data_dir: Path):
+    path = data_dir / f"{eid}.csv"
+    if not path.exists():
+        raise FileNotFoundError(
+            f"{path} not found — fetch it first: python3 catalog/fetch.py {eid}"
+        )
+    with open(path, newline="", encoding="utf-8") as f:
+        reader = csv.DictReader(f)
+        headers = reader.fieldnames or []
+        rows = list(reader)
+    return headers, rows
+
+
+def _value_columns(headers):
+    return [h for h in headers if h not in KEY_COLS]
+
+
+def _join_keys(headers_a, headers_b):
+    """Shared identifier columns, excluding label-only columns. Prefer a geo+period
+    key (iso3+year or fips+year) when present."""
+    shared = [h for h in headers_a if h in headers_b and h in KEY_COLS]
+    # Drop label columns from the key-of-record (country/state names differ in spelling)
+    keyset = [h for h in shared if h not in LABEL_COLS]
+    if not keyset:
+        raise ValueError(
+            f"No shared join key. A columns: {headers_a}; B columns: {headers_b}. "
+            "These datasets are not joinable on a common key."
+        )
+    # Stable preferred order
+    order = {"iso3": 0, "fips": 1, "year": 2, "m49": 3}
+    keyset.sort(key=lambda k: order.get(k, 99))
+    return keyset
+
+
+def _pearson(xs, ys):
+    n = len(xs)
+    if n < 3:
+        return None
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    sx = math.sqrt(sum((x - mx) ** 2 for x in xs))
+    sy = math.sqrt(sum((y - my) ** 2 for y in ys))
+    if sx == 0 or sy == 0:
+        return None
+    cov = sum((x - mx) * (y - my) for x, y in zip(xs, ys))
+    return cov / (sx * sy)
+
+
+def _most_influential_index(xs, ys):
+    """Index of the point with the largest |z_x * z_y| (a leverage-on-correlation
+    heuristic): dropping it tests whether r hinges on one extreme observation."""
+    n = len(xs)
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    sx = math.sqrt(sum((x - mx) ** 2 for x in xs) / n) or 1.0
+    sy = math.sqrt(sum((y - my) ** 2 for y in ys) / n) or 1.0
+    influence = [abs(((x - mx) / sx) * ((y - my) / sy)) for x, y in zip(xs, ys)]
+    return max(range(n), key=lambda i: influence[i])
+
+
+def inner_join(id_a, id_b, on=None, value_a=None, value_b=None, data_dir=None):
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    headers_a, rows_a = _read_tidy(id_a, data_dir)
+    headers_b, rows_b = _read_tidy(id_b, data_dir)
+
+    keys = on if on else _join_keys(headers_a, headers_b)
+    for k in keys:
+        if k not in headers_a or k not in headers_b:
+            raise ValueError(f"join key {k!r} missing from one side")
+
+    val_a = value_a or (_value_columns(headers_a) or [None])[0]
+    val_b = value_b or (_value_columns(headers_b) or [None])[0]
+    if val_a is None or val_b is None:
+        raise ValueError("could not determine a value column on one side")
+
+    def key_tuple(row):
+        return tuple(row[k] for k in keys)
+
+    # Index B by key (last write wins; tidy catalog data is unique per key).
+    b_index = {}
+    for r in rows_b:
+        try:
+            b_index[key_tuple(r)] = float(r[val_b])
+        except (ValueError, TypeError):
+            continue
+
+    label_col = next((c for c in ("country", "state") if c in headers_a), None)
+
+    joined = []
+    for r in rows_a:
+        kt = key_tuple(r)
+        if kt not in b_index:
+            continue
+        try:
+            a_val = float(r[val_a])
+        except (ValueError, TypeError):
+            continue
+        b_val = b_index[kt]
+        row = {k: r[k] for k in keys}
+        row["value_a"] = a_val
+        row["value_b"] = b_val
+        row["label"] = r.get(label_col, "") if label_col else ""
+        joined.append(row)
+
+    xs = [j["value_a"] for j in joined]
+    ys = [j["value_b"] for j in joined]
+    n = len(joined)
+
+    pearson_r = _pearson(xs, ys)
+
+    # Robustness 1: drop the single most influential point.
+    r_drop = None
+    dropped = None
+    if n >= 4:
+        idx = _most_influential_index(xs, ys)
+        dropped = joined[idx]
+        xs2 = xs[:idx] + xs[idx + 1:]
+        ys2 = ys[:idx] + ys[idx + 1:]
+        r_drop = _pearson(xs2, ys2)
+
+    # Robustness 2: log-log correlation when both axes are strictly positive.
+    log_applicable = all(x > 0 for x in xs) and all(y > 0 for y in ys) and n >= 3
+    r_log = None
+    if log_applicable:
+        r_log = _pearson([math.log10(x) for x in xs], [math.log10(y) for y in ys])
+
+    return {
+        "id_a": id_a,
+        "id_b": id_b,
+        "on": keys,
+        "value_a": val_a,
+        "value_b": val_b,
+        "n": n,
+        "rows": joined,
+        "stats": {
+            "pearson_r": pearson_r,
+            "n": n,
+            "pearson_r_drop_extreme": r_drop,
+            "dropped_point": dropped,
+            "pearson_r_log": r_log,
+            "log_applicable": log_applicable,
+        },
+    }
+
+
+def _fmt(x):
+    return "None" if x is None else f"{x:+.4f}"
+
+
+def main():
+    args = sys.argv[1:]
+    on = value_a = value_b = None
+    pos = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a == "--on":
+            on = args[i + 1].split(","); i += 2
+        elif a == "--value-a":
+            value_a = args[i + 1]; i += 2
+        elif a == "--value-b":
+            value_b = args[i + 1]; i += 2
+        else:
+            pos.append(a); i += 1
+
+    if len(pos) != 2:
+        print("usage: python3 catalog/join.py <id_a> <id_b> "
+              "[--on k1,k2] [--value-a col] [--value-b col]", file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        res = inner_join(pos[0], pos[1], on=on, value_a=value_a, value_b=value_b)
+    except (FileNotFoundError, ValueError) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    s = res["stats"]
+    print(f"join: {res['id_a']}.{res['value_a']}  x  {res['id_b']}.{res['value_b']}")
+    print(f"  on keys:        {res['on']}")
+    print(f"  n (joined):     {res['n']}")
+    print(f"  Pearson r:      {_fmt(s['pearson_r'])}")
+    print(f"  r (drop extreme): {_fmt(s['pearson_r_drop_extreme'])}", end="")
+    if s["dropped_point"]:
+        dp = s["dropped_point"]
+        print(f"   [dropped {dp.get('label') or dp} "
+              f"a={dp['value_a']}, b={dp['value_b']}]")
+    else:
+        print()
+    if s["log_applicable"]:
+        print(f"  r (log-log):    {_fmt(s['pearson_r_log'])}")
+    else:
+        print("  r (log-log):    n/a (a non-positive value on one axis)")
+
+    if s["pearson_r"] is not None:
+        print(f"\n  caption-ready: \"Pearson r = {s['pearson_r']:+.2f}, n = {res['n']}, "
+              f"{res['value_a']} vs {res['value_b']}\"")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,341 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dataviz.local/schema/story.schema.json",
+  "title": "Story",
+  "description": "A complete Story bundle: sourced datasets, Vega-Lite visuals, narrative markdown, and supporting articles.",
+  "$comment": "Out-of-band rules enforced by the Go API (not expressible in JSON Schema): (1) Visual.dataset_id must resolve to a Dataset.id within the same story; (2) every field name referenced in a vega_lite encoding channel (recursively, including layered/faceted/concatenated views) must exist as a column name in the referenced dataset's columns array OR be produced by a vega_lite transform (calculate/fold/aggregate/lookup/window 'as' outputs); (3) slug must be globally unique across all stored stories; (4) if a Dataset has a non-empty derived_from array, every id in it must resolve to another Dataset.id within the same story (and not the dataset itself), and the dataset must carry a non-empty methodology_note describing the derivation. DATA INJECTION (how the renderer wires rows into your spec): the referenced dataset's rows are always exposed to the Vega-Lite spec as a named dataset called 'source' (reference it with { \"data\": { \"name\": \"source\" } }). For ordinary charts you do NOT set `data` at all — the renderer wires the rows to the top-level view and ignores any inline data you provide. For a MAP (a 'geoshape' mark) set top-level `data` to the GEOMETRY (a topojson { \"url\", \"format\": { \"type\": \"topojson\", \"feature\": \"...\" } }); the renderer leaves that geometry intact and you pull your sourced values onto it with a lookup transform whose from.data is { \"name\": \"source\" } (its from.fields are treated as valid encoding targets by rule 2). PRESENTATION FIELDS (all OPTIONAL, all BACKWARD-COMPATIBLE — stories without them validate exactly as before): the top-level `finding`/`expectation` strings, and per-Visual `callout`, `annotations`, and `stats`, add declarative legibility on top of the chart. RULE (5) — ANNOTATION LITERAL-VALUE EXEMPTION: Visual.annotations are NOT part of vega_lite.encoding and their x/y/value/start/end carry LITERAL data-space coordinates (numbers or strings), NOT dataset column references. The renderer composes them as extra Vega layers. The Go validator therefore does NOT run annotation contents through the rule-(2) column-name check; it validates them STRUCTURALLY only: each annotation's `type` must be one of {point, x-threshold, y-threshold, x-band, y-band}, and the keys required for that type must be present (point: x,y,text; x-threshold/y-threshold: value; x-band/y-band: start,end). RULE (6) — STATS HONESTY BADGE: Visual.stats is a descriptive-statistics badge (curiosity, not causation); the validator bounds-checks `pearson_r` to [-1,1] and requires `n` (when present) to be a positive integer. It asserts nothing about causation — captions/stats remain descriptive only.",
+
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["slug", "title", "dek", "topic_tags", "status", "published_at", "datasets", "visuals", "articles"],
+
+  "properties": {
+    "slug": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$",
+      "description": "URL-safe unique identifier for the story."
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Display headline of the story."
+    },
+    "dek": {
+      "type": "string",
+      "minLength": 1,
+      "description": "One-sentence subhead summarising the story."
+    },
+    "finding": {
+      "type": "string",
+      "minLength": 1,
+      "description": "OPTIONAL. The single surprising-but-true claim the story proves, as one factual sentence (the payoff of the arc). No prose paragraphs, no causation — a number-anchored fact the visuals support. Powers an expectation->reveal UI when paired with `expectation`."
+    },
+    "expectation": {
+      "type": "string",
+      "minLength": 1,
+      "description": "OPTIONAL. The naive prior a smart reader would hold before seeing the data, as one factual sentence — the belief the `finding` overturns. Factual framing only; no prose. Used by the frontend to stage an expectation->reveal contrast."
+    },
+    "topic_tags": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Topic labels used for filtering and discovery."
+    },
+    "status": {
+      "type": "string",
+      "enum": ["draft", "published"],
+      "description": "Publication lifecycle state."
+    },
+    "published_at": {
+      "oneOf": [
+        { "type": "string", "format": "date-time" },
+        { "type": "null" }
+      ],
+      "description": "RFC3339 timestamp when the story was published, or null if still a draft."
+    },
+    "datasets": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/Dataset" },
+      "description": "One or more sourced datasets backing the visuals."
+    },
+    "visuals": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/Visual" },
+      "description": "An ORDERED narrative arc of Vega-Lite visuals (array order = reading order, top to bottom). Schema permits 1+, but a good story is 3-5 beats on one throughline (establish -> decompose -> relate -> land the consequence); each beat should add a new dimension and close, where possible, on a normalized/per-capita figure. The narrative is carried structurally (selection + order + factual captions), never by prose."
+    },
+    "articles": {
+      "type": "array",
+      "minItems": 0,
+      "items": { "$ref": "#/$defs/Article" },
+      "description": "Supporting news or research articles (0 or more; 2-3 recommended)."
+    }
+  },
+
+  "$defs": {
+    "Dataset": {
+      "title": "Dataset",
+      "description": "A sourced dataset with full provenance metadata and the raw rows of data.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "columns", "rows", "source_url", "publisher", "license", "retrieved_at"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier for this dataset, referenced by visuals."
+        },
+        "columns": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Column" },
+          "description": "Schema of the data rows."
+        },
+        "rows": {
+          "type": "array",
+          "items": {},
+          "description": "The actual fetched data rows. Each item should be an object whose keys match the column names."
+        },
+        "source_url": {
+          "type": "string",
+          "format": "uri",
+          "minLength": 1,
+          "description": "Canonical URL of the original data source. REQUIRED and non-empty."
+        },
+        "publisher": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Organisation that published the data. REQUIRED and non-empty."
+        },
+        "license": {
+          "type": "string",
+          "minLength": 1,
+          "description": "SPDX identifier or plain-text license name (e.g. CC BY 4.0). REQUIRED and non-empty."
+        },
+        "retrieved_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC3339 timestamp when the data was fetched. REQUIRED."
+        },
+        "methodology_note": {
+          "type": "string",
+          "description": "Optional note explaining aggregation choices, gaps, or caveats. REQUIRED (non-empty) when derived_from is present, and must describe the join/derivation."
+        },
+        "derived_from": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "Optional. IDs of other datasets in THIS story that this dataset was computed from (e.g. an inner-join of two sourced datasets on a shared key, or a reshape). Each id must resolve to a Dataset.id in the same story and must not be this dataset's own id (enforced by API). Use this to keep cross-dataset comparisons fully traceable: ship the raw sourced inputs AND the derived dataset, with methodology_note describing exactly how the derived rows were produced."
+        }
+      }
+    },
+
+    "Column": {
+      "title": "Column",
+      "description": "Schema descriptor for one column in a dataset.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "type"],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Column name; must match the keys used in each row object."
+        },
+        "type": {
+          "type": "string",
+          "enum": ["number", "string", "date"],
+          "description": "Logical type of the column values."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Optional unit label (e.g. 'GW', 'deaths per 1000', 'USD')."
+        }
+      }
+    },
+
+    "Visual": {
+      "title": "Visual",
+      "description": "A Vega-Lite visualisation that renders data from a referenced dataset.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "dataset_id", "caption", "vega_lite"],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier for this visual."
+        },
+        "dataset_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Must match a Dataset.id in the same story (enforced by API, not JSON Schema)."
+        },
+        "caption": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Accessible caption displayed beneath the chart."
+        },
+        "vega_lite": {
+          "type": "object",
+          "description": "A valid Vega-Lite spec. Encoding field names must match column names in the referenced dataset, or be produced by a transform (enforced by API). Do not hardcode `data` for ordinary charts — the renderer injects the dataset rows (also available as the named dataset 'source'). For a 'geoshape' map, set top-level `data` to the topojson geometry and lookup your values from { \"name\": \"source\" }. See the top-level $comment for the full data-injection contract.",
+          "additionalProperties": true
+        },
+        "callout": {
+          "$ref": "#/$defs/Callout",
+          "description": "OPTIONAL. A big-number key stat displayed alongside this chart (e.g. the single figure the beat lands)."
+        },
+        "annotations": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/Annotation" },
+          "description": "OPTIONAL. Declarative annotations the renderer composes as EXTRA Vega layers (labeled points, reference lines, shaded bands). Their coordinates are LITERAL data-space values, NOT dataset column names, and are therefore EXEMPT from the encoding column-name check (see top-level $comment rule 5). Validated structurally only."
+        },
+        "stats": {
+          "$ref": "#/$defs/Stats",
+          "description": "OPTIONAL. A statistical-honesty badge for relational charts (scatter/bubble): the measured association as a descriptive statistic, never a cause. Lets the frontend render a 'curiosity, not causation' badge."
+        }
+      }
+    },
+
+    "Callout": {
+      "title": "Callout",
+      "description": "A big-number key stat shown with a chart. `value` is a pre-formatted display string (the renderer does not format it), e.g. '3x', '+1.4°C', '186'.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "label"],
+      "properties": {
+        "value": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The headline figure as a ready-to-display string, e.g. '3x', '+1.4°C', '186', '62%'."
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Short phrase naming what the value measures, e.g. 'higher in Sub-Saharan Africa'."
+        },
+        "sublabel": {
+          "type": "string",
+          "minLength": 1,
+          "description": "OPTIONAL. Brief secondary context (units, scope, year)."
+        }
+      }
+    },
+
+    "Annotation": {
+      "title": "Annotation",
+      "description": "A single declarative annotation rendered as an extra Vega layer. Coordinates (x, y, value, start, end) are LITERAL data-space values (number or string matching the chart's scale domain), NOT references to dataset columns — they are exempt from the encoding column-name check. The closed property set per type is enforced by each oneOf branch's additionalProperties:false.",
+      "type": "object",
+      "required": ["type"],
+      "oneOf": [
+        {
+          "title": "PointAnnotation",
+          "description": "A labeled callout pinned at a data coordinate.",
+          "required": ["type", "x", "y", "text"],
+          "properties": {
+            "type": { "const": "point" },
+            "x": { "type": ["number", "string"], "description": "Literal x position in data space." },
+            "y": { "type": ["number", "string"], "description": "Literal y position in data space." },
+            "text": { "type": "string", "minLength": 1, "description": "Label text shown at the point." },
+            "dx": { "type": "number", "description": "OPTIONAL. Pixel x-offset of the label from the point." },
+            "dy": { "type": "number", "description": "OPTIONAL. Pixel y-offset of the label from the point." }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "ThresholdAnnotation",
+          "description": "A horizontal or vertical reference line at a literal value.",
+          "required": ["type", "value"],
+          "properties": {
+            "type": { "enum": ["x-threshold", "y-threshold"] },
+            "value": { "type": "number", "description": "Literal axis value at which to draw the reference line." },
+            "label": { "type": "string", "minLength": 1, "description": "OPTIONAL. Label for the line." }
+          },
+          "additionalProperties": false
+        },
+        {
+          "title": "BandAnnotation",
+          "description": "A shaded region spanning [start, end] on one axis.",
+          "required": ["type", "start", "end"],
+          "properties": {
+            "type": { "enum": ["x-band", "y-band"] },
+            "start": { "type": ["number", "string"], "description": "Literal start of the shaded region in data space." },
+            "end": { "type": ["number", "string"], "description": "Literal end of the shaded region in data space." },
+            "label": { "type": "string", "minLength": 1, "description": "OPTIONAL. Label for the band." }
+          },
+          "additionalProperties": false
+        }
+      ]
+    },
+
+    "Stats": {
+      "title": "Stats",
+      "description": "A descriptive-statistics badge for a relational chart. Reports a measured association as a fact (curiosity, not causation); asserts nothing about cause.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["relationship"],
+      "properties": {
+        "relationship": {
+          "type": "string",
+          "enum": ["correlation"],
+          "description": "The kind of association reported. Currently only 'correlation' (descriptive); the enum leaves room to grow without weakening the no-causation guardrail."
+        },
+        "pearson_r": {
+          "type": "number",
+          "minimum": -1,
+          "maximum": 1,
+          "description": "OPTIONAL. Pearson correlation coefficient in [-1, 1], computed from the plotted rows."
+        },
+        "n": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "OPTIONAL. Sample size (number of plotted observations); positive integer."
+        },
+        "ci_low": {
+          "type": "number",
+          "description": "OPTIONAL. Lower bound of the confidence interval for the statistic."
+        },
+        "ci_high": {
+          "type": "number",
+          "description": "OPTIONAL. Upper bound of the confidence interval for the statistic."
+        },
+        "robustness": {
+          "type": "string",
+          "minLength": 1,
+          "description": "OPTIONAL. Short note on robustness checks, e.g. 'survives drop-top-outlier and log-x'."
+        }
+      }
+    },
+
+    "Article": {
+      "title": "Article",
+      "description": "A supporting news or research article.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "url", "publisher", "published_at"],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Headline of the article."
+        },
+        "url": {
+          "type": "string",
+          "format": "uri",
+          "description": "Canonical URL of the article."
+        },
+        "publisher": {
+          "type": "string",
+          "minLength": 1,
+          "description": "News outlet or organisation that published the article."
+        },
+        "published_at": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC3339 timestamp of the article's publication date."
+        }
+      }
+    }
+  }
+}

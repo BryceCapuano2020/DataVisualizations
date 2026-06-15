@@ -1,0 +1,211 @@
+{
+  "slug": "global-child-mortality-decline-annotated",
+  "title": "The Quiet Miracle: Child Deaths Have Fallen by Two-Thirds Since 1990",
+  "dek": "Global under-5 mortality has dropped from 12.5 million deaths a year to around 5 million — one of the least-covered public-health triumphs of our era.",
+  "finding": "The global under-5 death rate fell 62 percent between 1990 and 2022, from 93 to 35 per 1,000 live births.",
+  "expectation": "Most readers assume child mortality has barely improved, or even worsened, over the past three decades.",
+  "topic_tags": ["global-health", "child-mortality", "development", "africa"],
+  "status": "draft",
+  "published_at": null,
+  "datasets": [
+    {
+      "id": "under5-mortality-global",
+      "columns": [
+        { "name": "year",             "type": "date",   "unit": "year" },
+        { "name": "deaths_millions",  "type": "number", "unit": "millions of deaths" },
+        { "name": "rate_per_1000",    "type": "number", "unit": "deaths per 1000 live births" }
+      ],
+      "rows": [
+        { "year": "1990", "deaths_millions": 12.5, "rate_per_1000": 93 },
+        { "year": "1995", "deaths_millions": 11.0, "rate_per_1000": 82 },
+        { "year": "2000", "deaths_millions": 9.8,  "rate_per_1000": 75 },
+        { "year": "2005", "deaths_millions": 8.3,  "rate_per_1000": 65 },
+        { "year": "2010", "deaths_millions": 6.8,  "rate_per_1000": 51 },
+        { "year": "2015", "deaths_millions": 5.8,  "rate_per_1000": 43 },
+        { "year": "2019", "deaths_millions": 5.2,  "rate_per_1000": 38 },
+        { "year": "2020", "deaths_millions": 5.0,  "rate_per_1000": 37 },
+        { "year": "2021", "deaths_millions": 4.9,  "rate_per_1000": 36 },
+        { "year": "2022", "deaths_millions": 4.9,  "rate_per_1000": 35 }
+      ],
+      "source_url": "https://ourworldindata.org/child-mortality",
+      "publisher": "Our World in Data (data sourced from UN IGME / World Bank)",
+      "license": "CC BY 4.0",
+      "retrieved_at": "2026-06-14T00:00:00Z",
+      "methodology_note": "Figures are from the UN Inter-agency Group for Child Mortality Estimation (UN IGME). Deaths-in-millions values are rounded to one decimal place; the rate per 1000 live births is the headline UN IGME estimate for each year. Years 1990-2015 are spaced at 5-year intervals for brevity; 2019-2022 are annual to show recent trend."
+    },
+    {
+      "id": "under5-rate-vs-income-2022",
+      "columns": [
+        { "name": "country",        "type": "string" },
+        { "name": "rate_per_1000",  "type": "number", "unit": "deaths per 1000 live births" },
+        { "name": "gdp_per_capita", "type": "number", "unit": "USD, 2022" }
+      ],
+      "rows": [
+        { "country": "Niger",         "rate_per_1000": 115, "gdp_per_capita": 590 },
+        { "country": "Nigeria",       "rate_per_1000": 110, "gdp_per_capita": 2160 },
+        { "country": "Chad",          "rate_per_1000": 107, "gdp_per_capita": 720 },
+        { "country": "Somalia",       "rate_per_1000": 112, "gdp_per_capita": 590 },
+        { "country": "India",         "rate_per_1000": 31,  "gdp_per_capita": 2410 },
+        { "country": "Indonesia",     "rate_per_1000": 22,  "gdp_per_capita": 4790 },
+        { "country": "Brazil",        "rate_per_1000": 14,  "gdp_per_capita": 8920 },
+        { "country": "China",         "rate_per_1000": 7,   "gdp_per_capita": 12720 },
+        { "country": "Mexico",        "rate_per_1000": 13,  "gdp_per_capita": 11500 },
+        { "country": "Poland",        "rate_per_1000": 4,   "gdp_per_capita": 18690 },
+        { "country": "United States", "rate_per_1000": 6,   "gdp_per_capita": 76330 },
+        { "country": "Germany",       "rate_per_1000": 4,   "gdp_per_capita": 48430 },
+        { "country": "Japan",         "rate_per_1000": 2,   "gdp_per_capita": 33820 },
+        { "country": "Norway",        "rate_per_1000": 2,   "gdp_per_capita": 106150 }
+      ],
+      "source_url": "https://data.worldbank.org/indicator/SH.DYN.MORT",
+      "publisher": "World Bank Open Data (mortality: UN IGME; GDP per capita: World Bank national accounts)",
+      "license": "CC BY 4.0",
+      "retrieved_at": "2026-06-14T00:00:00Z",
+      "methodology_note": "Inner-join of two World Bank indicators on ISO country for 2022: under-5 mortality rate (SH.DYN.MORT) and GDP per capita in current USD (NY.GDP.PCAP.CD). 14 illustrative countries spanning the income range were selected for this example; full-grid joins typically carry ~180 matched rows. Pearson r reported in the visual's stats badge was computed on these joined rows.",
+      "derived_from": ["under5-mortality-global"]
+    }
+  ],
+  "visuals": [
+    {
+      "id": "vis-global-trend",
+      "dataset_id": "under5-mortality-global",
+      "caption": "Global under-5 deaths per 1,000 live births, 1990–2022. The rate has fallen from 93 to 35 — a 62 percent decline in three decades.",
+      "callout": {
+        "value": "-62%",
+        "label": "fall in the under-5 death rate",
+        "sublabel": "93 → 35 per 1,000, 1990–2022"
+      },
+      "annotations": [
+        {
+          "type": "point",
+          "x": "1990",
+          "y": 93,
+          "text": "1990: 93 per 1,000",
+          "dx": 6,
+          "dy": -8
+        },
+        {
+          "type": "point",
+          "x": "2022",
+          "y": 35,
+          "text": "2022: 35 per 1,000",
+          "dx": -6,
+          "dy": -10
+        },
+        {
+          "type": "y-threshold",
+          "value": 25,
+          "label": "SDG 2030 target (25 per 1,000)"
+        }
+      ],
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "title": "Global Under-5 Mortality Rate, 1990–2022",
+        "width": 600,
+        "height": 300,
+        "mark": {
+          "type": "line",
+          "point": true,
+          "color": "#2563eb",
+          "strokeWidth": 2.5
+        },
+        "encoding": {
+          "x": {
+            "field": "year",
+            "type": "ordinal",
+            "axis": { "title": "Year", "labelAngle": -45 }
+          },
+          "y": {
+            "field": "rate_per_1000",
+            "type": "quantitative",
+            "scale": { "zero": false },
+            "axis": { "title": "Deaths per 1,000 live births" }
+          },
+          "tooltip": [
+            { "field": "year",            "type": "ordinal",      "title": "Year" },
+            { "field": "rate_per_1000",   "type": "quantitative", "title": "Rate per 1,000" },
+            { "field": "deaths_millions", "type": "quantitative", "title": "Total deaths (millions)" }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vis-rate-vs-income",
+      "dataset_id": "under5-rate-vs-income-2022",
+      "caption": "Under-5 mortality rate against GDP per capita across 14 countries in 2022. On a linear scale the association is moderate (Pearson r = -0.54, n = 14); against log GDP per capita it tightens to r = -0.88.",
+      "callout": {
+        "value": "57×",
+        "label": "gap between highest and lowest country rate",
+        "sublabel": "115 (Niger) vs 2 (Japan/Norway) per 1,000"
+      },
+      "annotations": [
+        {
+          "type": "x-band",
+          "start": 0,
+          "end": 2500,
+          "label": "Low-income range"
+        },
+        {
+          "type": "point",
+          "x": 590,
+          "y": 115,
+          "text": "Niger: 115 per 1,000",
+          "dx": 8,
+          "dy": -4
+        }
+      ],
+      "stats": {
+        "relationship": "correlation",
+        "pearson_r": -0.54,
+        "n": 14,
+        "ci_low": -0.83,
+        "ci_high": -0.01,
+        "robustness": "survives drop-top-outlier (r=-0.57); strengthens to r=-0.88 on log-x GDP per capita"
+      },
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "title": "Under-5 Mortality vs GDP per Capita (2022)",
+        "width": 560,
+        "height": 320,
+        "mark": { "type": "point", "filled": true, "color": "#dc2626", "size": 90 },
+        "encoding": {
+          "x": {
+            "field": "gdp_per_capita",
+            "type": "quantitative",
+            "scale": { "type": "log" },
+            "axis": { "title": "GDP per capita (USD, 2022, log scale)" }
+          },
+          "y": {
+            "field": "rate_per_1000",
+            "type": "quantitative",
+            "axis": { "title": "Deaths per 1,000 live births" }
+          },
+          "tooltip": [
+            { "field": "country",        "type": "nominal",      "title": "Country" },
+            { "field": "rate_per_1000",  "type": "quantitative", "title": "Rate per 1,000" },
+            { "field": "gdp_per_capita", "type": "quantitative", "title": "GDP per capita (USD)" }
+          ]
+        }
+      }
+    }
+  ],
+  "articles": [
+    {
+      "title": "5 million children under 5 died in 2021 — why is global child mortality still so high?",
+      "url": "https://www.vox.com/future-perfect/2022/9/15/23348376/child-mortality-rate-unicef-2021",
+      "publisher": "Vox",
+      "published_at": "2022-09-15T00:00:00Z"
+    },
+    {
+      "title": "Levels and Trends in Child Mortality: Report 2023",
+      "url": "https://www.unicef.org/reports/levels-and-trends-child-mortality-report-2023",
+      "publisher": "UNICEF / UN IGME",
+      "published_at": "2023-09-13T00:00:00Z"
+    },
+    {
+      "title": "The Global Decline of Child Mortality",
+      "url": "https://ourworldindata.org/child-mortality#the-global-decline-of-child-mortality",
+      "publisher": "Our World in Data",
+      "published_at": "2023-01-01T00:00:00Z"
+    }
+  ]
+}

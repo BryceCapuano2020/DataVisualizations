@@ -1,0 +1,44 @@
+# SQLite databases
+*.db
+*.db-wal
+*.db-shm
+
+# Go build artifacts
+/bin/
+/dist/
+*.exe
+
+# Go test cache / coverage
+*.out
+coverage.html
+
+# macOS
+.DS_Store
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Environment files with secrets
+.env
+.env.local
+
+# Node
+node_modules/
+
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Local Claude settings (keep CLAUDE.md; ignore machine-local overrides)
+.claude/settings.local.json
+
+# Regenerable artifacts
+# UI verification screenshots (produced by scripts/verify-ui.mjs)
+verification/
+# Fetched catalog data — re-materialised by catalog/fetch.py; manifest.json stays tracked
+catalog/data/
+# Agent scratch output written to repo root
+/bundle.json

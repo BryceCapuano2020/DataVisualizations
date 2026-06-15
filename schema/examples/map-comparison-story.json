@@ -1,0 +1,1792 @@
+{
+  "slug": "us-heat-and-air-conditioning",
+  "title": "Where America's Heat Is Rising — and Who Carries the Cooling Burden",
+  "dek": "The decades-long climb in 90°F-plus days, where it concentrates by state, how tightly it tracks home air conditioning, and the residential energy use per person that follows.",
+  "topic_tags": [
+    "climate",
+    "heat",
+    "united-states",
+    "energy",
+    "housing"
+  ],
+  "status": "draft",
+  "published_at": null,
+  "datasets": [
+    {
+      "id": "heat-trend-by-region",
+      "columns": [
+        {
+          "name": "region",
+          "type": "string"
+        },
+        {
+          "name": "year",
+          "type": "number"
+        },
+        {
+          "name": "hot_days",
+          "type": "number",
+          "unit": "days/yr above 90°F"
+        }
+      ],
+      "rows": [
+        {
+          "region": "South",
+          "year": 1980,
+          "hot_days": 40.2
+        },
+        {
+          "region": "South",
+          "year": 1985,
+          "hot_days": 42.7
+        },
+        {
+          "region": "South",
+          "year": 1990,
+          "hot_days": 45.8
+        },
+        {
+          "region": "South",
+          "year": 1995,
+          "hot_days": 49.9
+        },
+        {
+          "region": "South",
+          "year": 2000,
+          "hot_days": 52.4
+        },
+        {
+          "region": "South",
+          "year": 2005,
+          "hot_days": 56.8
+        },
+        {
+          "region": "South",
+          "year": 2010,
+          "hot_days": 57.7
+        },
+        {
+          "region": "South",
+          "year": 2015,
+          "hot_days": 63.2
+        },
+        {
+          "region": "South",
+          "year": 2020,
+          "hot_days": 65.2
+        },
+        {
+          "region": "South",
+          "year": 2024,
+          "hot_days": 68.4
+        },
+        {
+          "region": "West",
+          "year": 1980,
+          "hot_days": 23.0
+        },
+        {
+          "region": "West",
+          "year": 1985,
+          "hot_days": 24.9
+        },
+        {
+          "region": "West",
+          "year": 1990,
+          "hot_days": 25.5
+        },
+        {
+          "region": "West",
+          "year": 1995,
+          "hot_days": 28.8
+        },
+        {
+          "region": "West",
+          "year": 2000,
+          "hot_days": 28.7
+        },
+        {
+          "region": "West",
+          "year": 2005,
+          "hot_days": 30.7
+        },
+        {
+          "region": "West",
+          "year": 2010,
+          "hot_days": 33.6
+        },
+        {
+          "region": "West",
+          "year": 2015,
+          "hot_days": 33.2
+        },
+        {
+          "region": "West",
+          "year": 2020,
+          "hot_days": 37.1
+        },
+        {
+          "region": "West",
+          "year": 2024,
+          "hot_days": 36.5
+        },
+        {
+          "region": "Midwest",
+          "year": 1980,
+          "hot_days": 16.1
+        },
+        {
+          "region": "Midwest",
+          "year": 1985,
+          "hot_days": 19.4
+        },
+        {
+          "region": "Midwest",
+          "year": 1990,
+          "hot_days": 19.8
+        },
+        {
+          "region": "Midwest",
+          "year": 1995,
+          "hot_days": 20.7
+        },
+        {
+          "region": "Midwest",
+          "year": 2000,
+          "hot_days": 21.9
+        },
+        {
+          "region": "Midwest",
+          "year": 2005,
+          "hot_days": 25.9
+        },
+        {
+          "region": "Midwest",
+          "year": 2010,
+          "hot_days": 26.6
+        },
+        {
+          "region": "Midwest",
+          "year": 2015,
+          "hot_days": 27.4
+        },
+        {
+          "region": "Midwest",
+          "year": 2020,
+          "hot_days": 29.2
+        },
+        {
+          "region": "Midwest",
+          "year": 2024,
+          "hot_days": 30.7
+        },
+        {
+          "region": "Northeast",
+          "year": 1980,
+          "hot_days": 6.3
+        },
+        {
+          "region": "Northeast",
+          "year": 1985,
+          "hot_days": 8.7
+        },
+        {
+          "region": "Northeast",
+          "year": 1990,
+          "hot_days": 7.5
+        },
+        {
+          "region": "Northeast",
+          "year": 1995,
+          "hot_days": 9.2
+        },
+        {
+          "region": "Northeast",
+          "year": 2000,
+          "hot_days": 9.1
+        },
+        {
+          "region": "Northeast",
+          "year": 2005,
+          "hot_days": 11.5
+        },
+        {
+          "region": "Northeast",
+          "year": 2010,
+          "hot_days": 12.3
+        },
+        {
+          "region": "Northeast",
+          "year": 2015,
+          "hot_days": 13.6
+        },
+        {
+          "region": "Northeast",
+          "year": 2020,
+          "hot_days": 15.6
+        },
+        {
+          "region": "Northeast",
+          "year": 2024,
+          "hot_days": 14.7
+        }
+      ],
+      "source_url": "https://www.ncei.noaa.gov/access/monitoring/climate-at-a-glance/statewide/time-series",
+      "publisher": "NOAA NCEI (illustrative figures for demonstration)",
+      "license": "Public Domain (US Government)",
+      "retrieved_at": "2026-06-15T00:00:00Z",
+      "methodology_note": "Illustrative annual count of days at or above 90°F, averaged by census region, 1980-2024. Hash-seeded demonstration figures, not for citation."
+    },
+    {
+      "id": "heat-days-by-state",
+      "columns": [
+        {
+          "name": "state",
+          "type": "string"
+        },
+        {
+          "name": "fips",
+          "type": "string"
+        },
+        {
+          "name": "hot_days",
+          "type": "number",
+          "unit": "added days/yr above 90°F"
+        }
+      ],
+      "rows": [
+        {
+          "state": "Alabama",
+          "fips": "01",
+          "hot_days": 24.1
+        },
+        {
+          "state": "Alaska",
+          "fips": "02",
+          "hot_days": 4.9
+        },
+        {
+          "state": "Arizona",
+          "fips": "04",
+          "hot_days": 17.1
+        },
+        {
+          "state": "Arkansas",
+          "fips": "05",
+          "hot_days": 22.3
+        },
+        {
+          "state": "California",
+          "fips": "06",
+          "hot_days": 18.8
+        },
+        {
+          "state": "Colorado",
+          "fips": "08",
+          "hot_days": 15.9
+        },
+        {
+          "state": "Connecticut",
+          "fips": "09",
+          "hot_days": 7.8
+        },
+        {
+          "state": "Delaware",
+          "fips": "10",
+          "hot_days": 24.8
+        },
+        {
+          "state": "District of Columbia",
+          "fips": "11",
+          "hot_days": 23.0
+        },
+        {
+          "state": "Florida",
+          "fips": "12",
+          "hot_days": 24.5
+        },
+        {
+          "state": "Georgia",
+          "fips": "13",
+          "hot_days": 28.0
+        },
+        {
+          "state": "Hawaii",
+          "fips": "15",
+          "hot_days": 15.0
+        },
+        {
+          "state": "Idaho",
+          "fips": "16",
+          "hot_days": 14.4
+        },
+        {
+          "state": "Illinois",
+          "fips": "17",
+          "hot_days": 17.7
+        },
+        {
+          "state": "Indiana",
+          "fips": "18",
+          "hot_days": 10.6
+        },
+        {
+          "state": "Iowa",
+          "fips": "19",
+          "hot_days": 17.7
+        },
+        {
+          "state": "Kansas",
+          "fips": "20",
+          "hot_days": 15.9
+        },
+        {
+          "state": "Kentucky",
+          "fips": "21",
+          "hot_days": 30.6
+        },
+        {
+          "state": "Louisiana",
+          "fips": "22",
+          "hot_days": 28.8
+        },
+        {
+          "state": "Maine",
+          "fips": "23",
+          "hot_days": 13.0
+        },
+        {
+          "state": "Maryland",
+          "fips": "24",
+          "hot_days": 27.4
+        },
+        {
+          "state": "Massachusetts",
+          "fips": "25",
+          "hot_days": 12.3
+        },
+        {
+          "state": "Michigan",
+          "fips": "26",
+          "hot_days": 7.2
+        },
+        {
+          "state": "Minnesota",
+          "fips": "27",
+          "hot_days": 11.2
+        },
+        {
+          "state": "Mississippi",
+          "fips": "28",
+          "hot_days": 20.9
+        },
+        {
+          "state": "Missouri",
+          "fips": "29",
+          "hot_days": 7.2
+        },
+        {
+          "state": "Montana",
+          "fips": "30",
+          "hot_days": 16.6
+        },
+        {
+          "state": "Nebraska",
+          "fips": "31",
+          "hot_days": 16.9
+        },
+        {
+          "state": "Nevada",
+          "fips": "32",
+          "hot_days": 12.7
+        },
+        {
+          "state": "New Hampshire",
+          "fips": "33",
+          "hot_days": 3.6
+        },
+        {
+          "state": "New Jersey",
+          "fips": "34",
+          "hot_days": 7.3
+        },
+        {
+          "state": "New Mexico",
+          "fips": "35",
+          "hot_days": 12.8
+        },
+        {
+          "state": "New York",
+          "fips": "36",
+          "hot_days": 11.5
+        },
+        {
+          "state": "North Carolina",
+          "fips": "37",
+          "hot_days": 20.0
+        },
+        {
+          "state": "North Dakota",
+          "fips": "38",
+          "hot_days": 17.0
+        },
+        {
+          "state": "Ohio",
+          "fips": "39",
+          "hot_days": 9.6
+        },
+        {
+          "state": "Oklahoma",
+          "fips": "40",
+          "hot_days": 23.4
+        },
+        {
+          "state": "Oregon",
+          "fips": "41",
+          "hot_days": 17.1
+        },
+        {
+          "state": "Pennsylvania",
+          "fips": "42",
+          "hot_days": 8.8
+        },
+        {
+          "state": "Rhode Island",
+          "fips": "44",
+          "hot_days": 12.1
+        },
+        {
+          "state": "South Carolina",
+          "fips": "45",
+          "hot_days": 28.7
+        },
+        {
+          "state": "South Dakota",
+          "fips": "46",
+          "hot_days": 16.7
+        },
+        {
+          "state": "Tennessee",
+          "fips": "47",
+          "hot_days": 26.3
+        },
+        {
+          "state": "Texas",
+          "fips": "48",
+          "hot_days": 24.8
+        },
+        {
+          "state": "Utah",
+          "fips": "49",
+          "hot_days": 10.8
+        },
+        {
+          "state": "Vermont",
+          "fips": "50",
+          "hot_days": 12.1
+        },
+        {
+          "state": "Virginia",
+          "fips": "51",
+          "hot_days": 27.9
+        },
+        {
+          "state": "Washington",
+          "fips": "53",
+          "hot_days": 20.0
+        },
+        {
+          "state": "West Virginia",
+          "fips": "54",
+          "hot_days": 30.4
+        },
+        {
+          "state": "Wisconsin",
+          "fips": "55",
+          "hot_days": 17.1
+        },
+        {
+          "state": "Wyoming",
+          "fips": "56",
+          "hot_days": 15.9
+        }
+      ],
+      "source_url": "https://www.ncei.noaa.gov/access/monitoring/climate-at-a-glance/statewide/time-series",
+      "publisher": "NOAA NCEI (illustrative figures for demonstration)",
+      "license": "Public Domain (US Government)",
+      "retrieved_at": "2026-06-15T00:00:00Z",
+      "methodology_note": "Illustrative change in the annual count of days at or above 90°F per state, 2024 vs a 1979-2000 baseline, keyed by zero-padded state FIPS (\"01\"..\"56\") to match the us-atlas geometry id. Hash-seeded demonstration figures, not for citation."
+    },
+    {
+      "id": "ac-by-state",
+      "columns": [
+        {
+          "name": "state",
+          "type": "string"
+        },
+        {
+          "name": "fips",
+          "type": "string"
+        },
+        {
+          "name": "ac_share",
+          "type": "number",
+          "unit": "% of homes"
+        }
+      ],
+      "rows": [
+        {
+          "state": "Alabama",
+          "fips": "01",
+          "ac_share": 76.9
+        },
+        {
+          "state": "Alaska",
+          "fips": "02",
+          "ac_share": 64.1
+        },
+        {
+          "state": "Arizona",
+          "fips": "04",
+          "ac_share": 75.3
+        },
+        {
+          "state": "Arkansas",
+          "fips": "05",
+          "ac_share": 73.7
+        },
+        {
+          "state": "California",
+          "fips": "06",
+          "ac_share": 83.8
+        },
+        {
+          "state": "Colorado",
+          "fips": "08",
+          "ac_share": 74.5
+        },
+        {
+          "state": "Connecticut",
+          "fips": "09",
+          "ac_share": 56.6
+        },
+        {
+          "state": "Delaware",
+          "fips": "10",
+          "ac_share": 84.4
+        },
+        {
+          "state": "District of Columbia",
+          "fips": "11",
+          "ac_share": 81.1
+        },
+        {
+          "state": "Florida",
+          "fips": "12",
+          "ac_share": 90.1
+        },
+        {
+          "state": "Georgia",
+          "fips": "13",
+          "ac_share": 81.9
+        },
+        {
+          "state": "Hawaii",
+          "fips": "15",
+          "ac_share": 78.0
+        },
+        {
+          "state": "Idaho",
+          "fips": "16",
+          "ac_share": 64.9
+        },
+        {
+          "state": "Illinois",
+          "fips": "17",
+          "ac_share": 67.8
+        },
+        {
+          "state": "Indiana",
+          "fips": "18",
+          "ac_share": 62.0
+        },
+        {
+          "state": "Iowa",
+          "fips": "19",
+          "ac_share": 67.4
+        },
+        {
+          "state": "Kansas",
+          "fips": "20",
+          "ac_share": 76.5
+        },
+        {
+          "state": "Kentucky",
+          "fips": "21",
+          "ac_share": 96.7
+        },
+        {
+          "state": "Louisiana",
+          "fips": "22",
+          "ac_share": 94.3
+        },
+        {
+          "state": "Maine",
+          "fips": "23",
+          "ac_share": 60.8
+        },
+        {
+          "state": "Maryland",
+          "fips": "24",
+          "ac_share": 81.5
+        },
+        {
+          "state": "Massachusetts",
+          "fips": "25",
+          "ac_share": 70.4
+        },
+        {
+          "state": "Michigan",
+          "fips": "26",
+          "ac_share": 55.2
+        },
+        {
+          "state": "Minnesota",
+          "fips": "27",
+          "ac_share": 58.7
+        },
+        {
+          "state": "Mississippi",
+          "fips": "28",
+          "ac_share": 88.5
+        },
+        {
+          "state": "Missouri",
+          "fips": "29",
+          "ac_share": 56.1
+        },
+        {
+          "state": "Montana",
+          "fips": "30",
+          "ac_share": 76.4
+        },
+        {
+          "state": "Nebraska",
+          "fips": "31",
+          "ac_share": 78.0
+        },
+        {
+          "state": "Nevada",
+          "fips": "32",
+          "ac_share": 75.6
+        },
+        {
+          "state": "New Hampshire",
+          "fips": "33",
+          "ac_share": 63.1
+        },
+        {
+          "state": "New Jersey",
+          "fips": "34",
+          "ac_share": 63.8
+        },
+        {
+          "state": "New Mexico",
+          "fips": "35",
+          "ac_share": 75.7
+        },
+        {
+          "state": "New York",
+          "fips": "36",
+          "ac_share": 71.1
+        },
+        {
+          "state": "North Carolina",
+          "fips": "37",
+          "ac_share": 78.9
+        },
+        {
+          "state": "North Dakota",
+          "fips": "38",
+          "ac_share": 71.3
+        },
+        {
+          "state": "Ohio",
+          "fips": "39",
+          "ac_share": 57.8
+        },
+        {
+          "state": "Oklahoma",
+          "fips": "40",
+          "ac_share": 86.6
+        },
+        {
+          "state": "Oregon",
+          "fips": "41",
+          "ac_share": 69.6
+        },
+        {
+          "state": "Pennsylvania",
+          "fips": "42",
+          "ac_share": 65.7
+        },
+        {
+          "state": "Rhode Island",
+          "fips": "44",
+          "ac_share": 64.2
+        },
+        {
+          "state": "South Carolina",
+          "fips": "45",
+          "ac_share": 85.0
+        },
+        {
+          "state": "South Dakota",
+          "fips": "46",
+          "ac_share": 75.5
+        },
+        {
+          "state": "Tennessee",
+          "fips": "47",
+          "ac_share": 80.8
+        },
+        {
+          "state": "Texas",
+          "fips": "48",
+          "ac_share": 88.1
+        },
+        {
+          "state": "Utah",
+          "fips": "49",
+          "ac_share": 71.0
+        },
+        {
+          "state": "Vermont",
+          "fips": "50",
+          "ac_share": 72.4
+        },
+        {
+          "state": "Virginia",
+          "fips": "51",
+          "ac_share": 90.0
+        },
+        {
+          "state": "Washington",
+          "fips": "53",
+          "ac_share": 74.1
+        },
+        {
+          "state": "West Virginia",
+          "fips": "54",
+          "ac_share": 88.0
+        },
+        {
+          "state": "Wisconsin",
+          "fips": "55",
+          "ac_share": 77.5
+        },
+        {
+          "state": "Wyoming",
+          "fips": "56",
+          "ac_share": 76.3
+        }
+      ],
+      "source_url": "https://www.eia.gov/consumption/residential/",
+      "publisher": "U.S. Energy Information Administration, RECS (illustrative figures)",
+      "license": "Public Domain (US Government)",
+      "retrieved_at": "2026-06-15T00:00:00Z",
+      "methodology_note": "Illustrative share of occupied homes with air conditioning per state, keyed by zero-padded state FIPS. Hash-seeded demonstration figures, not for citation. Raw input to the heat-vs-ac join."
+    },
+    {
+      "id": "heat-vs-ac",
+      "columns": [
+        {
+          "name": "state",
+          "type": "string"
+        },
+        {
+          "name": "fips",
+          "type": "string"
+        },
+        {
+          "name": "hot_days",
+          "type": "number",
+          "unit": "added days/yr above 90°F"
+        },
+        {
+          "name": "ac_share",
+          "type": "number",
+          "unit": "% of homes"
+        },
+        {
+          "name": "region",
+          "type": "string"
+        }
+      ],
+      "rows": [
+        {
+          "state": "Alabama",
+          "fips": "01",
+          "hot_days": 24.1,
+          "ac_share": 76.9,
+          "region": "South"
+        },
+        {
+          "state": "Alaska",
+          "fips": "02",
+          "hot_days": 4.9,
+          "ac_share": 64.1,
+          "region": "West"
+        },
+        {
+          "state": "Arizona",
+          "fips": "04",
+          "hot_days": 17.1,
+          "ac_share": 75.3,
+          "region": "West"
+        },
+        {
+          "state": "Arkansas",
+          "fips": "05",
+          "hot_days": 22.3,
+          "ac_share": 73.7,
+          "region": "South"
+        },
+        {
+          "state": "California",
+          "fips": "06",
+          "hot_days": 18.8,
+          "ac_share": 83.8,
+          "region": "West"
+        },
+        {
+          "state": "Colorado",
+          "fips": "08",
+          "hot_days": 15.9,
+          "ac_share": 74.5,
+          "region": "West"
+        },
+        {
+          "state": "Connecticut",
+          "fips": "09",
+          "hot_days": 7.8,
+          "ac_share": 56.6,
+          "region": "Northeast"
+        },
+        {
+          "state": "Delaware",
+          "fips": "10",
+          "hot_days": 24.8,
+          "ac_share": 84.4,
+          "region": "South"
+        },
+        {
+          "state": "District of Columbia",
+          "fips": "11",
+          "hot_days": 23.0,
+          "ac_share": 81.1,
+          "region": "South"
+        },
+        {
+          "state": "Florida",
+          "fips": "12",
+          "hot_days": 24.5,
+          "ac_share": 90.1,
+          "region": "South"
+        },
+        {
+          "state": "Georgia",
+          "fips": "13",
+          "hot_days": 28.0,
+          "ac_share": 81.9,
+          "region": "South"
+        },
+        {
+          "state": "Hawaii",
+          "fips": "15",
+          "hot_days": 15.0,
+          "ac_share": 78.0,
+          "region": "West"
+        },
+        {
+          "state": "Idaho",
+          "fips": "16",
+          "hot_days": 14.4,
+          "ac_share": 64.9,
+          "region": "West"
+        },
+        {
+          "state": "Illinois",
+          "fips": "17",
+          "hot_days": 17.7,
+          "ac_share": 67.8,
+          "region": "Midwest"
+        },
+        {
+          "state": "Indiana",
+          "fips": "18",
+          "hot_days": 10.6,
+          "ac_share": 62.0,
+          "region": "Midwest"
+        },
+        {
+          "state": "Iowa",
+          "fips": "19",
+          "hot_days": 17.7,
+          "ac_share": 67.4,
+          "region": "Midwest"
+        },
+        {
+          "state": "Kansas",
+          "fips": "20",
+          "hot_days": 15.9,
+          "ac_share": 76.5,
+          "region": "Midwest"
+        },
+        {
+          "state": "Kentucky",
+          "fips": "21",
+          "hot_days": 30.6,
+          "ac_share": 96.7,
+          "region": "South"
+        },
+        {
+          "state": "Louisiana",
+          "fips": "22",
+          "hot_days": 28.8,
+          "ac_share": 94.3,
+          "region": "South"
+        },
+        {
+          "state": "Maine",
+          "fips": "23",
+          "hot_days": 13.0,
+          "ac_share": 60.8,
+          "region": "Northeast"
+        },
+        {
+          "state": "Maryland",
+          "fips": "24",
+          "hot_days": 27.4,
+          "ac_share": 81.5,
+          "region": "South"
+        },
+        {
+          "state": "Massachusetts",
+          "fips": "25",
+          "hot_days": 12.3,
+          "ac_share": 70.4,
+          "region": "Northeast"
+        },
+        {
+          "state": "Michigan",
+          "fips": "26",
+          "hot_days": 7.2,
+          "ac_share": 55.2,
+          "region": "Midwest"
+        },
+        {
+          "state": "Minnesota",
+          "fips": "27",
+          "hot_days": 11.2,
+          "ac_share": 58.7,
+          "region": "Midwest"
+        },
+        {
+          "state": "Mississippi",
+          "fips": "28",
+          "hot_days": 20.9,
+          "ac_share": 88.5,
+          "region": "South"
+        },
+        {
+          "state": "Missouri",
+          "fips": "29",
+          "hot_days": 7.2,
+          "ac_share": 56.1,
+          "region": "Midwest"
+        },
+        {
+          "state": "Montana",
+          "fips": "30",
+          "hot_days": 16.6,
+          "ac_share": 76.4,
+          "region": "West"
+        },
+        {
+          "state": "Nebraska",
+          "fips": "31",
+          "hot_days": 16.9,
+          "ac_share": 78.0,
+          "region": "Midwest"
+        },
+        {
+          "state": "Nevada",
+          "fips": "32",
+          "hot_days": 12.7,
+          "ac_share": 75.6,
+          "region": "West"
+        },
+        {
+          "state": "New Hampshire",
+          "fips": "33",
+          "hot_days": 3.6,
+          "ac_share": 63.1,
+          "region": "Northeast"
+        },
+        {
+          "state": "New Jersey",
+          "fips": "34",
+          "hot_days": 7.3,
+          "ac_share": 63.8,
+          "region": "Northeast"
+        },
+        {
+          "state": "New Mexico",
+          "fips": "35",
+          "hot_days": 12.8,
+          "ac_share": 75.7,
+          "region": "West"
+        },
+        {
+          "state": "New York",
+          "fips": "36",
+          "hot_days": 11.5,
+          "ac_share": 71.1,
+          "region": "Northeast"
+        },
+        {
+          "state": "North Carolina",
+          "fips": "37",
+          "hot_days": 20.0,
+          "ac_share": 78.9,
+          "region": "South"
+        },
+        {
+          "state": "North Dakota",
+          "fips": "38",
+          "hot_days": 17.0,
+          "ac_share": 71.3,
+          "region": "Midwest"
+        },
+        {
+          "state": "Ohio",
+          "fips": "39",
+          "hot_days": 9.6,
+          "ac_share": 57.8,
+          "region": "Midwest"
+        },
+        {
+          "state": "Oklahoma",
+          "fips": "40",
+          "hot_days": 23.4,
+          "ac_share": 86.6,
+          "region": "South"
+        },
+        {
+          "state": "Oregon",
+          "fips": "41",
+          "hot_days": 17.1,
+          "ac_share": 69.6,
+          "region": "West"
+        },
+        {
+          "state": "Pennsylvania",
+          "fips": "42",
+          "hot_days": 8.8,
+          "ac_share": 65.7,
+          "region": "Northeast"
+        },
+        {
+          "state": "Rhode Island",
+          "fips": "44",
+          "hot_days": 12.1,
+          "ac_share": 64.2,
+          "region": "Northeast"
+        },
+        {
+          "state": "South Carolina",
+          "fips": "45",
+          "hot_days": 28.7,
+          "ac_share": 85.0,
+          "region": "South"
+        },
+        {
+          "state": "South Dakota",
+          "fips": "46",
+          "hot_days": 16.7,
+          "ac_share": 75.5,
+          "region": "Midwest"
+        },
+        {
+          "state": "Tennessee",
+          "fips": "47",
+          "hot_days": 26.3,
+          "ac_share": 80.8,
+          "region": "South"
+        },
+        {
+          "state": "Texas",
+          "fips": "48",
+          "hot_days": 24.8,
+          "ac_share": 88.1,
+          "region": "South"
+        },
+        {
+          "state": "Utah",
+          "fips": "49",
+          "hot_days": 10.8,
+          "ac_share": 71.0,
+          "region": "West"
+        },
+        {
+          "state": "Vermont",
+          "fips": "50",
+          "hot_days": 12.1,
+          "ac_share": 72.4,
+          "region": "Northeast"
+        },
+        {
+          "state": "Virginia",
+          "fips": "51",
+          "hot_days": 27.9,
+          "ac_share": 90.0,
+          "region": "South"
+        },
+        {
+          "state": "Washington",
+          "fips": "53",
+          "hot_days": 20.0,
+          "ac_share": 74.1,
+          "region": "West"
+        },
+        {
+          "state": "West Virginia",
+          "fips": "54",
+          "hot_days": 30.4,
+          "ac_share": 88.0,
+          "region": "South"
+        },
+        {
+          "state": "Wisconsin",
+          "fips": "55",
+          "hot_days": 17.1,
+          "ac_share": 77.5,
+          "region": "Midwest"
+        },
+        {
+          "state": "Wyoming",
+          "fips": "56",
+          "hot_days": 15.9,
+          "ac_share": 76.3,
+          "region": "Midwest"
+        }
+      ],
+      "source_url": "https://www.ncei.noaa.gov/access/monitoring/climate-at-a-glance/statewide/time-series",
+      "publisher": "DataViz pipeline (joined from NOAA + EIA RECS)",
+      "license": "Public Domain (US Government)",
+      "retrieved_at": "2026-06-15T00:00:00Z",
+      "methodology_note": "Inner-joined heat-days-by-state (NOAA) and ac-by-state (EIA RECS) on state FIPS. All 51 of 51 states (plus D.C.) matched. Census region carried through for color. Illustrative demonstration figures, not for citation.",
+      "derived_from": [
+        "heat-days-by-state",
+        "ac-by-state"
+      ]
+    },
+    {
+      "id": "energy-per-capita-by-state",
+      "columns": [
+        {
+          "name": "state",
+          "type": "string"
+        },
+        {
+          "name": "fips",
+          "type": "string"
+        },
+        {
+          "name": "region",
+          "type": "string"
+        },
+        {
+          "name": "energy_per_capita",
+          "type": "number",
+          "unit": "MMBtu/person/yr"
+        }
+      ],
+      "rows": [
+        {
+          "state": "Alabama",
+          "fips": "01",
+          "region": "South",
+          "energy_per_capita": 56.9
+        },
+        {
+          "state": "Alaska",
+          "fips": "02",
+          "region": "West",
+          "energy_per_capita": 55.5
+        },
+        {
+          "state": "Arizona",
+          "fips": "04",
+          "region": "West",
+          "energy_per_capita": 59.3
+        },
+        {
+          "state": "Arkansas",
+          "fips": "05",
+          "region": "South",
+          "energy_per_capita": 53.2
+        },
+        {
+          "state": "California",
+          "fips": "06",
+          "region": "West",
+          "energy_per_capita": 52.1
+        },
+        {
+          "state": "Colorado",
+          "fips": "08",
+          "region": "West",
+          "energy_per_capita": 52.2
+        },
+        {
+          "state": "Connecticut",
+          "fips": "09",
+          "region": "Northeast",
+          "energy_per_capita": 54.8
+        },
+        {
+          "state": "Delaware",
+          "fips": "10",
+          "region": "South",
+          "energy_per_capita": 55.0
+        },
+        {
+          "state": "District of Columbia",
+          "fips": "11",
+          "region": "South",
+          "energy_per_capita": 52.7
+        },
+        {
+          "state": "Florida",
+          "fips": "12",
+          "region": "South",
+          "energy_per_capita": 58.4
+        },
+        {
+          "state": "Georgia",
+          "fips": "13",
+          "region": "South",
+          "energy_per_capita": 48.0
+        },
+        {
+          "state": "Hawaii",
+          "fips": "15",
+          "region": "West",
+          "energy_per_capita": 60.6
+        },
+        {
+          "state": "Idaho",
+          "fips": "16",
+          "region": "West",
+          "energy_per_capita": 46.6
+        },
+        {
+          "state": "Illinois",
+          "fips": "17",
+          "region": "Midwest",
+          "energy_per_capita": 66.9
+        },
+        {
+          "state": "Indiana",
+          "fips": "18",
+          "region": "Midwest",
+          "energy_per_capita": 56.1
+        },
+        {
+          "state": "Iowa",
+          "fips": "19",
+          "region": "Midwest",
+          "energy_per_capita": 60.7
+        },
+        {
+          "state": "Kansas",
+          "fips": "20",
+          "region": "Midwest",
+          "energy_per_capita": 60.4
+        },
+        {
+          "state": "Kentucky",
+          "fips": "21",
+          "region": "South",
+          "energy_per_capita": 48.0
+        },
+        {
+          "state": "Louisiana",
+          "fips": "22",
+          "region": "South",
+          "energy_per_capita": 53.5
+        },
+        {
+          "state": "Maine",
+          "fips": "23",
+          "region": "Northeast",
+          "energy_per_capita": 54.4
+        },
+        {
+          "state": "Maryland",
+          "fips": "24",
+          "region": "South",
+          "energy_per_capita": 60.2
+        },
+        {
+          "state": "Massachusetts",
+          "fips": "25",
+          "region": "Northeast",
+          "energy_per_capita": 57.3
+        },
+        {
+          "state": "Michigan",
+          "fips": "26",
+          "region": "Midwest",
+          "energy_per_capita": 70.1
+        },
+        {
+          "state": "Minnesota",
+          "fips": "27",
+          "region": "Midwest",
+          "energy_per_capita": 68.2
+        },
+        {
+          "state": "Mississippi",
+          "fips": "28",
+          "region": "South",
+          "energy_per_capita": 59.4
+        },
+        {
+          "state": "Missouri",
+          "fips": "29",
+          "region": "Midwest",
+          "energy_per_capita": 63.7
+        },
+        {
+          "state": "Montana",
+          "fips": "30",
+          "region": "West",
+          "energy_per_capita": 51.9
+        },
+        {
+          "state": "Nebraska",
+          "fips": "31",
+          "region": "Midwest",
+          "energy_per_capita": 69.0
+        },
+        {
+          "state": "Nevada",
+          "fips": "32",
+          "region": "West",
+          "energy_per_capita": 54.1
+        },
+        {
+          "state": "New Hampshire",
+          "fips": "33",
+          "region": "Northeast",
+          "energy_per_capita": 65.9
+        },
+        {
+          "state": "New Jersey",
+          "fips": "34",
+          "region": "Northeast",
+          "energy_per_capita": 59.5
+        },
+        {
+          "state": "New Mexico",
+          "fips": "35",
+          "region": "West",
+          "energy_per_capita": 50.5
+        },
+        {
+          "state": "New York",
+          "fips": "36",
+          "region": "Northeast",
+          "energy_per_capita": 62.2
+        },
+        {
+          "state": "North Carolina",
+          "fips": "37",
+          "region": "South",
+          "energy_per_capita": 58.3
+        },
+        {
+          "state": "North Dakota",
+          "fips": "38",
+          "region": "Midwest",
+          "energy_per_capita": 73.1
+        },
+        {
+          "state": "Ohio",
+          "fips": "39",
+          "region": "Midwest",
+          "energy_per_capita": 56.9
+        },
+        {
+          "state": "Oklahoma",
+          "fips": "40",
+          "region": "South",
+          "energy_per_capita": 51.3
+        },
+        {
+          "state": "Oregon",
+          "fips": "41",
+          "region": "West",
+          "energy_per_capita": 56.5
+        },
+        {
+          "state": "Pennsylvania",
+          "fips": "42",
+          "region": "Northeast",
+          "energy_per_capita": 56.3
+        },
+        {
+          "state": "Rhode Island",
+          "fips": "44",
+          "region": "Northeast",
+          "energy_per_capita": 67.9
+        },
+        {
+          "state": "South Carolina",
+          "fips": "45",
+          "region": "South",
+          "energy_per_capita": 51.0
+        },
+        {
+          "state": "South Dakota",
+          "fips": "46",
+          "region": "Midwest",
+          "energy_per_capita": 61.4
+        },
+        {
+          "state": "Tennessee",
+          "fips": "47",
+          "region": "South",
+          "energy_per_capita": 46.3
+        },
+        {
+          "state": "Texas",
+          "fips": "48",
+          "region": "South",
+          "energy_per_capita": 57.8
+        },
+        {
+          "state": "Utah",
+          "fips": "49",
+          "region": "West",
+          "energy_per_capita": 54.8
+        },
+        {
+          "state": "Vermont",
+          "fips": "50",
+          "region": "Northeast",
+          "energy_per_capita": 63.7
+        },
+        {
+          "state": "Virginia",
+          "fips": "51",
+          "region": "South",
+          "energy_per_capita": 51.1
+        },
+        {
+          "state": "Washington",
+          "fips": "53",
+          "region": "West",
+          "energy_per_capita": 47.4
+        },
+        {
+          "state": "West Virginia",
+          "fips": "54",
+          "region": "South",
+          "energy_per_capita": 63.6
+        },
+        {
+          "state": "Wisconsin",
+          "fips": "55",
+          "region": "Midwest",
+          "energy_per_capita": 58.2
+        },
+        {
+          "state": "Wyoming",
+          "fips": "56",
+          "region": "Midwest",
+          "energy_per_capita": 62.7
+        }
+      ],
+      "source_url": "https://www.eia.gov/state/seds/",
+      "publisher": "U.S. Energy Information Administration, SEDS (illustrative figures)",
+      "license": "Public Domain (US Government)",
+      "retrieved_at": "2026-06-15T00:00:00Z",
+      "methodology_note": "Illustrative residential energy consumption per capita per state, keyed by zero-padded state FIPS. Hash-seeded demonstration figures, not for citation."
+    }
+  ],
+  "visuals": [
+    {
+      "id": "vis-heat-trend",
+      "dataset_id": "heat-trend-by-region",
+      "caption": "Days per year at or above 90°F, averaged by census region, 1980-2024. The unweighted four-region mean rose 16 days over the period, with every region trending upward.",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "title": "90°F-plus Days by Region, 1980–2024",
+        "height": 340,
+        "mark": {
+          "type": "line",
+          "point": true
+        },
+        "encoding": {
+          "x": {
+            "field": "year",
+            "type": "quantitative",
+            "axis": {
+              "title": "Year",
+              "format": "d"
+            },
+            "scale": {
+              "nice": false
+            }
+          },
+          "y": {
+            "field": "hot_days",
+            "type": "quantitative",
+            "axis": {
+              "title": "Days/yr above 90°F"
+            }
+          },
+          "color": {
+            "field": "region",
+            "type": "nominal",
+            "legend": {
+              "title": "Region"
+            }
+          },
+          "tooltip": [
+            {
+              "field": "region",
+              "type": "nominal",
+              "title": "Region"
+            },
+            {
+              "field": "year",
+              "type": "quantitative",
+              "title": "Year"
+            },
+            {
+              "field": "hot_days",
+              "type": "quantitative",
+              "title": "Days above 90°F"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vis-heat-map",
+      "dataset_id": "heat-days-by-state",
+      "caption": "Added days per year at or above 90°F, by state (2024 vs 1979-2000 baseline). The largest increases concentrate across the South and Southwest.",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "title": "Rise in 90°F-plus Days by State",
+        "width": 700,
+        "height": 420,
+        "projection": {
+          "type": "albersUsa"
+        },
+        "data": {
+          "url": "https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json",
+          "format": {
+            "type": "topojson",
+            "feature": "states"
+          }
+        },
+        "transform": [
+          {
+            "lookup": "id",
+            "from": {
+              "data": {
+                "name": "source"
+              },
+              "key": "fips",
+              "fields": [
+                "hot_days",
+                "state"
+              ]
+            }
+          }
+        ],
+        "mark": {
+          "type": "geoshape"
+        },
+        "encoding": {
+          "color": {
+            "field": "hot_days",
+            "type": "quantitative",
+            "legend": {
+              "title": "Added 90°F+ days/yr"
+            }
+          },
+          "tooltip": [
+            {
+              "field": "state",
+              "type": "nominal",
+              "title": "State"
+            },
+            {
+              "field": "hot_days",
+              "type": "quantitative",
+              "title": "Added 90°F+ days"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vis-heat-ac-scatter",
+      "dataset_id": "heat-vs-ac",
+      "caption": "Added 90°F-plus days vs. share of homes with air conditioning across 51 states and D.C. (color = census region). The two track closely (Pearson r = 0.87, n = 51).",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "title": "Rising Heat vs. Air-Conditioning Prevalence",
+        "height": 380,
+        "mark": {
+          "type": "point"
+        },
+        "encoding": {
+          "x": {
+            "field": "hot_days",
+            "type": "quantitative",
+            "axis": {
+              "title": "Added days/yr above 90°F"
+            }
+          },
+          "y": {
+            "field": "ac_share",
+            "type": "quantitative",
+            "axis": {
+              "title": "Homes with air conditioning (%)"
+            }
+          },
+          "color": {
+            "field": "region",
+            "type": "nominal",
+            "legend": {
+              "title": "Region"
+            }
+          },
+          "tooltip": [
+            {
+              "field": "state",
+              "type": "nominal",
+              "title": "State"
+            },
+            {
+              "field": "hot_days",
+              "type": "quantitative",
+              "title": "Added 90°F+ days"
+            },
+            {
+              "field": "ac_share",
+              "type": "quantitative",
+              "title": "Homes with AC (%)"
+            },
+            {
+              "field": "region",
+              "type": "nominal",
+              "title": "Region"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "vis-energy-map",
+      "dataset_id": "energy-per-capita-by-state",
+      "caption": "Residential energy use per capita, by state. It ranges from 46 MMBtu/person (Tennessee) to 73 MMBtu/person (North Dakota).",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "title": "Residential Energy Use per Capita by State",
+        "width": 700,
+        "height": 420,
+        "projection": {
+          "type": "albersUsa"
+        },
+        "data": {
+          "url": "https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json",
+          "format": {
+            "type": "topojson",
+            "feature": "states"
+          }
+        },
+        "transform": [
+          {
+            "lookup": "id",
+            "from": {
+              "data": {
+                "name": "source"
+              },
+              "key": "fips",
+              "fields": [
+                "energy_per_capita",
+                "state"
+              ]
+            }
+          }
+        ],
+        "mark": {
+          "type": "geoshape"
+        },
+        "encoding": {
+          "color": {
+            "field": "energy_per_capita",
+            "type": "quantitative",
+            "scale": {
+              "scheme": "purples"
+            },
+            "legend": {
+              "title": "MMBtu/person/yr"
+            }
+          },
+          "tooltip": [
+            {
+              "field": "state",
+              "type": "nominal",
+              "title": "State"
+            },
+            {
+              "field": "energy_per_capita",
+              "type": "quantitative",
+              "title": "Energy/person (MMBtu)"
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "articles": [
+    {
+      "title": "Climate at a Glance: Statewide Time Series",
+      "url": "https://www.ncei.noaa.gov/access/monitoring/climate-at-a-glance/statewide/time-series",
+      "publisher": "NOAA National Centers for Environmental Information",
+      "published_at": "2025-01-15T00:00:00Z"
+    },
+    {
+      "title": "Residential Energy Consumption Survey (RECS): Air Conditioning",
+      "url": "https://www.eia.gov/consumption/residential/",
+      "publisher": "U.S. Energy Information Administration",
+      "published_at": "2024-09-01T00:00:00Z"
+    },
+    {
+      "title": "State Energy Data System (SEDS): Consumption",
+      "url": "https://www.eia.gov/state/seds/",
+      "publisher": "U.S. Energy Information Administration",
+      "published_at": "2024-06-30T00:00:00Z"
+    }
+  ]
+}

@@ -1,0 +1,191 @@
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@0,500;0,600;0,700;0,800;0,900;1,500;1,600&family=Source+Serif+4:ital,opsz,wght@0,8..60,400;0,8..60,500;0,8..60,600;1,8..60,400;1,8..60,500&family=Libre+Franklin:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Color system — single source of truth.
+ * Dark, journalistic "newsprint at night" palette. Every Tailwind color
+ * token (ink / accent / surface) is wired to these variables in
+ * tailwind.config.js, and the Vega chart theme reads them at runtime,
+ * so this block is the only place the scheme is defined.
+ */
+:root {
+  /* Surfaces — warm near-black, with a faintly cooler ink cast */
+  --color-surface: #0d0f14;        /* page background */
+  --color-surface-raised: #14171f; /* subtle raised band */
+  --color-surface-card: #171b24;   /* elevated cards / figures */
+  --color-surface-inset: #0f1218;  /* pills, code, recessed chips */
+  --color-surface-border: #262b36; /* hairlines */
+  --color-surface-border-strong: #343a48;
+
+  /* Ink — warm off-white "newsprint", stepping down to muted meta */
+  --color-ink: #f4f1ea;            /* headlines, primary */
+  --color-ink-light: #c9ccd4;      /* dek, strong body */
+  --color-ink-muted: #888e9c;      /* meta, captions, labels */
+
+  /* Accent — editorial blue, legible on dark; tint for tag fills */
+  --color-accent: #7ba8ff;
+  --color-accent-strong: #9dbdff;  /* hover */
+  --color-accent-tint: rgba(123, 168, 255, 0.12);
+  --color-on-accent: #0b0e15;      /* text atop a solid accent fill */
+
+  color-scheme: dark;
+}
+
+html {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+body {
+  background-color: var(--color-surface);
+  color: var(--color-ink-light);
+  font-family: 'Libre Franklin', system-ui, -apple-system, sans-serif;
+  font-feature-settings: 'kern', 'liga';
+}
+
+/* Headlines get optical kerning + tight tracking for a printed feel */
+.font-display {
+  font-feature-settings: 'kern', 'liga', 'dlig';
+}
+
+/* Slim, custom scrollbar so dark chrome stays consistent */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-surface-border-strong) transparent;
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb {
+  background: var(--color-surface-border-strong);
+  border-radius: 999px;
+  border: 3px solid var(--color-surface);
+}
+
+::selection {
+  background: var(--color-accent-tint);
+  color: var(--color-ink);
+}
+
+/* ---------------------------------------------------------------------------
+ * Charts — interaction, tooltip theme, and entrance animation.
+ * The Vega theme (fonts/colors) lives in chartTheme.ts; this is the chrome
+ * around the SVG that CSS owns: the hover tooltip and the reveal motion.
+ * ------------------------------------------------------------------------- */
+
+/* Custom tooltip (vega-embed tooltip theme: 'custom') */
+#vg-tooltip-element.vg-tooltip {
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-surface-border-strong);
+  border-radius: 10px;
+  box-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.85);
+  color: var(--color-ink-light);
+  font-family: 'Libre Franklin', system-ui, sans-serif;
+  font-size: 12px;
+  padding: 9px 12px;
+  max-width: 320px;
+}
+#vg-tooltip-element.vg-tooltip h2 {
+  color: var(--color-ink);
+  font-family: 'Playfair Display', Georgia, serif;
+  font-size: 14px;
+  margin-bottom: 6px;
+}
+#vg-tooltip-element.vg-tooltip td.key {
+  color: var(--color-ink-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  font-size: 10px;
+  font-weight: 600;
+  padding-right: 12px;
+  vertical-align: top;
+  /* Keep a field label on one line so it doesn't wrap mid-phrase (e.g.
+     "ALCOHOL LITRES PER CAPITA"); the 320px max-width still bounds runaways. */
+  white-space: nowrap;
+}
+#vg-tooltip-element.vg-tooltip td.value {
+  color: var(--color-ink);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+/* Hover affordance over interactive marks */
+.chart-embed canvas,
+.chart-embed svg .mark-symbol path,
+.chart-embed svg .mark-rect path,
+.chart-embed svg .mark-line path {
+  cursor: crosshair;
+}
+
+/* Entrance: fade + lift the whole figure once it scrolls into view */
+.chart-embed {
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 0.55s ease, transform 0.55s cubic-bezier(0.2, 0.7, 0.2, 1);
+  /* Faceted small-multiples size to a fixed step width and can exceed a narrow
+     viewport; let them scroll horizontally rather than clip the last panel.
+     Single-view charts use width:'container' and never overflow, so no scrollbar
+     appears for them. */
+  overflow-x: auto;
+}
+.chart-embed.chart-in {
+  opacity: 1;
+  transform: none;
+}
+
+/* Line draw-on: the stroke paints from start to finish */
+.chart-embed svg .mark-line path {
+  stroke-dasharray: 2400;
+  stroke-dashoffset: 2400;
+}
+.chart-embed.chart-in svg .mark-line path {
+  animation: chart-draw 1.5s cubic-bezier(0.45, 0.05, 0.2, 1) 0.15s forwards;
+}
+
+/* Area fill fades up under the drawing line */
+.chart-embed svg .mark-area path { opacity: 0; }
+.chart-embed.chart-in svg .mark-area path {
+  animation: chart-fade 1s ease 0.5s forwards;
+}
+
+/* Bars grow from their baseline */
+.chart-embed svg .mark-rect path {
+  transform-box: fill-box;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+.chart-embed.chart-in svg .mark-rect path {
+  animation: chart-grow 0.85s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
+}
+
+/* Text-mark halos (annotation labels) must paint their stroke BEHIND the fill,
+ * otherwise a wide background-colored stroke eats the glyphs. SVG paint-order
+ * isn't exposed by Vega-Lite mark props, so we set it here for every chart label. */
+.chart-embed svg .mark-text text { paint-order: stroke fill; }
+
+/* Value labels / text fade in once bars settle */
+.chart-embed svg .mark-text text { opacity: 0; }
+.chart-embed.chart-in svg .mark-text text {
+  animation: chart-fade 0.5s ease 0.7s forwards;
+}
+
+@keyframes chart-draw { to { stroke-dashoffset: 0; } }
+@keyframes chart-fade { to { opacity: 1; } }
+@keyframes chart-grow { to { transform: scaleX(1); } }
+
+/* Respect users who prefer reduced motion: show everything, animate nothing */
+@media (prefers-reduced-motion: reduce) {
+  .chart-embed,
+  .chart-embed.chart-in svg .mark-line path,
+  .chart-embed.chart-in svg .mark-area path,
+  .chart-embed.chart-in svg .mark-rect path,
+  .chart-embed.chart-in svg .mark-text text {
+    animation: none !important;
+    transition: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+}

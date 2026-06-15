@@ -1,0 +1,31 @@
+import React from 'react';
+import { Chart } from './Chart';
+import { StatCallout } from './StatCallout';
+import { StatsBadge } from './StatsBadge';
+import type { Visual, Dataset } from '../types/story';
+
+interface VisualBlockProps {
+  visual: Visual;
+  dataset: Dataset;
+}
+
+export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset }) => (
+  <figure className="my-12 rounded-xl border border-surface-border bg-surface-card px-6 py-7 shadow-[0_1px_0_0_rgba(255,255,255,0.02),0_12px_32px_-16px_rgba(0,0,0,0.7)]">
+    {visual.callout ? (
+      <div className="flex flex-col gap-6 sm:flex-row sm:items-stretch">
+        <div className="sm:order-2 sm:flex-1">
+          <Chart dataset={dataset} spec={visual.vega_lite} annotations={visual.annotations} />
+        </div>
+        <div className="sm:order-1 sm:flex-none">
+          <StatCallout callout={visual.callout} />
+        </div>
+      </div>
+    ) : (
+      <Chart dataset={dataset} spec={visual.vega_lite} annotations={visual.annotations} />
+    )}
+    <figcaption className="mt-5 border-t border-surface-border pt-4 font-serif text-sm italic leading-relaxed text-ink-muted">
+      {visual.caption}
+    </figcaption>
+    {visual.stats && <StatsBadge stats={visual.stats} />}
+  </figure>
+);

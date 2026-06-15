@@ -1,0 +1,265 @@
+// Package store provides SQLite-backed persistence for Story bundles.
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite"
+)
+
+// ErrNotFound is returned when a story cannot be located.
+var ErrNotFound = errors.New("story not found")
+
+// ErrSlugConflict is returned on a UNIQUE constraint violation for slug.
+var ErrSlugConflict = errors.New("slug already exists")
+
+// StorySummary is returned in list endpoints — no bundle payload.
+type StorySummary struct {
+	ID          string    `json:"id"`
+	Slug        string    `json:"slug"`
+	Title       string    `json:"title"`
+	Dek         string    `json:"dek"`
+	Status      string    `json:"status"`
+	PublishedAt *string   `json:"published_at"`
+	TopicTags   []string  `json:"topic_tags"`
+	CreatedAt   time.Time `json:"created_at"`
+}
+
+// Store holds the database connection and prepared statements.
+type Store struct {
+	db *sql.DB
+}
+
+// New opens (or creates) the SQLite database at dsn, runs migrations, and
+// returns a ready Store.
+func New(dsn string) (*Store, error) {
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open db: %w", err)
+	}
+	if err := db.Ping(); err != nil {
+		return nil, fmt.Errorf("ping db: %w", err)
+	}
+	// Enable WAL for slightly better concurrent read performance.
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
+		return nil, fmt.Errorf("wal mode: %w", err)
+	}
+	if err := migrate(db); err != nil {
+		return nil, fmt.Errorf("migrate: %w", err)
+	}
+	return &Store{db: db}, nil
+}
+
+// Close releases the underlying database connection.
+func (s *Store) Close() error { return s.db.Close() }
+
+func migrate(db *sql.DB) error {
+	_, err := db.Exec(`
+CREATE TABLE IF NOT EXISTS stories (
+    id           TEXT PRIMARY KEY,
+    slug         TEXT NOT NULL UNIQUE,
+    title        TEXT NOT NULL,
+    dek          TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'draft',
+    published_at TEXT,
+    topic_tags   TEXT NOT NULL DEFAULT '[]',
+    bundle       TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stories_status       ON stories(status);
+CREATE INDEX IF NOT EXISTS idx_stories_published_at ON stories(published_at DESC);
+CREATE INDEX IF NOT EXISTS idx_stories_slug         ON stories(slug);
+`)
+	return err
+}
+
+// Create inserts a new story as status="draft". Returns ErrSlugConflict on
+// a duplicate slug.
+func (s *Store) Create(id, slug, title, dek string, topicTags []string, bundle json.RawMessage) error {
+	tagsJSON, err := json.Marshal(topicTags)
+	if err != nil {
+		return fmt.Errorf("marshal tags: %w", err)
+	}
+	now := time.Now().UTC().Format(time.RFC3339)
+	_, err = s.db.Exec(
+		`INSERT INTO stories (id, slug, title, dek, status, published_at, topic_tags, bundle, created_at)
+         VALUES (?, ?, ?, ?, 'draft', NULL, ?, ?, ?)`,
+		id, slug, title, dek, string(tagsJSON), string(bundle), now,
+	)
+	if err != nil {
+		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
+			return ErrSlugConflict
+		}
+		return fmt.Errorf("insert story: %w", err)
+	}
+	return nil
+}
+
+// GetBySlug returns the full bundle JSON for a story by slug.
+// Returns ErrNotFound if no matching story exists.
+func (s *Store) GetBySlug(slug string) (json.RawMessage, string, error) {
+	var bundle, status string
+	var publishedAt sql.NullString
+	err := s.db.QueryRow(
+		`SELECT bundle, status, published_at FROM stories WHERE slug = ?`, slug,
+	).Scan(&bundle, &status, &publishedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", ErrNotFound
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("get by slug: %w", err)
+	}
+	// The stored bundle is frozen at submission time (status="draft",
+	// published_at=null). The columns are the authoritative lifecycle state,
+	// so patch them back into the served JSON.
+	patched, err := patchLifecycle(json.RawMessage(bundle), status, publishedAt)
+	if err != nil {
+		return nil, "", err
+	}
+	return patched, status, nil
+}
+
+// patchLifecycle overrides the status and published_at fields of a stored
+// bundle with the authoritative column values, leaving all other fields intact.
+func patchLifecycle(bundle json.RawMessage, status string, publishedAt sql.NullString) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(bundle, &m); err != nil {
+		return nil, fmt.Errorf("patch lifecycle: %w", err)
+	}
+	statusJSON, _ := json.Marshal(status)
+	m["status"] = statusJSON
+	if publishedAt.Valid {
+		pubJSON, _ := json.Marshal(publishedAt.String)
+		m["published_at"] = pubJSON
+	} else {
+		m["published_at"] = json.RawMessage("null")
+	}
+	return json.Marshal(m)
+}
+
+// GetByID returns the bundle JSON and status for a story by id.
+func (s *Store) GetByID(id string) (json.RawMessage, string, error) {
+	var bundle, status string
+	err := s.db.QueryRow(
+		`SELECT bundle, status FROM stories WHERE id = ?`, id,
+	).Scan(&bundle, &status)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", ErrNotFound
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("get by id: %w", err)
+	}
+	return json.RawMessage(bundle), status, nil
+}
+
+// ListPublished returns published story summaries, newest first.
+// If tagFilter is non-empty only stories whose topic_tags contain it are returned.
+// limit <= 0 means no limit.
+func (s *Store) ListPublished(tagFilter string, limit int) ([]StorySummary, error) {
+	query := `SELECT id, slug, title, dek, status, published_at, topic_tags, created_at
+              FROM stories
+              WHERE status = 'published'`
+	args := []any{}
+
+	if tagFilter != "" {
+		// SQLite JSON array: json_each unpacks the array and we match the value.
+		query += ` AND EXISTS (
+            SELECT 1 FROM json_each(topic_tags) WHERE value = ?
+        )`
+		args = append(args, tagFilter)
+	}
+	query += ` ORDER BY published_at DESC`
+	if limit > 0 {
+		query += fmt.Sprintf(` LIMIT %d`, limit)
+	}
+
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("list published: %w", err)
+	}
+	defer rows.Close()
+	return scanSummaries(rows)
+}
+
+// ListDrafts returns all draft story summaries, newest first.
+func (s *Store) ListDrafts() ([]StorySummary, error) {
+	rows, err := s.db.Query(`
+        SELECT id, slug, title, dek, status, published_at, topic_tags, created_at
+        FROM stories
+        WHERE status = 'draft'
+        ORDER BY created_at DESC`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("list drafts: %w", err)
+	}
+	defer rows.Close()
+	return scanSummaries(rows)
+}
+
+// Publish transitions a story from draft to published and sets published_at.
+// Returns ErrNotFound if the story doesn't exist.
+func (s *Store) Publish(id string) error {
+	now := time.Now().UTC().Format(time.RFC3339)
+	res, err := s.db.Exec(
+		`UPDATE stories SET status='published', published_at=? WHERE id=? AND status='draft'`,
+		now, id,
+	)
+	if err != nil {
+		return fmt.Errorf("publish: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		// Either not found or already published — check existence.
+		var exists int
+		_ = s.db.QueryRow(`SELECT COUNT(1) FROM stories WHERE id=?`, id).Scan(&exists)
+		if exists == 0 {
+			return ErrNotFound
+		}
+		// Already published — that's fine, idempotent.
+	}
+	return nil
+}
+
+// Reject deletes a story (regardless of status).
+// Returns ErrNotFound if the story doesn't exist.
+func (s *Store) Reject(id string) error {
+	res, err := s.db.Exec(`DELETE FROM stories WHERE id=?`, id)
+	if err != nil {
+		return fmt.Errorf("reject: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func scanSummaries(rows *sql.Rows) ([]StorySummary, error) {
+	var out []StorySummary
+	for rows.Next() {
+		var s StorySummary
+		var publishedAt sql.NullString
+		var tagsJSON, createdAt string
+		if err := rows.Scan(&s.ID, &s.Slug, &s.Title, &s.Dek, &s.Status, &publishedAt, &tagsJSON, &createdAt); err != nil {
+			return nil, fmt.Errorf("scan row: %w", err)
+		}
+		if publishedAt.Valid {
+			s.PublishedAt = &publishedAt.String
+		}
+		if err := json.Unmarshal([]byte(tagsJSON), &s.TopicTags); err != nil {
+			s.TopicTags = []string{}
+		}
+		t, _ := time.Parse(time.RFC3339, createdAt)
+		s.CreatedAt = t
+		out = append(out, s)
+	}
+	if out == nil {
+		out = []StorySummary{}
+	}
+	return out, rows.Err()
+}

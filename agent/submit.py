@@ -1,0 +1,649 @@
+#!/usr/bin/env python3
+"""submit.py — Validate a Story bundle and POST it to the DataViz API.
+
+Usage:
+    python3 agent/submit.py [--dry-run] [--strict] <bundle.json>
+
+Options:
+    --dry-run    Validate only; skip the POST. Exits nonzero on validation failure.
+    --strict     Promote integrity WARNINGS to fatal (they will block submission).
+
+Environment variables:
+    API_BASE     Base URL of the API server  (default: http://localhost:8080)
+    AUTH_TOKEN   Bearer token for the API    (required unless --dry-run)
+
+Exit codes:
+    0  Validation passed (and POST succeeded unless --dry-run).
+    1  Validation failed or POST returned a non-2xx status.
+"""
+
+import json
+import os
+import sys
+import urllib.request
+import urllib.error
+from pathlib import Path
+from datetime import datetime, timezone
+
+# ---------------------------------------------------------------------------
+# Attempt to import jsonschema; fall back to structural checks if unavailable.
+# ---------------------------------------------------------------------------
+try:
+    import jsonschema
+    _HAS_JSONSCHEMA = True
+except ImportError:
+    _HAS_JSONSCHEMA = False
+
+# Statistical-integrity gate (stdlib-only, sibling module). Catches p-hacking,
+# unverified statistics, and causation language as stories get looser.
+import integrity
+
+
+# ---------------------------------------------------------------------------
+# Schema path (relative to this file's parent directory)
+# ---------------------------------------------------------------------------
+_SCHEMA_PATH = Path(__file__).parent.parent / "schema" / "story.schema.json"
+
+
+def load_json(path: str) -> dict:
+    with open(path, "r", encoding="utf-8") as f:
+        return json.load(f)
+
+
+# ---------------------------------------------------------------------------
+# Structural / cross-field validators
+# (These run regardless of whether jsonschema is available.)
+# ---------------------------------------------------------------------------
+
+REQUIRED_TOP_LEVEL = [
+    "slug", "title", "dek", "topic_tags",
+    "status", "published_at", "datasets", "visuals", "articles",
+]
+
+REQUIRED_DATASET_FIELDS = ["id", "columns", "rows", "source_url", "publisher", "license", "retrieved_at"]
+REQUIRED_COLUMN_FIELDS  = ["name", "type"]
+REQUIRED_VISUAL_FIELDS  = ["id", "dataset_id", "caption", "vega_lite"]
+REQUIRED_ARTICLE_FIELDS = ["title", "url", "publisher", "published_at"]
+
+VALID_COLUMN_TYPES = {"number", "string", "date"}
+VALID_STATUSES     = {"draft", "published"}
+SLUG_PATTERN_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
+
+
+def _is_rfc3339(s) -> bool:
+    """Accept any string that Python's fromisoformat can parse as a datetime."""
+    if not isinstance(s, str):
+        return False
+    # Normalise trailing Z
+    s = s.replace("Z", "+00:00")
+    try:
+        datetime.fromisoformat(s)
+        return True
+    except ValueError:
+        return False
+
+
+def _collect_encoding_fields(node, out: list) -> None:
+    """Walk a vega_lite spec collecting every encoding 'field' (recursively across
+    layer/facet/concat/spec). Mirrors the Go validator. Skips transform blocks."""
+    if isinstance(node, dict):
+        for key, val in node.items():
+            if key == "transform":
+                continue
+            if key in ("encoding", "facet"):
+                _collect_channel_fields(val, out)
+            else:
+                _collect_encoding_fields(val, out)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_encoding_fields(item, out)
+
+
+def _collect_channel_fields(node, out: list) -> None:
+    if isinstance(node, dict):
+        f = node.get("field")
+        if isinstance(f, str) and f:
+            out.append(f)
+        for key, val in node.items():
+            if key == "field":
+                continue
+            _collect_channel_fields(val, out)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_channel_fields(item, out)
+
+
+def _collect_transform_outputs(node, out: set) -> None:
+    """Collect field names synthesized by vega_lite transforms (calculate/fold/
+    aggregate/joinaggregate/window 'as', fold defaults, lookup from.fields)."""
+    if isinstance(node, dict):
+        steps = node.get("transform")
+        if isinstance(steps, list):
+            for step in steps:
+                if not isinstance(step, dict):
+                    continue
+                as_val = step.get("as")
+                if isinstance(as_val, str) and as_val:
+                    out.add(as_val)
+                elif isinstance(as_val, list):
+                    out.update(a for a in as_val if isinstance(a, str) and a)
+                for op_key in ("aggregate", "joinaggregate", "window"):
+                    ops = step.get(op_key)
+                    if isinstance(ops, list):
+                        for op in ops:
+                            if isinstance(op, dict) and isinstance(op.get("as"), str) and op["as"]:
+                                out.add(op["as"])
+                if "fold" in step and "as" not in step:
+                    out.update(("key", "value"))
+                frm = step.get("from")
+                if isinstance(frm, dict) and isinstance(frm.get("fields"), list):
+                    out.update(f for f in frm["fields"] if isinstance(f, str) and f)
+        for val in node.values():
+            _collect_transform_outputs(val, out)
+    elif isinstance(node, list):
+        for item in node:
+            _collect_transform_outputs(item, out)
+
+
+def structural_validate(bundle: dict) -> list[str]:
+    """Run structural and cross-field checks. Returns a list of error strings."""
+    errors = []
+
+    # --- top-level required fields ---
+    for field in REQUIRED_TOP_LEVEL:
+        if field not in bundle:
+            errors.append(f"Missing top-level field: '{field}'")
+
+    if errors:
+        # Can't safely continue without the basics
+        return errors
+
+    # --- slug ---
+    slug = bundle.get("slug", "")
+    if not isinstance(slug, str) or not slug:
+        errors.append("'slug' must be a non-empty string.")
+    else:
+        if not all(c in SLUG_PATTERN_CHARS for c in slug):
+            errors.append(f"'slug' contains invalid characters (must match ^[a-z0-9]+(-[a-z0-9]+)*$): {slug!r}")
+        if slug.startswith("-") or slug.endswith("-") or "--" in slug:
+            errors.append(f"'slug' has invalid hyphen placement: {slug!r}")
+
+    # --- title, dek ---
+    for field in ("title", "dek"):
+        v = bundle.get(field)
+        if not isinstance(v, str) or not v.strip():
+            errors.append(f"'{field}' must be a non-empty string.")
+
+    # --- topic_tags ---
+    tags = bundle.get("topic_tags")
+    if not isinstance(tags, list):
+        errors.append("'topic_tags' must be an array.")
+
+    # --- status ---
+    status = bundle.get("status")
+    if status not in VALID_STATUSES:
+        errors.append(f"'status' must be one of {sorted(VALID_STATUSES)}, got {status!r}.")
+
+    # --- published_at ---
+    pat = bundle.get("published_at")
+    if pat is not None and not _is_rfc3339(pat):
+        errors.append(f"'published_at' must be an RFC3339 string or null, got {pat!r}.")
+
+    # --- datasets ---
+    datasets = bundle.get("datasets")
+    if not isinstance(datasets, list) or len(datasets) < 1:
+        errors.append("'datasets' must be a non-empty array.")
+        datasets = []
+
+    dataset_ids = set()
+    dataset_column_names: dict[str, set] = {}
+
+    for i, ds in enumerate(datasets):
+        prefix = f"datasets[{i}]"
+        if not isinstance(ds, dict):
+            errors.append(f"{prefix} is not an object.")
+            continue
+
+        for field in REQUIRED_DATASET_FIELDS:
+            if field not in ds or ds[field] is None:
+                errors.append(f"{prefix}: missing or null required field '{field}'.")
+            elif field in ("source_url", "publisher", "license") and (not isinstance(ds[field], str) or not ds[field].strip()):
+                errors.append(f"{prefix}.{field} must be a non-empty string.")
+
+        ds_id = ds.get("id")
+        if not isinstance(ds_id, str) or not ds_id:
+            errors.append(f"{prefix}: 'id' must be a non-empty string.")
+        elif ds_id in dataset_ids:
+            errors.append(f"{prefix}: duplicate dataset id {ds_id!r}.")
+        else:
+            dataset_ids.add(ds_id)
+
+        # retrieved_at must be RFC3339
+        rat = ds.get("retrieved_at")
+        if rat is not None and not _is_rfc3339(rat):
+            errors.append(f"{prefix}: 'retrieved_at' must be an RFC3339 string, got {rat!r}.")
+
+        # source_url basic check
+        src = ds.get("source_url", "")
+        if isinstance(src, str) and src and not (src.startswith("http://") or src.startswith("https://")):
+            errors.append(f"{prefix}: 'source_url' does not look like an http/https URL: {src!r}.")
+
+        # columns
+        cols = ds.get("columns")
+        col_names: set[str] = set()
+        if not isinstance(cols, list) or len(cols) < 1:
+            errors.append(f"{prefix}: 'columns' must be a non-empty array.")
+        else:
+            for j, col in enumerate(cols):
+                cprefix = f"{prefix}.columns[{j}]"
+                if not isinstance(col, dict):
+                    errors.append(f"{cprefix} is not an object.")
+                    continue
+                for cf in REQUIRED_COLUMN_FIELDS:
+                    if cf not in col:
+                        errors.append(f"{cprefix}: missing field '{cf}'.")
+                ctype = col.get("type")
+                if ctype not in VALID_COLUMN_TYPES:
+                    errors.append(f"{cprefix}: 'type' must be one of {sorted(VALID_COLUMN_TYPES)}, got {ctype!r}.")
+                cname = col.get("name")
+                if isinstance(cname, str) and cname:
+                    if cname in col_names:
+                        errors.append(f"{cprefix}: duplicate column name {cname!r}.")
+                    col_names.add(cname)
+
+        if ds_id:
+            dataset_column_names[ds_id] = col_names
+
+        # rows must be a list
+        rows = ds.get("rows")
+        if not isinstance(rows, list):
+            errors.append(f"{prefix}: 'rows' must be an array.")
+
+    # --- derived_from cross-field: ids must resolve to other datasets (not self),
+    #     and a derived dataset must carry a methodology_note. ---
+    for i, ds in enumerate(datasets):
+        if not isinstance(ds, dict):
+            continue
+        derived = ds.get("derived_from")
+        if not derived:
+            continue
+        prefix = f"datasets[{i}]"
+        if not isinstance(derived, list):
+            errors.append(f"{prefix}: 'derived_from' must be an array.")
+            continue
+        note = ds.get("methodology_note")
+        if not isinstance(note, str) or not note.strip():
+            errors.append(f"{prefix}: 'derived_from' is set but 'methodology_note' is missing/empty.")
+        for parent in derived:
+            if parent == ds.get("id"):
+                errors.append(f"{prefix}: 'derived_from' lists the dataset itself ({parent!r}).")
+            elif parent not in dataset_ids:
+                errors.append(
+                    f"{prefix}: 'derived_from' references {parent!r} which is not a "
+                    f"dataset id in this story (available: {sorted(dataset_ids)})."
+                )
+
+    # --- visuals ---
+    visuals = bundle.get("visuals")
+    if not isinstance(visuals, list) or len(visuals) < 1:
+        errors.append("'visuals' must be a non-empty array.")
+        visuals = []
+
+    visual_ids = set()
+    for i, vis in enumerate(visuals):
+        vprefix = f"visuals[{i}]"
+        if not isinstance(vis, dict):
+            errors.append(f"{vprefix} is not an object.")
+            continue
+
+        for field in REQUIRED_VISUAL_FIELDS:
+            if field not in vis:
+                errors.append(f"{vprefix}: missing required field '{field}'.")
+
+        vis_id = vis.get("id")
+        if not isinstance(vis_id, str) or not vis_id:
+            errors.append(f"{vprefix}: 'id' must be a non-empty string.")
+        elif vis_id in visual_ids:
+            errors.append(f"{vprefix}: duplicate visual id {vis_id!r}.")
+        else:
+            visual_ids.add(vis_id)
+
+        # Cross-field: dataset_id must resolve
+        ds_id = vis.get("dataset_id")
+        if isinstance(ds_id, str) and ds_id:
+            if ds_id not in dataset_ids:
+                errors.append(
+                    f"{vprefix}: 'dataset_id' {ds_id!r} does not match any dataset id "
+                    f"in this story (available: {sorted(dataset_ids)})."
+                )
+            else:
+                # Cross-field: every encoding field (recursively, across layers/
+                # facets/concats) must be a dataset column OR a transform output.
+                vl = vis.get("vega_lite")
+                if isinstance(vl, dict):
+                    col_names = dataset_column_names.get(ds_id, set())
+                    transform_outputs: set = set()
+                    _collect_transform_outputs(vl, transform_outputs)
+                    allowed = col_names | transform_outputs
+                    enc_fields: list = []
+                    _collect_encoding_fields(vl, enc_fields)
+                    for field_name in enc_fields:
+                        if field_name not in allowed:
+                            errors.append(
+                                f"{vprefix}.vega_lite encoding: field {field_name!r} not "
+                                f"found in dataset {ds_id!r} columns nor produced by a "
+                                f"transform (columns: {sorted(col_names)})."
+                            )
+
+        # caption
+        cap = vis.get("caption")
+        if not isinstance(cap, str) or not cap.strip():
+            errors.append(f"{vprefix}: 'caption' must be a non-empty string.")
+
+        # vega_lite must be an object
+        vl = vis.get("vega_lite")
+        if not isinstance(vl, dict):
+            errors.append(f"{vprefix}: 'vega_lite' must be an object.")
+
+    # --- articles ---
+    articles = bundle.get("articles")
+    if not isinstance(articles, list):
+        errors.append("'articles' must be an array.")
+    else:
+        for i, art in enumerate(articles):
+            aprefix = f"articles[{i}]"
+            if not isinstance(art, dict):
+                errors.append(f"{aprefix} is not an object.")
+                continue
+            for field in REQUIRED_ARTICLE_FIELDS:
+                if field not in art or (isinstance(art[field], str) and not art[field].strip()):
+                    errors.append(f"{aprefix}: missing or empty required field '{field}'.")
+            pub_at = art.get("published_at")
+            if pub_at is not None and not _is_rfc3339(pub_at):
+                errors.append(f"{aprefix}: 'published_at' must be an RFC3339 string, got {pub_at!r}.")
+
+    return errors
+
+
+def _mark_type(vega_lite: dict) -> str:
+    """Best-effort extraction of a spec's top-level mark type (string or {type})."""
+    if not isinstance(vega_lite, dict):
+        return ""
+    mark = vega_lite.get("mark")
+    if isinstance(mark, str):
+        return mark
+    if isinstance(mark, dict) and isinstance(mark.get("type"), str):
+        return mark["type"]
+    # Layered/concat specs have no top-level mark; peek at the first child mark.
+    for key in ("layer", "concat", "hconcat", "vconcat"):
+        children = vega_lite.get(key)
+        if isinstance(children, list):
+            for child in children:
+                mt = _mark_type(child)
+                if mt:
+                    return mt
+    spec = vega_lite.get("spec")
+    if isinstance(spec, dict):
+        return _mark_type(spec)
+    return ""
+
+
+def advisory_notes(bundle: dict) -> list[str]:
+    """Non-fatal narrative-arc nudges. These NEVER affect the exit code — a valid
+    bundle stays valid. They coach the agent toward a coherent story (directive 7 in
+    agent/PROMPT.md): an ordered 3-5 beat arc on one throughline, not a chart dump."""
+    notes: list[str] = []
+    if not isinstance(bundle, dict):
+        return notes
+
+    datasets = bundle.get("datasets") if isinstance(bundle.get("datasets"), list) else []
+    visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
+
+    # --- arc length: 3-5 ordered beats ---
+    n_vis = len(visuals)
+    if n_vis < 3:
+        notes.append(
+            f"Only {n_vis} visual(s). A story is an ordered 3-5 beat arc "
+            "(establish -> decompose -> relate -> consequence), not one or two charts. "
+            "Add beats that each introduce a NEW dimension, or drop the topic if the "
+            "data can't sustain an arc."
+        )
+    elif n_vis > 5:
+        notes.append(
+            f"{n_vis} visuals — likely padded. A tight arc beats a ramble; cut any beat "
+            "that doesn't advance the single throughline."
+        )
+
+    # --- the 'relate' beat usually needs a cross-dataset join ---
+    has_derived = any(
+        isinstance(ds, dict) and ds.get("derived_from") for ds in datasets
+    )
+    if len(datasets) < 2:
+        notes.append(
+            f"Only {len(datasets)} dataset(s). An arc that 'relates' two metrics needs a "
+            "second independently-sourced series and a derived_from join. Single-dataset "
+            "stories rarely clear the throughline bar."
+        )
+    elif not has_derived:
+        notes.append(
+            "No dataset has 'derived_from'. The highest-value beat relates two metrics on "
+            "a shared key via a derived (inner-join) dataset plotted as a scatter — "
+            "consider adding it."
+        )
+
+    # --- chart variety / visual rhythm across beats ---
+    mark_types = [_mark_type(v.get("vega_lite", {})) for v in visuals if isinstance(v, dict)]
+    concrete = [m for m in mark_types if m]
+    if len(concrete) >= 3 and len(set(concrete)) == 1:
+        notes.append(
+            f"All {len(concrete)} visuals use the same mark ('{concrete[0]}'). Vary chart "
+            "types across beats (line/map/heatmap/scatter) so the page has rhythm and each "
+            "beat reads as a distinct step."
+        )
+
+    # --- captions as the prose-free spine ---
+    captions = [
+        v.get("caption", "") for v in visuals
+        if isinstance(v, dict) and isinstance(v.get("caption"), str)
+    ]
+    thin = [c for c in captions if len(c.strip()) < 15]
+    if thin:
+        notes.append(
+            f"{len(thin)} caption(s) are very short. Each caption is a beat's factual "
+            "spine — state the computed number or named extreme it shows (still no prose, "
+            "no causation)."
+        )
+    nonempty = [c.strip() for c in captions if c.strip()]
+    if len(nonempty) != len(set(nonempty)):
+        notes.append(
+            "Duplicate captions detected. Each beat should report a DIFFERENT fact; "
+            "repeating a caption signals two beats showing the same thing."
+        )
+
+    return notes
+
+
+def run_integrity_report(bundle: dict, strict: bool) -> bool:
+    """Run the statistical-integrity gate and print a readable report section.
+
+    Returns True if the bundle passes the gate (no fatal findings), False otherwise.
+    Schema/structural validation is expected to have already passed — this is the
+    correctness layer that sits on top of it. With strict=True, warnings are promoted
+    to fatal. A bad bundle never reaches the API: fatal findings block submit."""
+    findings = integrity.run_integrity_checks(bundle)
+
+    fatal = [f for f in findings if f.is_fatal(strict)]
+    warn  = [f for f in findings if not f.is_fatal(strict)]
+
+    print("\nINTEGRITY CHECKS")
+    print(f"  pearson math: {integrity.pearson_source()}")
+    if not findings:
+        print("  Clean — no statistical-integrity findings.")
+        return True
+
+    if fatal:
+        print(f"\n  INTEGRITY FAILED — {len(fatal)} fatal finding(s):\n")
+        for f in fatal:
+            loc = f" @ {f.where}" if f.where else ""
+            print(f"    x [{f.check}]{loc}: {f.message}")
+    if warn:
+        label = "warning(s)" + (" (use --strict to promote to fatal)" if not strict else "")
+        print(f"\n  {len(warn)} {label}:\n")
+        for f in warn:
+            loc = f" @ {f.where}" if f.where else ""
+            print(f"    ~ [{f.check}]{loc}: {f.message}")
+
+    return len(fatal) == 0
+
+
+def jsonschema_validate(bundle: dict, schema: dict) -> list[str]:
+    """Validate bundle against the JSON Schema using the jsonschema library."""
+    validator_cls = jsonschema.validators.validator_for(schema)
+    validator_cls.check_schema(schema)
+    validator = validator_cls(schema)
+    errs = []
+    for error in validator.iter_errors(bundle):
+        path = " -> ".join(str(p) for p in error.absolute_path) if error.absolute_path else "(root)"
+        errs.append(f"[schema] {path}: {error.message}")
+    return errs
+
+
+def validate(bundle: dict, schema: dict) -> tuple[bool, list[str]]:
+    """Run all validations. Returns (passed, list_of_errors)."""
+    errors = []
+
+    if _HAS_JSONSCHEMA:
+        print("  jsonschema library available — running full JSON Schema validation.")
+        errors += jsonschema_validate(bundle, schema)
+    else:
+        print("  jsonschema library not available — running structural checks only.")
+
+    print("  Running cross-field / structural checks.")
+    errors += structural_validate(bundle)
+
+    return (len(errors) == 0), errors
+
+
+def post_bundle(bundle_json: str, api_base: str, auth_token: str) -> None:
+    url = f"{api_base.rstrip('/')}/api/stories"
+    data = bundle_json.encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=data,
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {auth_token}",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req) as resp:
+            body = resp.read().decode("utf-8")
+            print(f"\nPOST {url}")
+            print(f"Status: {resp.status} {resp.reason}")
+            print(f"Response: {body}")
+            if resp.status not in (200, 201):
+                sys.exit(1)
+    except urllib.error.HTTPError as e:
+        body = e.read().decode("utf-8", errors="replace")
+        print(f"\nPOST {url}")
+        print(f"Status: {e.code} {e.reason}")
+        print(f"Response: {body}")
+        sys.exit(1)
+    except urllib.error.URLError as e:
+        print(f"\nFailed to connect to {url}: {e.reason}")
+        sys.exit(1)
+
+
+def main():
+    args = sys.argv[1:]
+    dry_run = "--dry-run" in args
+    strict = "--strict" in args
+    args = [a for a in args if a not in ("--dry-run", "--strict")]
+
+    if not args:
+        print(__doc__)
+        sys.exit(1)
+
+    bundle_path = args[0]
+
+    # Load bundle
+    try:
+        bundle = load_json(bundle_path)
+    except FileNotFoundError:
+        print(f"ERROR: bundle file not found: {bundle_path}", file=sys.stderr)
+        sys.exit(1)
+    except json.JSONDecodeError as e:
+        print(f"ERROR: invalid JSON in {bundle_path}: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    # Load schema
+    try:
+        schema = load_json(str(_SCHEMA_PATH))
+    except FileNotFoundError:
+        print(f"ERROR: schema not found at {_SCHEMA_PATH}", file=sys.stderr)
+        sys.exit(1)
+
+    print(f"Validating: {bundle_path}")
+    print(f"Schema:     {_SCHEMA_PATH}")
+    if _HAS_JSONSCHEMA:
+        print(f"jsonschema: {jsonschema.__version__}")
+    print()
+
+    passed, errors = validate(bundle, schema)
+
+    if errors:
+        print(f"\nVALIDATION FAILED — {len(errors)} error(s):\n")
+        for err in errors:
+            print(f"  - {err}")
+        print()
+        sys.exit(1)
+
+    print("\nVALIDATION PASSED")
+    print(f"  slug:    {bundle.get('slug')}")
+    print(f"  title:   {bundle.get('title')}")
+    print(f"  status:  {bundle.get('status')}")
+    print(f"  datasets: {len(bundle.get('datasets', []))}")
+    print(f"  visuals:  {len(bundle.get('visuals', []))}")
+    print(f"  articles: {len(bundle.get('articles', []))}")
+
+    # Statistical-integrity gate — runs AFTER schema/structural validation, on both
+    # --dry-run and live submit. Fatal findings block submit exactly like a schema
+    # failure ("a bad bundle never reaches the API"). --strict promotes warnings.
+    integrity_ok = run_integrity_report(bundle, strict)
+    if not integrity_ok:
+        print("\nINTEGRITY GATE BLOCKED SUBMISSION — fix the fatal finding(s) above.")
+        sys.exit(1)
+
+    # Narrative-arc advisories — non-fatal coaching, never blocks a valid bundle.
+    notes = advisory_notes(bundle)
+    if notes:
+        print(f"\nNARRATIVE ADVISORIES — {len(notes)} note(s) (non-fatal; bundle is still valid):\n")
+        for note in notes:
+            print(f"  ~ {note}")
+        print("\n  These do not block submission. Address them to strengthen the story arc.")
+
+    if dry_run:
+        print("\n[dry-run] Skipping POST. Done.")
+        sys.exit(0)
+
+    # Live submit
+    api_base   = os.environ.get("API_BASE", "http://localhost:8080")
+    auth_token = os.environ.get("AUTH_TOKEN", "")
+
+    if not auth_token:
+        print(
+            "\nERROR: AUTH_TOKEN environment variable is not set.\n"
+            "Set it to the bearer token configured on the server, or use --dry-run to skip the POST.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+    with open(bundle_path, "r", encoding="utf-8") as f:
+        bundle_json = f.read()
+
+    post_bundle(bundle_json, api_base, auth_token)
+
+
+if __name__ == "__main__":
+    main()

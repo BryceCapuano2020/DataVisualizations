@@ -1,0 +1,800 @@
+// enhanceSpec — pure transforms that turn a plain agent-authored Vega-Lite spec
+// into a richer, interactive, responsive one at render time. Nothing here
+// invents data: every field used must already exist in the spec's encodings,
+// so the data contract is preserved. Transforms are guarded to only fire on
+// simple single-view specs we recognize; anything exotic passes through with
+// just responsive sizing applied.
+
+import type { VegaLiteSpec } from '../types/story';
+import { hexToRgba, palette } from './chartTheme';
+
+type AnyRec = Record<string, any>;
+
+function markType(spec: AnyRec): string | null {
+  const m = spec.mark;
+  if (!m) return null;
+  return typeof m === 'string' ? m : (m.type ?? null);
+}
+
+// Faceted / concatenated / repeated views (but NOT a plain `layer`, which sizes
+// fine with width:'container'). Encoding-level facets (`encoding.column` /
+// `encoding.row`) count too — they compile to a faceted view even though there's
+// no top-level `facet` operator.
+function isComposite(spec: AnyRec): boolean {
+  return !!(
+    spec.facet ||
+    spec.repeat ||
+    spec.concat ||
+    spec.hconcat ||
+    spec.vconcat ||
+    spec.spec ||
+    spec.encoding?.column ||
+    spec.encoding?.row
+  );
+}
+
+function isSimpleView(spec: AnyRec): boolean {
+  // A single mark + encoding we can safely run the per-mark enhancers on — not
+  // layered, faceted, concatenated, or repeated.
+  return !!spec.encoding && !spec.layer && !isComposite(spec);
+}
+
+// Make a chart fill its container width instead of a fixed pixel width, so it
+// never overflows the article column or clips on mobile.
+function makeResponsive(spec: AnyRec): AnyRec {
+  // Faceted / concat / repeat views do NOT support width:'container' or
+  // autosize:'fit' — applying them overflows the layout (a column-faceted bar
+  // collapses into one giant full-width bar). Size those by band step instead so
+  // each facet renders at its natural width, and leave autosize at Vega's default.
+  if (isComposite(spec)) {
+    const xType = spec.encoding?.x?.type;
+    const xDiscrete = xType === 'nominal' || xType === 'ordinal';
+    if (xDiscrete && spec.width === undefined) {
+      return { ...spec, width: { step: 30 } };
+    }
+    return spec;
+  }
+  const { width: _w, ...rest } = spec;
+  return {
+    ...rest,
+    width: 'container',
+    // NB: no `resize: true`. With it, every hover signal re-runs the `fit` layout,
+    // and on some specs (scatter + regression line on a log x-axis) the re-fit
+    // over-shrinks — the x-axis visibly collapses to a sliver on hover. The charts
+    // are static after load; responsiveness to container width comes from
+    // width:'container' (vega-embed's ResizeObserver), not this flag.
+    autosize: { type: 'fit', contains: 'padding' },
+  };
+}
+
+// LOG-AXIS HYGIENE. Vega-Lite's default log ticks land at 1,2,3,4,5…×10ⁿ,
+// which crowd badly at the low end (e.g. "1,000 10,000 100,000 200,000"
+// overlapping). For any quantitative channel on a log scale we (a) cap tick
+// density to roughly one decade-marker per power of ten, (b) format ticks with
+// SI notation ("~s" → 1k, 10k, 100k), and (c) let overlapping labels drop with
+// a minimum gap. Agent-supplied axis settings always win — we only fill blanks.
+// Applied recursively so it also reaches hand-authored layered specs (which skip
+// the per-mark enhancers).
+function isLogChannel(ch: AnyRec | undefined): boolean {
+  return !!ch && typeof ch === 'object' && ch.scale?.type === 'log';
+}
+
+function tidyLogAxis(channel: AnyRec): AnyRec {
+  const axis: AnyRec = { ...(channel.axis ?? {}) };
+  // Only fill values the agent didn't set, so authored specs keep their intent.
+  if (axis.format === undefined) axis.format = '~s';
+  if (axis.tickCount === undefined) axis.tickCount = 5;
+  if (axis.labelOverlap === undefined) axis.labelOverlap = true;
+  if (axis.labelSeparation === undefined) axis.labelSeparation = 6;
+  // Drop the dense minor ticks (2,3,4…) that cause the crowding; keep decade
+  // gridlines only, unless the agent asked for values explicitly.
+  if (axis.values === undefined && axis.tickMinStep === undefined) {
+    axis.grid = axis.grid ?? true;
+  }
+  return { ...channel, axis };
+}
+
+function tidyLogAxesInView(spec: AnyRec): AnyRec {
+  if (!spec || typeof spec !== 'object') return spec;
+  let next = spec;
+  const enc: AnyRec | undefined = spec.encoding;
+  if (enc) {
+    let encNext = enc;
+    for (const ch of ['x', 'y'] as const) {
+      if (isLogChannel(enc[ch])) {
+        if (encNext === enc) encNext = { ...enc };
+        encNext[ch] = tidyLogAxis(enc[ch]);
+      }
+    }
+    if (encNext !== enc) next = { ...next, encoding: encNext };
+  }
+  // Recurse into layered / concatenated / faceted subtrees.
+  for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
+    const arr = (next as AnyRec)[key];
+    if (Array.isArray(arr)) {
+      const mapped = arr.map(s => tidyLogAxesInView(s));
+      if (mapped.some((s, i) => s !== arr[i])) next = { ...next, [key]: mapped };
+    }
+  }
+  if ((next as AnyRec).spec) {
+    const inner = tidyLogAxesInView((next as AnyRec).spec);
+    if (inner !== (next as AnyRec).spec) next = { ...next, spec: inner };
+  }
+  return next;
+}
+
+function seriesColor(spec: AnyRec, fallback: string): string {
+  const m = spec.mark;
+  if (m && typeof m === 'object' && typeof m.color === 'string') return m.color;
+  return fallback;
+}
+
+// Upgrade a single-series LINE into a layered gradient-area + smooth line +
+// interactive crosshair (vertical rule, emphasized nearest point, tooltip).
+function enhanceLine(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const xField = enc.x?.field;
+  if (!xField) return spec; // can't build a hover selection without an x field
+  const color = seriesColor(spec, palette().accent);
+  const tooltip = enc.tooltip ?? [enc.x, enc.y].filter(Boolean);
+
+  // Area fills toward a zero baseline — meaningless (and ugly) on a log scale,
+  // so only add the gradient fill on linear y scales.
+  const yScaleType = enc.y?.scale?.type;
+  const wantArea = yScaleType !== 'log';
+
+  // Shared positional encoding for every layer.
+  const baseEnc = { x: enc.x, y: enc.y };
+
+  const layers: AnyRec[] = [];
+
+  if (wantArea) {
+    layers.push({
+      mark: {
+        type: 'area',
+        interpolate: 'monotone',
+        line: false,
+        color: {
+          x1: 1, y1: 1, x2: 1, y2: 0,
+          gradient: 'linear',
+          stops: [
+            { offset: 0, color: hexToRgba(color, 0) },
+            { offset: 1, color: hexToRgba(color, 0.28) },
+          ],
+        },
+      },
+      encoding: baseEnc,
+    });
+  }
+
+  // The line itself — smooth, rounded.
+  layers.push({
+    mark: {
+      type: 'line',
+      interpolate: 'monotone',
+      color,
+      strokeWidth: 2.5,
+      strokeCap: 'round',
+      strokeJoin: 'round',
+    },
+    encoding: baseEnc,
+  });
+
+  // Resting points along the line.
+  layers.push({
+    mark: { type: 'point', filled: true, color, size: 36, opacity: 0.9 },
+    encoding: baseEnc,
+  });
+
+  // Invisible wide selectors that capture the nearest x on hover. The tooltip
+  // lives here so it fires anywhere along the band, not only dead-on the point.
+  layers.push({
+    params: [
+      {
+        name: 'hover',
+        select: {
+          type: 'point',
+          fields: [xField],
+          nearest: true,
+          on: 'pointerover',
+          clear: 'pointerout',
+        },
+      },
+    ],
+    mark: { type: 'point', size: 250, opacity: 0 },
+    encoding: { ...baseEnc, tooltip },
+  });
+
+  // Vertical crosshair rule under the hovered x.
+  layers.push({
+    transform: [{ filter: { param: 'hover', empty: false } }],
+    mark: { type: 'rule', color: palette().inkMuted, strokeWidth: 1, strokeDash: [3, 3] },
+    encoding: { x: enc.x },
+  });
+
+  // Emphasized point + tooltip at the hovered datum.
+  layers.push({
+    transform: [{ filter: { param: 'hover', empty: false } }],
+    mark: {
+      type: 'point',
+      filled: true,
+      color,
+      size: 110,
+      stroke: cssBackground(),
+      strokeWidth: 2,
+    },
+    encoding: { ...baseEnc, tooltip },
+  });
+
+  const { mark: _m, encoding: _e, ...rest } = spec;
+  return { ...rest, layer: layers };
+}
+
+// Upgrade a single-series BAR with hover emphasis (non-hovered bars dim) and
+// value labels at the end of each bar.
+function enhanceBar(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const color = seriesColor(spec, palette().accent);
+  const tooltip = enc.tooltip;
+
+  // Detect orientation: horizontal bars have quantitative x + nominal/ordinal y.
+  const horizontal =
+    enc.x?.type === 'quantitative' && (enc.y?.type === 'nominal' || enc.y?.type === 'ordinal');
+  const valueEnc = horizontal ? enc.x : enc.y;
+  const valueField = valueEnc?.field;
+
+  const markBase = typeof spec.mark === 'object' ? spec.mark : {};
+
+  const hoverParam = {
+    name: 'barhover',
+    select: { type: 'point', on: 'pointerover', clear: 'pointerout' },
+  };
+
+  const barLayer: AnyRec = {
+    params: [hoverParam],
+    mark: {
+      ...markBase,
+      type: 'bar',
+      color,
+      cornerRadiusEnd: 3,
+    },
+    encoding: {
+      ...enc,
+      opacity: {
+        condition: { param: 'barhover', value: 1, empty: true },
+        value: 0.55,
+      },
+    },
+  };
+
+  const layers: AnyRec[] = [barLayer];
+
+  // Value labels — only when we can identify the quantitative field.
+  if (valueField) {
+    const labelEnc: AnyRec = horizontal
+      ? { x: enc.x, y: enc.y }
+      : { x: enc.x, y: enc.y };
+    layers.push({
+      mark: {
+        type: 'text',
+        align: horizontal ? 'left' : 'center',
+        baseline: horizontal ? 'middle' : 'bottom',
+        dx: horizontal ? 6 : 0,
+        dy: horizontal ? 0 : -6,
+        fontSize: 11,
+        font: '"Libre Franklin", system-ui, sans-serif',
+        fontWeight: 600,
+        color: palette().inkMuted,
+      },
+      encoding: {
+        ...labelEnc,
+        text: { field: valueField, type: 'quantitative', format: '~s' },
+        tooltip,
+      },
+    });
+  }
+
+  const { mark: _m, encoding: _e, ...rest } = spec;
+  return { ...rest, layer: layers };
+}
+
+// A multi-series chart distinguishes lines/bars by a categorical channel.
+function hasSeries(enc: AnyRec): boolean {
+  return !!(enc.color?.field || enc.detail?.field);
+}
+
+// CONNECTED SCATTERPLOT: a line whose BOTH axes are quantitative metrics and
+// whose point order comes from a time field (encoding.order, or a temporal
+// detail/key). The path traces a trajectory through metric-space, so we mute
+// the connecting path and emphasize the points (optionally year-labeled). This
+// is distinct from an ordinary time-series line (x is temporal/ordinal there).
+function isConnectedScatter(spec: AnyRec): boolean {
+  const enc: AnyRec = spec.encoding ?? {};
+  const bothQuant = enc.x?.type === 'quantitative' && enc.y?.type === 'quantitative';
+  const orderField = enc.order?.field ?? (enc.detail?.type === 'temporal' ? enc.detail?.field : null);
+  return !!(bothQuant && orderField);
+}
+
+// SLOPE CHART: two-period lines, one per category. We can't count x-positions
+// from the spec alone (no data here), and an ordinary multi-series time line
+// also has a categorical x + series — so to avoid hijacking those we only treat
+// a line as a slope chart when the spec OPTS IN, via an explicit two-value
+// `encoding.x.sort` (the two periods) or `encoding.x.scale.domain` of length 2.
+// This is a deliberate clean hook over a fragile heuristic.
+function isSlopeChart(spec: AnyRec): boolean {
+  const enc: AnyRec = spec.encoding ?? {};
+  const xCategorical = enc.x?.type === 'ordinal' || enc.x?.type === 'nominal';
+  const yQuant = enc.y?.type === 'quantitative';
+  const series = !!(enc.color?.field || enc.detail?.field);
+  const twoPeriods =
+    (Array.isArray(enc.x?.sort) && enc.x.sort.length === 2) ||
+    (Array.isArray(enc.x?.scale?.domain) && enc.x.scale.domain.length === 2);
+  return !!(xCategorical && yQuant && series && twoPeriods);
+}
+
+// Style a connected scatterplot: muted ordered path + emphasized points, with
+// optional year/time labels at each point when an order/time field exists.
+function enhanceConnectedScatter(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const color = seriesColor(spec, palette().accent);
+  const orderField = enc.order?.field ?? (enc.detail?.type === 'temporal' ? enc.detail?.field : null);
+  const baseEnc: AnyRec = { x: enc.x, y: enc.y };
+  if (enc.order) baseEnc.order = enc.order;
+  if (enc.detail) baseEnc.detail = enc.detail;
+  const tooltip = enc.tooltip ?? defaultTooltip(enc);
+
+  const layers: AnyRec[] = [
+    {
+      mark: {
+        type: 'line',
+        interpolate: 'cardinal',
+        color: palette().inkMuted,
+        strokeWidth: 1.5,
+        opacity: 0.55,
+      },
+      encoding: baseEnc,
+    },
+    {
+      mark: { type: 'point', filled: true, color, size: 80, opacity: 0.95, stroke: cssBackground(), strokeWidth: 0.8 },
+      encoding: { ...baseEnc, tooltip },
+    },
+  ];
+
+  // Year labels next to each point, when we have an ordering field to label by.
+  if (orderField) {
+    layers.push({
+      mark: {
+        type: 'text',
+        align: 'left',
+        baseline: 'middle',
+        dx: 7,
+        dy: -2,
+        font: '"Libre Franklin", system-ui, sans-serif',
+        fontSize: 10,
+        fontWeight: 600,
+        color: palette().inkMuted,
+      },
+      encoding: { x: enc.x, y: enc.y, text: { field: orderField } },
+    });
+  }
+
+  const { mark: _m, encoding: _e, ...rest } = spec;
+  return { ...rest, layer: layers };
+}
+
+// Style a slope chart: thin per-category lines + points + end labels. We keep
+// the agent's series channel and add value/category labels at the period ends.
+function enhanceSlopeChart(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const series = enc.color ?? enc.detail;
+  const baseEnc: AnyRec = { x: enc.x, y: enc.y };
+  if (enc.color) baseEnc.color = enc.color;
+  if (enc.detail) baseEnc.detail = enc.detail;
+  const tooltip = enc.tooltip ?? defaultTooltip(enc);
+  const labelField = series?.field;
+
+  const layers: AnyRec[] = [
+    {
+      mark: { type: 'line', strokeWidth: 1.5, opacity: 0.85, strokeCap: 'round' },
+      encoding: baseEnc,
+    },
+    {
+      mark: { type: 'point', filled: true, size: 44, opacity: 0.95 },
+      encoding: { ...baseEnc, tooltip },
+    },
+  ];
+
+  // End labels at the rightmost period, identifying each category line.
+  if (labelField) {
+    layers.push({
+      transform: [
+        { window: [{ op: 'last_value', field: enc.x?.field, as: '_lastX' }], frame: [null, null], groupby: [labelField] },
+        { filter: 'datum._lastX === datum["' + enc.x?.field + '"]' },
+      ],
+      mark: {
+        type: 'text',
+        align: 'left',
+        baseline: 'middle',
+        dx: 8,
+        font: '"Libre Franklin", system-ui, sans-serif',
+        fontSize: 10.5,
+        fontWeight: 600,
+      },
+      encoding: { ...baseEnc, text: { field: labelField } },
+    });
+  }
+
+  const { mark: _m, encoding: _e, ...rest } = spec;
+  return { ...rest, layer: layers };
+}
+
+function defaultTooltip(enc: AnyRec): AnyRec[] {
+  return [enc.x, enc.y, enc.color, enc.size].filter(Boolean);
+}
+
+// Distinct values of a field, in stable sorted order, from the sourced rows.
+function distinctValues(rows: AnyRec[] | undefined, field: string): unknown[] {
+  if (!rows || !field) return [];
+  const seen = new Set<unknown>();
+  for (const r of rows) {
+    const v = r?.[field];
+    if (v !== undefined && v !== null) seen.add(v);
+  }
+  return [...seen].sort((a, b) => String(a).localeCompare(String(b)));
+}
+
+// Multi-series LINE: smooth colored lines (palette via theme range.category) +
+// resting points + a nearest-x hover that, crucially, shows EVERY series' value
+// at the hovered x in ONE shared tooltip — not just the single nearest point.
+//
+// This is the canonical Vega-Lite multi-series-tooltip pattern: a `pivot`
+// transform reshapes the long table into one row per x with a column per series,
+// and a single `rule` carries (a) the `nearest` selection that positions the
+// crosshair and (b) an `encoding.tooltip` array listing every series column.
+// Crucially the tooltip lives in ENCODING (not on the mark): paired with a
+// `nearest` point selection, Vega shows it for the nearest datum from ANYWHERE in
+// the plot, instead of only when the pointer is dead-on the 1px rule. Building
+// that explicit tooltip array needs the series names, which we enumerate from the
+// sourced `rows`. If rows aren't available we fall back to a single-point tooltip.
+function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const xField = enc.x?.field;
+  const yField = enc.y?.field;
+  const seriesField = enc.color?.field ?? enc.detail?.field;
+  const baseEnc = { x: enc.x, y: enc.y, color: enc.color, detail: enc.detail };
+  const tooltip = enc.tooltip ?? defaultTooltip(enc);
+  const seriesVals = seriesField ? distinctValues(rows, seriesField) : [];
+
+  const layers: AnyRec[] = [
+    {
+      mark: {
+        type: 'line',
+        interpolate: 'monotone',
+        strokeWidth: 2.25,
+        strokeCap: 'round',
+        strokeJoin: 'round',
+      },
+      encoding: baseEnc,
+    },
+    {
+      mark: { type: 'point', filled: true, size: 30, opacity: 0.85 },
+      encoding: baseEnc,
+    },
+  ];
+
+  // All-series shared tooltip: needs x, y, a series field, and the series names.
+  if (xField && yField && seriesField && seriesVals.length > 0) {
+    const hoverParam = {
+      name: 'hover',
+      select: {
+        type: 'point',
+        fields: [xField],
+        nearest: true,
+        on: 'pointerover',
+        clear: 'pointerout',
+      },
+    };
+    // One tooltip row for x, then one per series (value column from the pivot).
+    const xIsQuant = enc.x?.type === 'quantitative';
+    const yFmt = enc.y?.axis?.format;
+    const tipArray: AnyRec[] = [
+      {
+        field: xField,
+        type: enc.x?.type ?? 'quantitative',
+        title: humanizeField(String(xField)),
+        ...(xIsQuant ? { format: 'd' } : {}),
+      },
+      ...seriesVals.map(v => ({
+        field: String(v),
+        type: 'quantitative',
+        ...(yFmt ? { format: yFmt } : {}),
+      })),
+    ];
+    // Emphasize the point on EVERY series at the hovered x (not just the nearest).
+    layers.push({
+      transform: [{ filter: { param: 'hover', empty: false } }],
+      mark: { type: 'point', filled: true, size: 90, stroke: cssBackground(), strokeWidth: 1.5 },
+      encoding: baseEnc,
+    });
+    // The crosshair rule carries the selection + the shared multi-series tooltip.
+    layers.push({
+      transform: [{ pivot: seriesField, value: yField, groupby: [xField] }],
+      params: [hoverParam],
+      mark: { type: 'rule', color: palette().inkMuted, strokeWidth: 1, strokeDash: [3, 3] },
+      encoding: {
+        x: enc.x,
+        opacity: { condition: { value: 0.8, param: 'hover', empty: false }, value: 0 },
+        tooltip: tipArray,
+      },
+    });
+  } else if (xField) {
+    // No series names to pivot on — fall back to a single nearest-point tooltip.
+    layers.push({
+      params: [
+        {
+          name: 'hover',
+          select: { type: 'point', fields: [xField], nearest: true, on: 'pointerover', clear: 'pointerout' },
+        },
+      ],
+      mark: { type: 'point', size: 200, opacity: 0 },
+      encoding: { ...baseEnc, tooltip },
+    });
+    layers.push({
+      transform: [{ filter: { param: 'hover', empty: false } }],
+      mark: { type: 'rule', color: palette().inkMuted, strokeWidth: 1, strokeDash: [3, 3] },
+      encoding: { x: enc.x },
+    });
+    layers.push({
+      transform: [{ filter: { param: 'hover', empty: false } }],
+      mark: { type: 'point', filled: true, size: 110, stroke: cssBackground(), strokeWidth: 2 },
+      encoding: { ...baseEnc, tooltip },
+    });
+  }
+
+  const { mark: _m, encoding: _e, ...rest } = spec;
+  return { ...rest, layer: layers };
+}
+
+// Multi-series BAR (grouped or stacked): palette colors + hover that dims the
+// non-hovered bars. No value labels — they collide on grouped/stacked bars.
+function enhanceMultiSeriesBar(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const markBase = typeof spec.mark === 'object' ? spec.mark : {};
+  const tooltip = enc.tooltip ?? defaultTooltip(enc);
+
+  return {
+    ...spec,
+    params: [{ name: 'barhover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
+    mark: { ...markBase, type: 'bar', cornerRadiusEnd: 2 },
+    encoding: {
+      ...enc,
+      opacity: { condition: { param: 'barhover', value: 1, empty: true }, value: 0.5 },
+      tooltip,
+    },
+  };
+}
+
+// SCATTER (point/circle/square): styled points with a halo, a tooltip, and — when
+// both axes are quantitative — a muted dashed linear regression trend line so the
+// relationship between the two metrics reads at a glance.
+function enhanceScatter(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const markBase = typeof spec.mark === 'object' ? spec.mark : {};
+  const markName = typeof spec.mark === 'string' ? spec.mark : (spec.mark?.type ?? 'point');
+  const color = enc.color?.field ? undefined : seriesColor(spec, palette().accent);
+  const tooltip = enc.tooltip ?? defaultTooltip(enc);
+
+  const pointEnc: AnyRec = { ...enc, tooltip };
+  const pointLayer: AnyRec = {
+    mark: {
+      ...markBase,
+      type: markName,
+      filled: true,
+      size: enc.size ? undefined : 90,
+      opacity: 0.82,
+      stroke: cssBackground(),
+      strokeWidth: 0.6,
+      ...(color ? { color } : {}),
+    },
+    encoding: pointEnc,
+  };
+
+  const layers: AnyRec[] = [pointLayer];
+
+  const xField = enc.x?.field;
+  const yField = enc.y?.field;
+  const bothQuant = enc.x?.type === 'quantitative' && enc.y?.type === 'quantitative';
+  if (xField && yField && bothQuant) {
+    layers.unshift({
+      transform: [{ regression: yField, on: xField }],
+      mark: { type: 'line', color: palette().inkMuted, strokeWidth: 1.5, strokeDash: [4, 3], opacity: 0.8 },
+      encoding: {
+        x: { field: xField, type: 'quantitative' },
+        y: { field: yField, type: 'quantitative' },
+      },
+    });
+  }
+
+  const { mark: _m, encoding: _e, ...rest } = spec;
+  // A scatter at Vega's default 200px height reads as cramped, especially beside
+  // a stat callout. Give it a comfortable default when the agent didn't set one.
+  if (rest.height === undefined) rest.height = 340;
+  return { ...rest, layer: layers };
+}
+
+// HEATMAP (rect): give a quantitative color channel a perceptual sequential
+// scheme if the agent didn't specify one, and add a hover stroke for the cell.
+function enhanceHeatmap(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const markBase = typeof spec.mark === 'object' ? spec.mark : {};
+  const tooltip = enc.tooltip ?? defaultTooltip(enc);
+
+  const color = { ...(enc.color ?? {}) };
+  if (color.field && color.type === 'quantitative' && !color.scale) {
+    color.scale = { scheme: 'viridis' };
+  }
+
+  return {
+    ...spec,
+    params: [{ name: 'cellhover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
+    mark: { ...markBase, type: 'rect', cornerRadius: 2 },
+    encoding: {
+      ...enc,
+      color,
+      tooltip,
+      stroke: { condition: { param: 'cellhover', empty: false, value: palette().ink }, value: 'transparent' },
+      strokeWidth: { condition: { param: 'cellhover', empty: false, value: 1.5 }, value: 0 },
+    },
+  };
+}
+
+// CHOROPLETH (geoshape): a map. Unlike every other chart here, its top-level
+// `data` is the GEOMETRY (a topojson URL) and the sourced rows arrive via a
+// lookup transform — see Chart.tsx and usesGeoshape. This enhancer only styles:
+// it gives a quantitative color channel a sequential scheme, draws hairline
+// region borders, adds a hover emphasis, and guarantees the map has a height
+// (a geoshape with no height collapses, since width is responsive).
+function enhanceGeoshape(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const markBase = typeof spec.mark === 'object' ? spec.mark : {};
+  const tooltip = enc.tooltip ?? [enc.color, enc.detail].filter(Boolean);
+
+  const color = { ...(enc.color ?? {}) };
+  if (color.field && color.type === 'quantitative' && !color.scale) {
+    color.scale = { scheme: 'yelloworangered' };
+  }
+
+  return {
+    ...spec,
+    height: spec.height ?? 460,
+    params: [{ name: 'geohover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
+    mark: { ...markBase, type: 'geoshape' },
+    encoding: {
+      ...enc,
+      color,
+      tooltip,
+      // Hairline borders between regions; thicken + darken the hovered one.
+      stroke: { condition: { param: 'geohover', empty: false, value: palette().ink }, value: cssBackground() },
+      strokeWidth: { condition: { param: 'geohover', empty: false, value: 1.4 }, value: 0.5 },
+    },
+  };
+}
+
+// usesGeoshape reports whether a spec renders a map anywhere in its tree. Maps
+// are wired differently from every other chart: their top-level `data` is the
+// geometry, so Chart.tsx must NOT overwrite it with the dataset rows (those flow
+// in through a lookup against the named `source` dataset instead).
+export function usesGeoshape(spec: AnyRec): boolean {
+  if (!spec || typeof spec !== 'object') return false;
+  if (markType(spec) === 'geoshape') return true;
+  for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
+    const arr = (spec as AnyRec)[key];
+    if (Array.isArray(arr) && arr.some(s => usesGeoshape(s))) return true;
+  }
+  if ((spec as AnyRec).spec && usesGeoshape((spec as AnyRec).spec)) return true;
+  return false;
+}
+
+// Read the page surface color so hovered points get a clean halo ring.
+export function cssBackground(): string {
+  if (typeof window === 'undefined') return '#171b24';
+  const v = getComputedStyle(document.documentElement)
+    .getPropertyValue('--color-surface-card')
+    .trim();
+  return v || '#171b24';
+}
+
+// When `color` encodes the SAME field already shown by `x`, the facet `column`/
+// `row`, or `detail`, the color legend is pure redundancy — it duplicates the
+// axis/facet labels and, on a faceted view, often overflows and clips off the
+// right edge. Drop the legend in that case (the colored marks still read).
+function dropRedundantColorLegend(spec: AnyRec): AnyRec {
+  const enc = spec?.encoding;
+  const cf = enc?.color?.field;
+  if (!cf || enc.color.legend === null) return spec;
+  const dup =
+    cf === enc.x?.field ||
+    cf === enc.column?.field ||
+    cf === enc.row?.field ||
+    cf === enc.detail?.field;
+  if (!dup) return spec;
+  return { ...spec, encoding: { ...enc, color: { ...enc.color, legend: null } } };
+}
+
+// Tooltips show a field's `title` if set, else its raw name — so a title-less
+// snake_case column renders as an ugly "MEAN_LIFE_EXPECTANCY" key (and, with no
+// spaces to wrap on, gets clipped). Humanize any tooltip field that lacks a title.
+// Recurses through layered/faceted/concat subtrees so it reaches composite specs
+// (faceted views skip the per-mark enhancers entirely).
+function humanizeField(name: string): string {
+  const s = name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+function titleTooltipEntry(t: AnyRec): AnyRec {
+  if (t && typeof t === 'object' && t.field && t.title === undefined && !t.aggregate) {
+    return { ...t, title: humanizeField(String(t.field)) };
+  }
+  return t;
+}
+
+function humanizeTooltips(spec: AnyRec): AnyRec {
+  if (!spec || typeof spec !== 'object') return spec;
+  let next = spec;
+  const tt = spec.encoding?.tooltip;
+  if (tt !== undefined) {
+    const titled = Array.isArray(tt) ? tt.map(titleTooltipEntry) : titleTooltipEntry(tt);
+    next = { ...spec, encoding: { ...spec.encoding, tooltip: titled } };
+  }
+  for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
+    const arr = (next as AnyRec)[key];
+    if (Array.isArray(arr)) next = { ...next, [key]: arr.map(humanizeTooltips) };
+  }
+  if ((next as AnyRec).spec) next = { ...next, spec: humanizeTooltips((next as AnyRec).spec) };
+  return next;
+}
+
+export function enhanceSpec(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
+  return humanizeTooltips(enhanceSpecCore(spec, rows) as AnyRec) as VegaLiteSpec;
+}
+
+function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
+  // Log-axis hygiene first, so it reaches BOTH the simple views we enhance below
+  // and the hand-authored layered specs that pass straight through.
+  const responsive = tidyLogAxesInView(makeResponsive(spec as AnyRec));
+
+  // Composite (faceted/concat/repeat) views skip the per-mark enhancers, but a
+  // redundant color legend on them is the most common clip — drop it here.
+  if (!isSimpleView(responsive)) return dropRedundantColorLegend(responsive);
+
+  const mt = markType(responsive);
+  const enc: AnyRec = (responsive as AnyRec).encoding ?? {};
+  const series = hasSeries(enc);
+
+  if (mt === 'line') {
+    // Relationship-chart variants first (best-effort detection). A connected
+    // scatterplot lives in metric-space (both axes quantitative, time-ordered);
+    // a slope chart is a categorical two-period line per series. If neither
+    // matches, fall back to the existing single/multi-series line handling.
+    if (isConnectedScatter(responsive)) {
+      return makeResponsive(enhanceConnectedScatter(responsive));
+    }
+    if (series && isSlopeChart(responsive)) {
+      return makeResponsive(enhanceSlopeChart(responsive));
+    }
+    return makeResponsive(series ? enhanceMultiSeriesLine(responsive, rows) : enhanceLine(responsive));
+  }
+  if (mt === 'bar') {
+    return makeResponsive(series ? enhanceMultiSeriesBar(responsive) : enhanceBar(responsive));
+  }
+  if (mt === 'point' || mt === 'circle' || mt === 'square') {
+    return makeResponsive(enhanceScatter(responsive));
+  }
+  if (mt === 'rect') {
+    return makeResponsive(enhanceHeatmap(responsive));
+  }
+  if (mt === 'geoshape') {
+    return makeResponsive(enhanceGeoshape(responsive));
+  }
+  return responsive;
+}
