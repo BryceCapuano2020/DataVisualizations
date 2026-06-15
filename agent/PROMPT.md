@@ -22,6 +22,14 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    obvious story (e.g. "inflation rose because energy rose", "richer countries emit more")
    is a failed run even though every number is sourced. The surprise is the product.
 
+   "Surprise" is not one fuzzy feeling — it is **four explicit axes** you score *before* you
+   pick: **Novelty to an informed reader**, **Timeliness**, **Non-circularity**, and
+   **Synthesis depth**. A textbook pattern (the ecological-fallacy "X tracks longevity because
+   both track wealth" trap) or a true-by-construction tautology is **disqualified no matter how
+   high its correlation** — a big `r` is never a substitute for novelty. The rubric, its bands,
+   the hard gates, and a worked negative example live in **`agent/scoring.md`**; Stage 2 scores
+   every candidate against it and Stage 3 selects by the composite.
+
 2. **Real data only.** Every number in every dataset row must come from a source you
    fetched (or a catalog entry materialised) during this run. Never recall, estimate, or
    invent data from memory. If you cannot get real data, abandon the topic.
@@ -155,7 +163,7 @@ python3 agent/check_dedupe.py
 
 Read the output; keep the existing slugs in mind so you don't repeat a topic.
 
-### Stage 2 — Find a surprising-but-true angle
+### Stage 2 — Find candidate angles and score them on the rubric
 
 Generate **3–5 candidate angles**. For each, write down — explicitly — the **surprise
 test**: the one-sentence **Expectation** and the one-sentence **Finding** that overturns it.
@@ -166,30 +174,72 @@ Then sketch:
   can actually support. If a topic yields only one chart, it is too thin; drop it.
 - The **datasets** — name catalog ids (preferred) or seed-list URLs. For a cross-domain
   relationship, name the **two** datasets you'll join and the shared key.
-- A **news/real-world hook** if one exists (a recent article that makes the question
-  timely) — optional now, not required. Timeliness is a bonus; surprise is mandatory.
+- The **news/real-world hook** — the specific recent article/event that makes the question
+  live, with its date if you have one (this feeds the Timeliness axis below).
 - Confirm the slug is new (Stage 1).
+
+**Then score every candidate on the rubric — and write the scores down.** The single fuzzy
+"surprise" criterion is replaced by an explicit, multi-axis value function defined in
+`agent/scoring.md` (read it). Surprise is not one number; it is four:
+
+- **Novelty to an *informed* reader** (0–3, **gated**) — would someone who follows the topic
+  still guess wrong? A **known/textbook pattern scores 0** and is disqualified — ecological-
+  fallacy "X correlates with longevity because both track wealth", "richer countries emit
+  more", stock Simpson's-paradox chestnuts. A high `r` does **not** rescue a 0 here.
+- **Timeliness** (0–3, **weighted, not optional**) — a live news peg in the last ~7 days
+  scores 3; pure evergreen scores 0. This axis carries real weight now.
+- **Non-circularity / non-tautology** (0–3, **gated**) — true-by-construction or confounded-
+  by-definition findings ("oil-producing economies are oil-intensive") score 0 and are
+  disqualified.
+- **Synthesis depth** (0–3, **weighted**) — a derived/multi-source/confounder-controlled
+  insight scores high; a single famous series shown as-is scores 0.
+
+For **each** candidate, fill in this table verbatim (integer scores, one-clause reason each):
+
+```
+Candidate: <name>  | Expectation: <…>  | Finding: <…>
+  Novelty (informed)        : <0-3>  — <why; cite the trap if it's a known pattern>
+  Timeliness                : <0-3>  — <the news peg + date, or "evergreen, no peg">
+  Non-circularity           : <0-3>  — <why it is/ isn't true by construction>
+  Synthesis depth           : <0-3>  — <single series / join / confounder-controlled>
+  Composite (max 12)        : <sum>   Gate: <PASS / DISQUALIFIED: Novelty==0 | Non-circ==0>
+```
+
+See the worked **negative example** (meat × life-expectancy, composite 3/12, gate-failed on
+Novelty) in `agent/scoring.md` — recognize that trap and do not pick it.
 
 You may run a few quick searches to check timeliness or to find supporting articles — keep
 it to a handful of queries. Token budget is real (~$20/mo of Agent SDK credit); stay lean.
 
-### Stage 3 — Vet
+### Stage 3 — Vet (select by the composite, enforce the hard gates)
 
-From your candidates, select **exactly one** using these criteria, in order:
-1. **The surprise test holds** — Expectation and Finding genuinely diverge, and the data
-   you can fetch actually supports the Finding (don't assume the direction; the join in
-   Stage 4 must confirm it).
-2. The data is **fetchable today** — catalog entry materialises, or the seed URL responds.
-3. The data can **sustain a 3–4 beat arc**, not a single chart.
-4. **Integrity-safe** — if the finding is a correlation, you can compute it and a robustness
-   check from real joined rows, and state the prior (`expectation`) honestly. A finding that
-   only survives by hiding an outlier or cherry-picking years is not integrity-safe; drop it.
-5. The slug is new (Stage 1).
+Selection is now **by the rubric scores from Stage 2**, not by a single feel or by `r`.
+
+1. **Apply the hard gates first.** Disqualify any candidate that scored **Novelty == 0**
+   (textbook/canonical pattern) **OR Non-circularity == 0** (true-by-construction) —
+   *regardless of how high `r` or the composite is*. A textbook chestnut and a tautology are
+   never valid picks. (This is why meat × life-expectancy, r=0.67, is rejected: Novelty 0.)
+2. **Among survivors, pick the highest Composite.** Tie-break in order: higher Novelty, then
+   higher Synthesis depth, then higher Timeliness.
+3. **Evergreen floor.** If your top survivor scored **Timeliness == 0**, it must reach
+   **composite ≥ 9 with Novelty ≥ 2 and Synthesis-depth ≥ 2** to be worth a run; otherwise
+   prefer a timelier candidate or generate more (Stage 2).
+4. **Then confirm it is buildable:**
+   - **Fetchable today** — catalog entry materialises, or the seed URL responds.
+   - **Sustains a 3–4 beat arc**, not a single chart.
+   - **Integrity-safe** — if the finding is a correlation, you can compute it and a robustness
+     check from real joined rows, and state the prior (`expectation`) honestly. A finding that
+     only survives by hiding an outlier or cherry-picking years is not integrity-safe; drop it.
+     (`r`, `n`, and robustness are a **floor you clear in Stage 6** — not a score you maximize
+     here. A modest `r` on a novel, timely, deep, non-circular question beats a huge `r` on a
+     gate-failed one.)
+   - The **slug is new** (Stage 1).
 
 Discard any candidate whose data can't be fetched or whose surprise evaporates once the
 real numbers are in. **Let the data kill your hypothesis** — if the join comes back null or
 confirms the obvious, that is a finding about *this topic*, not a licence to force it; go
-back and pick another candidate.
+back and pick another candidate. If your best survivor fails a buildability check, return to
+the surviving candidates by composite order rather than forcing a gate-failed one.
 
 ### Stage 4 — Fetch / assemble the real data
 
@@ -402,6 +452,12 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 
 - [ ] The story passes the **surprise test**: a stated `expectation` and a `finding` that
       genuinely overturns it. It is NOT a news explainer of an obvious conclusion.
+- [ ] The pick was **scored on the `agent/scoring.md` rubric** (Novelty / Timeliness /
+      Non-circularity / Synthesis depth, written down per candidate in Stage 2) and **won on
+      composite** in Stage 3. It **passed both hard gates** — Novelty > 0 (not a textbook /
+      ecological-fallacy / Simpson's chestnut) AND Non-circularity > 0 (not true-by-
+      construction) — and a high `r` was not used to excuse a gate failure. If Timeliness == 0
+      it cleared the evergreen floor (composite ≥ 9, Novelty ≥ 2, Synthesis-depth ≥ 2).
 - [ ] Every number in every row came from a fetch/catalog-materialisation in THIS run.
 - [ ] Every statistic (r, slope, ratio, extreme) was **computed in code from the shipped
       rows**, not hand-written; `stats.pearson_r` matches the data and `stats.n` equals the
