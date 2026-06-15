@@ -8,7 +8,7 @@ This repo is git-tracked (`main` → `origin` on GitHub). Keep history clean and
 - **Commit discrete units of work.** One commit = one self-contained feature or fix. Don't bundle unrelated changes; don't split one logical change across commits. If a task touches several concerns, make several commits.
 - **Commit as you go, not in one dump at the end.** When a feature/fix is complete and verified, commit it before moving to the next.
 - **Never commit on a denied/unfinished change.** Build (and where it matters, UI-verify per above) before committing.
-- **Don't auto-push or open PRs unless asked** — committing locally is the default; pushing is outward-facing.
+- **Pushing to `origin` is OK by default** (the remote is a private repo). Push commits as you make them to keep `origin/main` current. Still **ask before opening PRs**.
 - **Branch for anything non-trivial**; keep `main` releasable. Don't commit directly to `main` for risky work.
 - **Keep regenerable artifacts out of history** (already gitignored: `verification/`, `catalog/data/`, `*.db`, `node_modules/`, `__pycache__/`, root `bundle.json`). Verify `git status`/staged set before committing so nothing bulky or secret slips in.
 - **Messages:** concise imperative subject describing the change + why; end commit messages with the `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>` trailer.
