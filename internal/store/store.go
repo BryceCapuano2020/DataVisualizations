@@ -2,6 +2,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -70,6 +71,11 @@ func New(dsn string) (*Store, error) {
 // Close releases the underlying database connection.
 func (s *Store) Close() error { return s.db.Close() }
 
+// PingContext delegates to the underlying sql.DB PingContext.
+func (s *Store) PingContext(ctx context.Context) error {
+	return s.db.PingContext(ctx)
+}
+
 var migrations = []string{
 	// v1: initial schema
 	`CREATE TABLE IF NOT EXISTS stories (
@@ -115,13 +121,13 @@ func migrate(db *sql.DB) error {
 
 // Create inserts a new story as status="draft". Returns ErrSlugConflict on
 // a duplicate slug.
-func (s *Store) Create(id, slug, title, dek string, topicTags []string, bundle json.RawMessage) error {
+func (s *Store) Create(ctx context.Context, id, slug, title, dek string, topicTags []string, bundle json.RawMessage) error {
 	tagsJSON, err := json.Marshal(topicTags)
 	if err != nil {
 		return fmt.Errorf("marshal tags: %w", err)
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err = s.db.Exec(
+	_, err = s.db.ExecContext(ctx,
 		`INSERT INTO stories (id, slug, title, dek, status, published_at, topic_tags, bundle, created_at)
          VALUES (?, ?, ?, ?, 'draft', NULL, ?, ?, ?)`,
 		id, slug, title, dek, string(tagsJSON), string(bundle), now,
@@ -137,10 +143,10 @@ func (s *Store) Create(id, slug, title, dek string, topicTags []string, bundle j
 
 // GetBySlug returns the full bundle JSON for a story by slug.
 // Returns ErrNotFound if no matching story exists.
-func (s *Store) GetBySlug(slug string) (json.RawMessage, string, error) {
+func (s *Store) GetBySlug(ctx context.Context, slug string) (json.RawMessage, string, error) {
 	var bundle, status string
 	var publishedAt sql.NullString
-	err := s.db.QueryRow(
+	err := s.db.QueryRowContext(ctx,
 		`SELECT bundle, status, published_at FROM stories WHERE slug = ?`, slug,
 	).Scan(&bundle, &status, &publishedAt)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -178,9 +184,9 @@ func patchLifecycle(bundle json.RawMessage, status string, publishedAt sql.NullS
 }
 
 // GetByID returns the bundle JSON and status for a story by id.
-func (s *Store) GetByID(id string) (json.RawMessage, string, error) {
+func (s *Store) GetByID(ctx context.Context, id string) (json.RawMessage, string, error) {
 	var bundle, status string
-	err := s.db.QueryRow(
+	err := s.db.QueryRowContext(ctx,
 		`SELECT bundle, status FROM stories WHERE id = ?`, id,
 	).Scan(&bundle, &status)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -195,7 +201,7 @@ func (s *Store) GetByID(id string) (json.RawMessage, string, error) {
 // ListPublished returns published story summaries, newest first.
 // If tagFilter is non-empty only stories whose topic_tags contain it are returned.
 // limit <= 0 means no limit.
-func (s *Store) ListPublished(tagFilter string, limit int) ([]StorySummary, error) {
+func (s *Store) ListPublished(ctx context.Context, tagFilter string, limit int) ([]StorySummary, error) {
 	query := `SELECT id, slug, title, dek, status, published_at, topic_tags, created_at
               FROM stories
               WHERE status = 'published'`
@@ -214,7 +220,7 @@ func (s *Store) ListPublished(tagFilter string, limit int) ([]StorySummary, erro
 		args = append(args, limit)
 	}
 
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, fmt.Errorf("list published: %w", err)
 	}
@@ -223,8 +229,8 @@ func (s *Store) ListPublished(tagFilter string, limit int) ([]StorySummary, erro
 }
 
 // ListDrafts returns all draft story summaries, newest first.
-func (s *Store) ListDrafts() ([]StorySummary, error) {
-	rows, err := s.db.Query(`
+func (s *Store) ListDrafts(ctx context.Context) ([]StorySummary, error) {
+	rows, err := s.db.QueryContext(ctx, `
         SELECT id, slug, title, dek, status, published_at, topic_tags, created_at
         FROM stories
         WHERE status = 'draft'
@@ -239,9 +245,9 @@ func (s *Store) ListDrafts() ([]StorySummary, error) {
 
 // Publish transitions a story from draft to published and sets published_at.
 // Returns ErrNotFound if the story doesn't exist.
-func (s *Store) Publish(id string) error {
+func (s *Store) Publish(ctx context.Context, id string) error {
 	now := time.Now().UTC().Format(time.RFC3339)
-	res, err := s.db.Exec(
+	res, err := s.db.ExecContext(ctx,
 		`UPDATE stories SET status='published', published_at=? WHERE id=? AND status='draft'`,
 		now, id,
 	)
@@ -252,7 +258,7 @@ func (s *Store) Publish(id string) error {
 	if n == 0 {
 		// Either not found or already published — check existence.
 		var exists int
-		_ = s.db.QueryRow(`SELECT COUNT(1) FROM stories WHERE id=?`, id).Scan(&exists)
+		_ = s.db.QueryRowContext(ctx, `SELECT COUNT(1) FROM stories WHERE id=?`, id).Scan(&exists)
 		if exists == 0 {
 			return ErrNotFound
 		}
@@ -263,8 +269,8 @@ func (s *Store) Publish(id string) error {
 
 // Reject deletes a story (regardless of status).
 // Returns ErrNotFound if the story doesn't exist.
-func (s *Store) Reject(id string) error {
-	res, err := s.db.Exec(`DELETE FROM stories WHERE id=?`, id)
+func (s *Store) Reject(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM stories WHERE id=?`, id)
 	if err != nil {
 		return fmt.Errorf("reject: %w", err)
 	}
