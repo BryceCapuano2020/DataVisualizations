@@ -95,16 +95,75 @@ function tidyLogAxis(channel: AnyRec): AnyRec {
   return { ...channel, axis };
 }
 
-function tidyLogAxesInView(spec: AnyRec): AnyRec {
+// Does this channel hold a YEAR encoded as a plain NUMBER (not a temporal type)?
+// Quantitative year axes are the single most common source of crammed/overlapping
+// tick labels: across a wide domain (e.g. 1980–2024) Vega emits a tick every 1–2
+// years and the 4-digit labels collide. `labelOverlap` is supposed to thin them,
+// but it measures label boxes against the layout width — and with width:'container'
+// (we removed autosize.resize to stop the hover-collapse bug) that measurement can
+// happen before the container settles, so no labels get dropped. We detect year
+// axes by field name and/or by the data (all integer values in a calendar range).
+function isYearLikeChannel(ch: AnyRec | undefined, rows?: AnyRec[]): boolean {
+  if (!ch || typeof ch !== 'object' || ch.type !== 'quantitative') return false;
+  const field = ch.field;
+  if (typeof field !== 'string') return false;
+  if (/(^|[_\s])(year|yr)s?([_\s]|$)/i.test(field)) return true;
+  if (rows && rows.length) {
+    let n = 0;
+    let inRange = 0;
+    for (const r of rows) {
+      const v = r?.[field];
+      if (typeof v === 'number') {
+        n++;
+        if (Number.isInteger(v) && v >= 1500 && v <= 2100) inRange++;
+      }
+    }
+    if (n > 0 && inRange === n) return true;
+  }
+  return false;
+}
+
+// CONTINUOUS-AXIS HYGIENE (non-log). Guarantee positional tick labels never crowd:
+// (a) a year-like numeric axis gets an integer format (kills "2,010" commas) and a
+//     BOUNDED tickCount — width-independent, so it's robust to the container-resize
+//     timing that defeats labelOverlap; (b) every continuous/temporal axis also gets
+//     greedy label-overlap removal as a backstop. Agent-supplied settings always win.
+function tidyContinuousAxis(channel: AnyRec, rows?: AnyRec[]): AnyRec {
+  const axis: AnyRec = { ...(channel.axis ?? {}) };
+  if (axis.labelOverlap === undefined) axis.labelOverlap = 'greedy';
+  if (isYearLikeChannel(channel, rows)) {
+    if (axis.format === undefined) axis.format = 'd';
+    if (axis.tickCount === undefined && axis.values === undefined) axis.tickCount = 7;
+  }
+  return { ...channel, axis };
+}
+
+// Dispatch axis hygiene by scale/type: log axes get decade tidying, other
+// continuous (quantitative/temporal) axes get the crowd-proofing above.
+function tidyAxis(channel: AnyRec | undefined, rows?: AnyRec[]): AnyRec | undefined {
+  if (!channel || typeof channel !== 'object') return channel;
+  if (isLogChannel(channel)) return tidyLogAxis(channel);
+  if (channel.type === 'quantitative' || channel.type === 'temporal') {
+    return tidyContinuousAxis(channel, rows);
+  }
+  return channel;
+}
+
+// Apply axis hygiene to every positional channel in a spec tree. Recurses through
+// layered / concatenated / faceted subtrees so it reaches hand-authored composite
+// specs too (which skip the per-mark enhancers entirely) — this is what makes the
+// no-crowded-axis guarantee STRUCTURAL: it holds for any chart shape the agent ships.
+function tidyAxesInView(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   if (!spec || typeof spec !== 'object') return spec;
   let next = spec;
   const enc: AnyRec | undefined = spec.encoding;
   if (enc) {
     let encNext = enc;
     for (const ch of ['x', 'y'] as const) {
-      if (isLogChannel(enc[ch])) {
+      const tidied = tidyAxis(enc[ch], rows);
+      if (tidied !== enc[ch]) {
         if (encNext === enc) encNext = { ...enc };
-        encNext[ch] = tidyLogAxis(enc[ch]);
+        encNext[ch] = tidied;
       }
     }
     if (encNext !== enc) next = { ...next, encoding: encNext };
@@ -113,12 +172,12 @@ function tidyLogAxesInView(spec: AnyRec): AnyRec {
   for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
     const arr = (next as AnyRec)[key];
     if (Array.isArray(arr)) {
-      const mapped = arr.map(s => tidyLogAxesInView(s));
+      const mapped = arr.map(s => tidyAxesInView(s, rows));
       if (mapped.some((s, i) => s !== arr[i])) next = { ...next, [key]: mapped };
     }
   }
   if ((next as AnyRec).spec) {
-    const inner = tidyLogAxesInView((next as AnyRec).spec);
+    const inner = tidyAxesInView((next as AnyRec).spec, rows);
     if (inner !== (next as AnyRec).spec) next = { ...next, spec: inner };
   }
   return next;
@@ -767,9 +826,9 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
     return {};
   }
 
-  // Log-axis hygiene first, so it reaches BOTH the simple views we enhance below
-  // and the hand-authored layered specs that pass straight through.
-  const responsive = tidyLogAxesInView(makeResponsive(spec as AnyRec));
+  // Axis hygiene first, so it reaches BOTH the simple views we enhance below and
+  // the hand-authored layered/faceted specs that pass straight through.
+  const responsive = tidyAxesInView(makeResponsive(spec as AnyRec), rows);
 
   // Composite (faceted/concat/repeat) views skip the per-mark enhancers, but a
   // redundant color legend on them is the most common clip — drop it here.

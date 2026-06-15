@@ -84,6 +84,126 @@ describe('annotateSpec — malformed specs do not throw', () => {
   }
 });
 
+// ── Year / continuous axis hygiene (no crowded tick labels) ────────────────
+
+// Collect every encoding.x (and .y) axis object anywhere in an enhanced spec
+// tree (the line enhancer wraps the chart into nested layers, so the year axis
+// ends up several levels deep).
+function collectAxes(spec: unknown, channel: 'x' | 'y'): Record<string, unknown>[] {
+  const out: Record<string, unknown>[] = [];
+  const walk = (s: unknown) => {
+    if (!s || typeof s !== 'object') return;
+    const rec = s as Record<string, unknown>;
+    const enc = rec.encoding as Record<string, unknown> | undefined;
+    const ch = enc?.[channel] as Record<string, unknown> | undefined;
+    if (ch && typeof ch === 'object' && ch.axis) out.push(ch.axis as Record<string, unknown>);
+    for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
+      const arr = rec[key];
+      if (Array.isArray(arr)) arr.forEach(walk);
+    }
+    if (rec.spec) walk(rec.spec);
+  };
+  walk(spec);
+  return out;
+}
+
+const wideYears = Array.from({ length: 45 }, (_, i) => 1980 + i);
+function yearRows(field: string) {
+  return wideYears.flatMap(y => [
+    { [field]: y, value: y - 1900, series: 'A' },
+    { [field]: y, value: y - 1910, series: 'B' },
+  ]);
+}
+
+describe('enhanceSpec — year/continuous axis hygiene', () => {
+  it('bounds tick count and uses integer format for a quantitative YEAR axis (by field name)', () => {
+    const spec = {
+      mark: 'line',
+      encoding: {
+        x: { field: 'year', type: 'quantitative' },
+        y: { field: 'value', type: 'quantitative' },
+        color: { field: 'series', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, yearRows('year'));
+    const xAxes = collectAxes(enhanced, 'x');
+    expect(xAxes.length).toBeGreaterThan(0);
+    for (const ax of xAxes) {
+      expect(ax.format).toBe('d'); // no "2,010" thousands comma
+      expect(typeof ax.tickCount).toBe('number');
+      expect(ax.tickCount as number).toBeLessThanOrEqual(8); // bounded => can't crowd
+      expect(ax.labelOverlap).toBeDefined();
+    }
+  });
+
+  it('detects a year axis by DATA (integer values in calendar range) even when the field is not named "year"', () => {
+    const spec = {
+      mark: 'line',
+      encoding: {
+        x: { field: 'period', type: 'quantitative' },
+        y: { field: 'value', type: 'quantitative' },
+        color: { field: 'series', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, yearRows('period'));
+    const xAxes = collectAxes(enhanced, 'x');
+    expect(xAxes.length).toBeGreaterThan(0);
+    expect(xAxes.every(ax => ax.format === 'd' && typeof ax.tickCount === 'number')).toBe(true);
+  });
+
+  it('does NOT force integer format / tickCount on a non-year quantitative axis, but still adds overlap protection', () => {
+    const spec = {
+      mark: 'point',
+      encoding: {
+        x: { field: 'gdp_per_capita', type: 'quantitative' },
+        y: { field: 'life_expectancy', type: 'quantitative' },
+      },
+    };
+    const rows = [{ gdp_per_capita: 52000, life_expectancy: 78 }, { gdp_per_capita: 1200, life_expectancy: 61 }];
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows);
+    const xAxes = collectAxes(enhanced, 'x');
+    expect(xAxes.length).toBeGreaterThan(0);
+    for (const ax of xAxes) {
+      expect(ax.format).not.toBe('d'); // not treated as a year
+      expect(ax.tickCount).toBeUndefined();
+      expect(ax.labelOverlap).toBe('greedy'); // backstop still applied
+    }
+  });
+
+  it('does not override agent-supplied axis settings (tickCount / format win)', () => {
+    const spec = {
+      mark: 'line',
+      encoding: {
+        x: { field: 'year', type: 'quantitative', axis: { tickCount: 20, format: '.0f' } },
+        y: { field: 'value', type: 'quantitative' },
+        color: { field: 'series', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, yearRows('year'));
+    const xAxes = collectAxes(enhanced, 'x');
+    expect(xAxes.length).toBeGreaterThan(0);
+    for (const ax of xAxes) {
+      expect(ax.tickCount).toBe(20);
+      expect(ax.format).toBe('.0f');
+    }
+  });
+
+  it('applies year-axis hygiene inside FACETED specs too (composite path)', () => {
+    const spec = {
+      mark: 'line',
+      encoding: {
+        x: { field: 'year', type: 'quantitative' },
+        y: { field: 'value', type: 'quantitative' },
+        column: { field: 'series', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, yearRows('year'));
+    const xAxes = collectAxes(enhanced, 'x');
+    expect(xAxes.length).toBeGreaterThan(0);
+    expect(xAxes.every(ax => ax.format === 'd' && typeof ax.tickCount === 'number')).toBe(true);
+  });
+});
+
 // ── Loader allowlist ───────────────────────────────────────────────────────
 
 describe('isAllowedUrl — loader allowlist', () => {

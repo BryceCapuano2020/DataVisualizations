@@ -297,6 +297,13 @@ Rules for the arc:
   (two periods) — the frontend auto-styles all of these.
 - Single-series line/bar are fine as a secondary beat. Every encoding field must exist as a
   column (or transform output) in the referenced dataset.
+- **Axes stay legible automatically — don't fight the renderer.** It guarantees positional tick
+  labels never crowd: a year axis (a quantitative field named `year`/`yr`, or any numeric field
+  whose values are all integer years) is given an integer format (no `2,010` comma) and a bounded
+  tick count, and every continuous axis gets overlap-proofing. So for a time series just encode
+  `x` as the plain year (`"type": "quantitative"`) — do NOT hand-set a tick every year or a
+  `format` that adds thousands separators. Anything you DO set on `axis` is respected as-is, so
+  only override when you have a specific reason.
 
 **Data injection (read once).** The renderer injects the referenced dataset's rows for you.
 **Do NOT set `data`** on an ordinary chart — inline data is ignored and replaced. Your rows
