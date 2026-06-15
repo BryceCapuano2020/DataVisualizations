@@ -2,6 +2,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"dataviz/internal/store"
 	"dataviz/internal/validate"
@@ -10,18 +11,38 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"runtime"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 )
 
+// Store is the consumer-side interface the api package depends on.
+// The concrete *store.Store satisfies it.
+type Store interface {
+	Create(ctx context.Context, id, slug, title, dek string, topicTags []string, bundle json.RawMessage) error
+	GetBySlug(ctx context.Context, slug string) (json.RawMessage, string, error)
+	GetByID(ctx context.Context, id string) (json.RawMessage, string, error)
+	ListPublished(ctx context.Context, tagFilter string, limit int) ([]store.StorySummary, error)
+	ListDrafts(ctx context.Context) ([]store.StorySummary, error)
+	Publish(ctx context.Context, id string) error
+	Reject(ctx context.Context, id string) error
+	PingContext(ctx context.Context) error
+	Close() error
+}
+
 // Handler returns the fully-configured http.Handler (router + middleware).
-func Handler(st *store.Store, authToken string) http.Handler {
+func Handler(st Store, authToken string) http.Handler {
+	if authToken == "" {
+		log.Fatal("AUTH_TOKEN is not set; refusing to start with unprotected write endpoints")
+	}
+
 	mux := http.NewServeMux()
 
 	// Public endpoints.
-	mux.HandleFunc("GET /api/healthz", handleHealthz)
+	mux.HandleFunc("GET /api/healthz", handleHealthz(st))
 	mux.HandleFunc("GET /api/stories", handleListPublished(st))
 	mux.HandleFunc("GET /api/stories/{slug}", handleGetStory(st))
 
@@ -33,7 +54,7 @@ func Handler(st *store.Store, authToken string) http.Handler {
 	mux.Handle("GET /api/admin/drafts", auth(handleListDrafts(st)))
 	mux.Handle("GET /api/admin/drafts/{id}", auth(handleGetDraft(st)))
 
-	return corsMiddleware(mux)
+	return recoverMiddleware(loggingMiddleware(corsMiddleware(mux)))
 }
 
 // corsMiddleware adds permissive-but-explicit CORS headers for the frontend
@@ -75,18 +96,67 @@ func requireBearer(authToken string) func(http.Handler) http.Handler {
 	}
 }
 
-// --- handlers ---
-
-func handleHealthz(w http.ResponseWriter, _ *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(http.StatusOK)
-	_, _ = w.Write([]byte(`{"status":"ok"}`))
+// recoverMiddleware catches panics, logs a stack trace, and returns 500.
+func recoverMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				buf := make([]byte, 64<<10)
+				n := runtime.Stack(buf, false)
+				log.Printf("PANIC: %v\n%s", rec, buf[:n])
+				writeError(w, http.StatusInternalServerError, "internal server error")
+			}
+		}()
+		next.ServeHTTP(w, r)
+	})
 }
 
-func handleCreateStory(st *store.Store) http.HandlerFunc {
+// statusRecorder wraps ResponseWriter to capture the status code for logging.
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (sr *statusRecorder) WriteHeader(code int) {
+	sr.status = code
+	sr.ResponseWriter.WriteHeader(code)
+}
+
+// loggingMiddleware logs method, path, status code, and elapsed time for each request.
+func loggingMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r)
+		log.Printf("%s %s %d %s", r.Method, r.URL.Path, rec.status, time.Since(start))
+	})
+}
+
+// --- handlers ---
+
+func handleHealthz(st Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		if err := st.PingContext(r.Context()); err != nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "unhealthy", "error": err.Error()})
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}
+}
+
+func handleCreateStory(st Store) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 2<<20) // 2 MiB
+
 		var raw json.RawMessage
 		if err := json.NewDecoder(r.Body).Decode(&raw); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				writeError(w, http.StatusRequestEntityTooLarge, "request body too large (max 2 MiB)")
+				return
+			}
 			writeError(w, http.StatusBadRequest, "invalid JSON body: "+err.Error())
 			return
 		}
@@ -106,7 +176,7 @@ func handleCreateStory(st *store.Store) http.HandlerFunc {
 		}
 
 		id := uuid.New().String()
-		if err := st.Create(id, story.Slug, story.Title, story.Dek, story.TopicTags, raw); err != nil {
+		if err := st.Create(r.Context(), id, story.Slug, story.Title, story.Dek, story.TopicTags, raw); err != nil {
 			if errors.Is(err, store.ErrSlugConflict) {
 				writeError(w, http.StatusConflict, fmt.Sprintf("slug %q already exists", story.Slug))
 				return
@@ -123,10 +193,10 @@ func handleCreateStory(st *store.Store) http.HandlerFunc {
 	}
 }
 
-func handlePublish(st *store.Store) http.HandlerFunc {
+func handlePublish(st Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		if err := st.Publish(id); err != nil {
+		if err := st.Publish(r.Context(), id); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				writeError(w, http.StatusNotFound, "story not found")
 				return
@@ -139,10 +209,10 @@ func handlePublish(st *store.Store) http.HandlerFunc {
 	}
 }
 
-func handleReject(st *store.Store) http.HandlerFunc {
+func handleReject(st Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		if err := st.Reject(id); err != nil {
+		if err := st.Reject(r.Context(), id); err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				writeError(w, http.StatusNotFound, "story not found")
 				return
@@ -155,7 +225,7 @@ func handleReject(st *store.Store) http.HandlerFunc {
 	}
 }
 
-func handleListPublished(st *store.Store) http.HandlerFunc {
+func handleListPublished(st Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		tag := r.URL.Query().Get("tag")
 		limitStr := r.URL.Query().Get("limit")
@@ -168,7 +238,7 @@ func handleListPublished(st *store.Store) http.HandlerFunc {
 			}
 			limit = n
 		}
-		stories, err := st.ListPublished(tag, limit)
+		stories, err := st.ListPublished(r.Context(), tag, limit)
 		if err != nil {
 			log.Printf("store.ListPublished: %v", err)
 			writeError(w, http.StatusInternalServerError, "failed to list stories")
@@ -178,10 +248,10 @@ func handleListPublished(st *store.Store) http.HandlerFunc {
 	}
 }
 
-func handleGetStory(st *store.Store) http.HandlerFunc {
+func handleGetStory(st Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		slug := r.PathValue("slug")
-		bundle, status, err := st.GetBySlug(slug)
+		bundle, status, err := st.GetBySlug(r.Context(), slug)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				writeError(w, http.StatusNotFound, "story not found")
@@ -201,9 +271,9 @@ func handleGetStory(st *store.Store) http.HandlerFunc {
 	}
 }
 
-func handleListDrafts(st *store.Store) http.HandlerFunc {
+func handleListDrafts(st Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		drafts, err := st.ListDrafts()
+		drafts, err := st.ListDrafts(r.Context())
 		if err != nil {
 			log.Printf("store.ListDrafts: %v", err)
 			writeError(w, http.StatusInternalServerError, "failed to list drafts")
@@ -213,10 +283,10 @@ func handleListDrafts(st *store.Store) http.HandlerFunc {
 	}
 }
 
-func handleGetDraft(st *store.Store) http.HandlerFunc {
+func handleGetDraft(st Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		bundle, status, err := st.GetByID(id)
+		bundle, status, err := st.GetByID(r.Context(), id)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				writeError(w, http.StatusNotFound, "draft not found")
