@@ -17,6 +17,7 @@
       "publisher": "Our World in Data (UN WPP, HMD)",
       "license": "CC BY 4.0",
       "value_columns": ["life_expectancy"],
+      "value_header": "Life expectancy",
       "cadence": "annual",
       "notes": "Period life expectancy at birth, both sexes. Long history (1950+ for most). Value column header in raw CSV: 'Life expectancy'."
     },
@@ -30,6 +31,7 @@
       "publisher": "Our World in Data (World Bank)",
       "license": "CC BY 4.0",
       "value_columns": ["gdp_per_capita"],
+      "value_header": "GDP per capita",
       "cadence": "annual",
       "notes": "Raw CSV carries an extra 'World region according to OWID' column that fetch.py drops. Value header: 'GDP per capita'. Coverage ~2000+."
     },
@@ -43,6 +45,7 @@
       "publisher": "Our World in Data (Global Carbon Project)",
       "license": "CC BY 4.0",
       "value_columns": ["co2_per_capita"],
+      "value_header": "CO₂ emissions per capita",
       "cadence": "annual",
       "notes": "Tonnes CO2 per person per year. Value header uses a unicode subscript: 'CO₂ emissions per capita'. Deep history (1949+)."
     },
@@ -56,6 +59,7 @@
       "publisher": "Our World in Data (ITU)",
       "license": "CC BY 4.0",
       "value_columns": ["internet_use_pct"],
+      "value_header": "Share of the population using the Internet",
       "cadence": "annual",
       "notes": "Percent of population. Value header: 'Share of the population using the Internet'. Coverage 1990+."
     },
@@ -69,6 +73,7 @@
       "publisher": "Our World in Data (WHO GHO)",
       "license": "CC BY 4.0",
       "value_columns": ["obesity_pct"],
+      "value_header": "Obesity among adults, BMI >= 30",
       "cadence": "annual",
       "notes": "Raw CSV has an extra OWID region column (dropped) and a very long value header containing 'Obesity among adults, BMI >= 30'. fetch.py selects the obesity column by substring match. Coverage 1980+."
     },
@@ -82,6 +87,7 @@
       "publisher": "Our World in Data (WHO GHO)",
       "license": "CC BY 4.0",
       "value_columns": ["alcohol_litres_per_capita"],
+      "value_header": "Alcohol consumption",
       "cadence": "annual",
       "notes": "Litres of pure alcohol per adult per year. Value header: 'Alcohol consumption'. Coverage 2000+."
     },
@@ -95,6 +101,7 @@
       "publisher": "Our World in Data (FAO)",
       "license": "CC BY 4.0",
       "value_columns": ["meat_g_per_capita_per_day"],
+      "value_header": "Daily per capita consumption of meat",
       "cadence": "annual",
       "notes": "Grams per person per day. Value header: 'Daily per capita consumption of meat'. Deep history (1961+)."
     },
@@ -108,6 +115,7 @@
       "publisher": "Our World in Data (Energy Institute / EIA)",
       "license": "CC BY 4.0",
       "value_columns": ["energy_kwh_per_capita"],
+      "value_header": "Per capita energy consumption",
       "cadence": "annual",
       "notes": "kWh per person per year. Value header: 'Per capita energy consumption'. Coverage 1980+."
     },
@@ -121,6 +129,7 @@
       "publisher": "Our World in Data (Energy Institute)",
       "license": "CC BY 4.0",
       "value_columns": ["renewable_share_pct"],
+      "value_header": "Renewables",
       "cadence": "annual",
       "notes": "Percent of primary energy from renewables. Value header: 'Renewables'. Includes OWID aggregate regions (OWID_AFR etc.) which lack ISO3 and are dropped by the iso3 filter."
     },
@@ -134,6 +143,7 @@
       "publisher": "Our World in Data (UNDP HDR)",
       "license": "CC BY 4.0",
       "value_columns": ["hdi"],
+      "value_header": "Human Development Index",
       "cadence": "annual",
       "notes": "0-1 composite index. Raw CSV has an extra OWID region column (dropped). Value header: 'Human Development Index'. Coverage 1990+."
     },
@@ -147,6 +157,7 @@
       "publisher": "Our World in Data (UN WPP)",
       "license": "CC BY 4.0",
       "value_columns": ["fertility_rate"],
+      "value_header": "Fertility rate",
       "cadence": "annual",
       "notes": "Total fertility rate. Value header: 'Fertility rate'. Deep history (1950+)."
     },
@@ -160,6 +171,7 @@
       "publisher": "Our World in Data (World Happiness Report / Gallup)",
       "license": "CC BY 4.0",
       "value_columns": ["life_satisfaction"],
+      "value_header": "Self-reported life satisfaction",
       "cadence": "annual",
       "notes": "0-10 ladder score. Value header: 'Self-reported life satisfaction'. Coverage 2011+."
     },
@@ -173,6 +185,7 @@
       "publisher": "Our World in Data (World Bank / WHO)",
       "license": "CC BY 4.0",
       "value_columns": ["physicians_per_1000"],
+      "value_header": "Physicians (per 1,000 people)",
       "cadence": "annual",
       "notes": "Value header: 'Physicians (per 1,000 people)'. Sparse, irregular years per country (1960+)."
     },

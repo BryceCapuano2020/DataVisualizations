@@ -141,13 +141,27 @@ def inner_join(id_a, id_b, on=None, value_a=None, value_b=None, data_dir=None):
     def key_tuple(row):
         return tuple(row[k] for k in keys)
 
-    # Index B by key (last write wins; tidy catalog data is unique per key).
+    # Index B by key, detecting duplicates.  Tidy catalog data should be unique per
+    # key; a non-unique CSV yields a confident-but-wrong r (last-write-wins silently
+    # collapses duplicates).  Warn loudly — callers can decide whether to proceed.
     b_index = {}
+    b_dupes = []
     for r in rows_b:
         try:
-            b_index[key_tuple(r)] = float(r[val_b])
+            kt = key_tuple(r)
+            val = float(r[val_b])
         except (ValueError, TypeError):
             continue
+        if kt in b_index:
+            b_dupes.append(kt)
+        b_index[kt] = val
+    if b_dupes:
+        dupe_sample = b_dupes[:5]
+        raise ValueError(
+            f"Dataset {id_b!r} has {len(b_dupes)} duplicate join key(s) "
+            f"(e.g. {dupe_sample!r}). A non-unique CSV produces a wrong r — "
+            "deduplicate the source data before joining."
+        )
 
     label_col = next((c for c in ("country", "state") if c in headers_a), None)
 

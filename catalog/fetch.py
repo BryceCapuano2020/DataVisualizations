@@ -12,18 +12,35 @@ For each entry in catalog/manifest.json this script:
   4. Writes catalog/data/<id>.csv (tidy) and catalog/data/<id>.meta.json with
        {retrieved_at, row_count, key_coverage, source_url, publisher, license}
 
-Resilient: an entry that fails to fetch/parse is SKIPPED and logged; the run continues.
+Hardening guarantees:
+  - Writes are ATOMIC: a temp file in the same dir is written then os.replace()d so
+    a crash mid-write never leaves a truncated output file.
+  - Freshness skip: if the output CSV + meta already exist and retrieved_at is within
+    MAX_AGE_HOURS (default 24), the fetch is skipped unless --force is passed.
+  - Coverage threshold: for multi-request entries (us-state, ~51 requests), the entry
+    fails if fewer than COVERAGE_THRESHOLD_PCT % of states succeed.
+  - Non-zero exit: main() exits with code 1 if any requested entry failed or fell
+    below the coverage threshold.
+  - Value-header matching: the manifest must carry a `value_header` field; fetch.py
+    matches against it exactly (substring for obesity, exact otherwise) and fails
+    loudly if the expected header is absent, rather than guessing positionally.
+  - HTTP size cap: http_get refuses responses over MAX_RESPONSE_MB megabytes.
 
 Usage:
-    python3 catalog/fetch.py            # fetch every manifest entry
-    python3 catalog/fetch.py <id> ...   # fetch only the named entries
+    python3 catalog/fetch.py                    # fetch every manifest entry
+    python3 catalog/fetch.py <id> ...           # fetch only the named entries
+    python3 catalog/fetch.py --force            # re-fetch even if fresh
+    python3 catalog/fetch.py --force <id> ...  # force-fetch named entries
 
 Stdlib only (runs in the scheduled agent environment; no pip installs).
 """
 
 import csv
+import io
 import json
+import os
 import sys
+import tempfile
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
@@ -34,6 +51,21 @@ DATA_DIR = HERE / "data"
 MANIFEST = HERE / "manifest.json"
 
 USER_AGENT = "DataViz-catalog-fetch/1.0 (+https://ourworldindata.org)"
+
+# ---------------------------------------------------------------------------
+# Tuneable constants
+# ---------------------------------------------------------------------------
+
+# Skip re-fetching if the existing meta's retrieved_at is within this many hours.
+MAX_AGE_HOURS: float = 24.0
+
+# For us-state multi-request entries: fail the entry if fewer than this fraction
+# of states succeed. 90 % means at most ~5 of 51 states may fail.
+COVERAGE_THRESHOLD_PCT: float = 0.90
+
+# Refuse (abort) HTTP responses larger than this many megabytes.
+MAX_RESPONSE_MB: float = 50.0
+_MAX_RESPONSE_BYTES: int = int(MAX_RESPONSE_MB * 1024 * 1024)
 
 
 # ---------------------------------------------------------------------------
@@ -99,9 +131,49 @@ def now_rfc3339() -> str:
 
 
 def http_get(url: str, timeout: int = 60) -> bytes:
+    """Fetch url, returning the raw bytes.
+
+    Raises ValueError if the response body exceeds MAX_RESPONSE_MB.
+    Raises urllib.error.URLError / urllib.error.HTTPError on network errors.
+    """
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read()
+        chunks = []
+        total = 0
+        while True:
+            chunk = resp.read(65536)  # 64 KiB at a time
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > _MAX_RESPONSE_BYTES:
+                raise ValueError(
+                    f"Response from {url} exceeds size cap "
+                    f"({MAX_RESPONSE_MB:.0f} MB); aborting fetch."
+                )
+            chunks.append(chunk)
+        return b"".join(chunks)
+
+
+def _is_fresh(eid: str, max_age_hours: float = MAX_AGE_HOURS) -> bool:
+    """Return True if data/<eid>.csv and data/<eid>.meta.json both exist and
+    the meta's retrieved_at timestamp is within max_age_hours of now."""
+    csv_path = DATA_DIR / f"{eid}.csv"
+    meta_path = DATA_DIR / f"{eid}.meta.json"
+    if not csv_path.exists() or not meta_path.exists():
+        return False
+    try:
+        meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        retrieved_at = meta.get("retrieved_at", "")
+        if not retrieved_at:
+            return False
+        # Parse RFC3339 UTC timestamp
+        dt = datetime.strptime(retrieved_at, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc
+        )
+        age_hours = (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0
+        return age_hours < max_age_hours
+    except Exception:
+        return False
 
 
 def slugify_value_col(name: str) -> str:
@@ -112,15 +184,47 @@ def slugify_value_col(name: str) -> str:
 # Country (OWID grapher CSV) handling
 # ---------------------------------------------------------------------------
 
-def _pick_value_header(headers, manifest_notes: str):
-    """Choose the data column from an OWID grapher CSV. The first 3 columns are
-    always Entity, Code, Year. Remaining columns are values + sometimes an OWID
-    region column. We pick the first non-region column after Year."""
+def _pick_value_header(headers: list, expected: str) -> str:
+    """Choose the data column from an OWID grapher CSV by matching against the
+    manifest's `value_header`.  The first 3 columns are always Entity, Code, Year.
+
+    Matching logic:
+      - If the expected header appears exactly in the remaining columns, use it.
+      - For headers that are long / contain extra qualifiers (e.g. obesity), try
+        a case-insensitive substring match within the candidates.
+      - If neither match succeeds, raise ValueError immediately rather than
+        guessing positionally — schema drift must never ship the wrong metric.
+    """
     candidates = [h for h in headers[3:] if h and "World region according to OWID" not in h]
-    return candidates[0] if candidates else None
+    # Exact match first
+    if expected in candidates:
+        return expected
+    # Substring match (handles long OWID column names like "Obesity among adults, BMI >= 30 (%)")
+    lower_expected = expected.lower()
+    substr_matches = [h for h in candidates if lower_expected in h.lower()]
+    if len(substr_matches) == 1:
+        return substr_matches[0]
+    if len(substr_matches) > 1:
+        raise ValueError(
+            f"Ambiguous value header: manifest says {expected!r} but multiple candidates "
+            f"matched by substring: {substr_matches!r}. Update the manifest's value_header "
+            "to an unambiguous exact match."
+        )
+    raise ValueError(
+        f"Expected value header {expected!r} not found in CSV columns. "
+        f"Candidates were: {candidates!r}. "
+        "The source schema may have drifted — update the manifest's value_header field."
+    )
 
 
 def fetch_country_entry(entry: dict, raw_bytes: bytes) -> tuple[list, list, dict]:
+    value_header_expected = entry.get("value_header")
+    if not value_header_expected:
+        raise ValueError(
+            f"Manifest entry {entry['id']!r} is missing the required 'value_header' field. "
+            "Add it to manifest.json so fetch.py can match the correct column."
+        )
+
     text = raw_bytes.decode("utf-8-sig")
     reader = csv.reader(text.splitlines())
     rows = list(reader)
@@ -131,9 +235,7 @@ def fetch_country_entry(entry: dict, raw_bytes: bytes) -> tuple[list, list, dict
     if len(headers) < 4 or headers[1] != "Code" or headers[2] != "Year":
         raise ValueError(f"unexpected OWID header layout: {headers[:4]}")
 
-    value_header = _pick_value_header(headers, entry.get("notes", ""))
-    if value_header is None:
-        raise ValueError("no value column found")
+    value_header = _pick_value_header(headers, value_header_expected)
     value_idx = headers.index(value_header)
     out_value_col = entry["value_columns"][0]
 
@@ -229,14 +331,61 @@ def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
             states_failed.append(f"{usps}:{type(e).__name__}")
             continue
 
+    total_states = len(USPS_TO_FIPS)
+    success_rate = states_ok / total_states if total_states > 0 else 0.0
     coverage = {
         "rows": len(out_rows),
         "states_ok": states_ok,
-        "states_total": len(USPS_TO_FIPS),
+        "states_total": total_states,
         "states_failed": states_failed,
         "distinct_fips": len({r[0] for r in out_rows}),
+        "success_rate": success_rate,
     }
+
+    if success_rate < COVERAGE_THRESHOLD_PCT:
+        raise ValueError(
+            f"US-state coverage too low: only {states_ok}/{total_states} states succeeded "
+            f"({success_rate:.1%} < threshold {COVERAGE_THRESHOLD_PCT:.0%}). "
+            f"Failed: {states_failed}"
+        )
+
     return out_headers, out_rows, coverage
+
+
+# ---------------------------------------------------------------------------
+# Atomic write helpers
+# ---------------------------------------------------------------------------
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write text to path atomically via a sibling temp file + os.replace()."""
+    dir_ = path.parent
+    fd, tmp = tempfile.mkstemp(dir=dir_, prefix=".tmp_", suffix=path.suffix)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write bytes to path atomically via a sibling temp file + os.replace()."""
+    dir_ = path.parent
+    fd, tmp = tempfile.mkstemp(dir=dir_, prefix=".tmp_", suffix=path.suffix)
+    try:
+        with os.fdopen(fd, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
 
 
 # ---------------------------------------------------------------------------
@@ -247,10 +396,14 @@ def write_outputs(entry: dict, headers: list, rows: list, coverage: dict):
     eid = entry["id"]
     csv_path = DATA_DIR / f"{eid}.csv"
     meta_path = DATA_DIR / f"{eid}.meta.json"
-    with open(csv_path, "w", newline="", encoding="utf-8") as f:
-        w = csv.writer(f)
-        w.writerow(headers)
-        w.writerows(rows)
+
+    # Build CSV in memory then write atomically.
+    buf = io.StringIO()
+    w = csv.writer(buf, lineterminator="\n")
+    w.writerow(headers)
+    w.writerows(rows)
+    _atomic_write_text(csv_path, buf.getvalue())
+
     meta = {
         "id": eid,
         "title": entry.get("title"),
@@ -265,8 +418,7 @@ def write_outputs(entry: dict, headers: list, rows: list, coverage: dict):
         "publisher": entry.get("publisher"),
         "license": entry.get("license"),
     }
-    with open(meta_path, "w", encoding="utf-8") as f:
-        json.dump(meta, f, indent=2, ensure_ascii=False)
+    _atomic_write_text(meta_path, json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     return csv_path, meta
 
 
@@ -275,15 +427,17 @@ def process_entry(entry: dict) -> dict:
     grain = entry.get("entity_grain")
     if grain == "us_state":
         headers, rows, coverage = fetch_us_state_entry(entry)
-        # save a marker raw file noting the templated multi-fetch
-        (DATA_DIR / f"{eid}.raw").write_text(
+        # save a marker raw file noting the templated multi-fetch (atomic)
+        raw_path = DATA_DIR / f"{eid}.raw"
+        _atomic_write_text(
+            raw_path,
             f"# multi-series FRED fetch; template={entry['source_url']}\n"
             f"# states_ok={coverage['states_ok']}/{coverage['states_total']}\n",
-            encoding="utf-8",
         )
     else:
         raw = http_get(entry["source_url"])
-        (DATA_DIR / f"{eid}.raw").write_bytes(raw)
+        raw_path = DATA_DIR / f"{eid}.raw"
+        _atomic_write_bytes(raw_path, raw)
         headers, rows, coverage = fetch_country_entry(entry, raw)
 
     if not rows:
@@ -295,7 +449,13 @@ def process_entry(entry: dict) -> dict:
 def main():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
-    wanted = set(sys.argv[1:])
+
+    # Parse --force flag and positional ids from argv.
+    args = sys.argv[1:]
+    force = "--force" in args
+    wanted_ids = [a for a in args if a != "--force"]
+    wanted = set(wanted_ids)
+
     entries = manifest["datasets"]
     if wanted:
         entries = [e for e in entries if e["id"] in wanted]
@@ -303,9 +463,14 @@ def main():
             print(f"No manifest entries match: {sorted(wanted)}", file=sys.stderr)
             sys.exit(1)
 
-    ok, failed = [], []
+    ok, failed, skipped = [], [], []
     for entry in entries:
         eid = entry["id"]
+        # Freshness skip (unless --force).
+        if not force and _is_fresh(eid):
+            print(f"[fetch] {eid} ... SKIP (fresh, use --force to re-fetch)")
+            skipped.append(eid)
+            continue
         try:
             print(f"[fetch] {eid} ... ", end="", flush=True)
             result = process_entry(entry)
@@ -317,15 +482,19 @@ def main():
             )
             print(f"OK  rows={result['rows']}  {extra}")
             ok.append(result)
-        except Exception as e:  # resilient: skip + log, keep going
-            print(f"SKIP ({type(e).__name__}: {e})")
+        except Exception as e:
+            print(f"FAIL ({type(e).__name__}: {e})", file=sys.stderr)
             failed.append({"id": eid, "error": f"{type(e).__name__}: {e}"})
 
     print("\n=== fetch summary ===")
-    print(f"  ok:     {len(ok)}  -> {[r['id'] for r in ok]}")
-    print(f"  failed: {len(failed)} -> {[f['id'] for f in failed]}")
+    print(f"  ok:      {len(ok)}  -> {[r['id'] for r in ok]}")
+    print(f"  skipped: {len(skipped)} -> {skipped}")
+    print(f"  failed:  {len(failed)} -> {[f['id'] for f in failed]}")
     for f in failed:
-        print(f"    - {f['id']}: {f['error']}")
+        print(f"    - {f['id']}: {f['error']}", file=sys.stderr)
+
+    if failed:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
