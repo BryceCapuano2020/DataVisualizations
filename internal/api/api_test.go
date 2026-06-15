@@ -71,10 +71,15 @@ func (f *fakeStore) Publish(ctx context.Context, id string) error {
 }
 
 func (f *fakeStore) Reject(ctx context.Context, id string) error {
-	if _, ok := f.status[id]; !ok {
+	status, ok := f.status[id]
+	if !ok {
 		return store.ErrNotFound
 	}
+	if status != "draft" {
+		return store.ErrNotDraft
+	}
 	delete(f.stories, id)
+	delete(f.status, id)
 	return nil
 }
 
@@ -176,6 +181,53 @@ func TestCreateStorySlugConflict(t *testing.T) {
 	h.ServeHTTP(w2, r2)
 	if w2.Code != http.StatusConflict {
 		t.Errorf("expected 409, got %d", w2.Code)
+	}
+}
+
+func TestRejectDraftSucceeds(t *testing.T) {
+	fs := newFakeStore()
+	fs.stories["id1"] = json.RawMessage(`{}`)
+	fs.status["id1"] = "draft"
+	h := newHandler(fs)
+
+	r := httptest.NewRequest("POST", "/api/stories/id1/reject", nil)
+	r.Header.Set("Authorization", "Bearer testtoken")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Errorf("expected 200 rejecting a draft, got %d: %s", w.Code, w.Body.String())
+	}
+	if _, ok := fs.stories["id1"]; ok {
+		t.Error("draft should be deleted after reject")
+	}
+}
+
+func TestRejectPublishedReturns409(t *testing.T) {
+	fs := newFakeStore()
+	fs.stories["id1"] = json.RawMessage(`{}`)
+	fs.status["id1"] = "published"
+	h := newHandler(fs)
+
+	r := httptest.NewRequest("POST", "/api/stories/id1/reject", nil)
+	r.Header.Set("Authorization", "Bearer testtoken")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusConflict {
+		t.Errorf("expected 409 rejecting a published story, got %d: %s", w.Code, w.Body.String())
+	}
+	if _, ok := fs.stories["id1"]; !ok {
+		t.Error("published story must survive a reject attempt")
+	}
+}
+
+func TestRejectMissingReturns404(t *testing.T) {
+	h := newHandler(newFakeStore())
+	r := httptest.NewRequest("POST", "/api/stories/nope/reject", nil)
+	r.Header.Set("Authorization", "Bearer testtoken")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusNotFound {
+		t.Errorf("expected 404 rejecting a missing story, got %d", w.Code)
 	}
 }
 

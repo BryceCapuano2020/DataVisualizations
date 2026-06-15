@@ -22,6 +22,7 @@ export const DraftReview: React.FC = () => {
   const [error, setError] = useState<string | null>(null);
   const [actionState, setActionState] = useState<ActionState>('idle');
   const [actionError, setActionError] = useState<string | null>(null);
+  const [confirmingReject, setConfirmingReject] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -63,16 +64,34 @@ export const DraftReview: React.FC = () => {
     }
   }
 
+  // Reject permanently deletes the draft, so require an explicit confirm click
+  // first rather than firing on the initial press.
+  function requestReject() {
+    if (busy) return;
+    setActionError(null);
+    setConfirmingReject(true);
+  }
+
+  function cancelReject() {
+    setConfirmingReject(false);
+  }
+
   async function handleReject() {
     if (!id || !token || actionState !== 'idle') return;
+    setConfirmingReject(false);
     setActionState('rejecting');
     setActionError(null);
     try {
       await rejectStory(id, token);
       setActionState('done');
       setTimeout(() => navigate('/review'), 1200);
-    } catch {
-      setActionError('Reject failed. Please try again.');
+    } catch (err) {
+      const e = err as Error & { status?: number };
+      setActionError(
+        e.status === 409
+          ? 'Only drafts can be rejected — this story is published.'
+          : 'Reject failed. Please try again.',
+      );
       setActionState('idle');
     }
   }
@@ -98,6 +117,47 @@ export const DraftReview: React.FC = () => {
   const busy = actionState === 'publishing' || actionState === 'rejecting';
   const done = actionState === 'done';
 
+  // Shared action buttons for both the top and bottom bars. Rejecting is a
+  // two-step confirm so a single misclick can't delete a draft.
+  const renderActions = () =>
+    confirmingReject ? (
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm font-medium text-red-300">Permanently delete this draft?</span>
+        <button
+          onClick={handleReject}
+          disabled={busy}
+          className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
+        >
+          {actionState === 'rejecting' ? 'Deleting…' : 'Yes, delete'}
+        </button>
+        <button
+          onClick={cancelReject}
+          disabled={busy}
+          className="rounded-lg border border-surface-border px-4 py-2 text-sm font-medium text-ink-muted transition-colors hover:bg-surface-border/30 disabled:opacity-50"
+        >
+          Cancel
+        </button>
+      </div>
+    ) : (
+      <div className="flex flex-wrap items-center gap-3">
+        {actionError && <span className="text-sm text-red-400">{actionError}</span>}
+        <button
+          onClick={requestReject}
+          disabled={busy}
+          className="rounded-lg border border-red-500/40 px-4 py-2 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/10 disabled:opacity-50"
+        >
+          Reject
+        </button>
+        <button
+          onClick={handlePublish}
+          disabled={busy}
+          className="rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50"
+        >
+          {actionState === 'publishing' ? 'Publishing…' : 'Publish'}
+        </button>
+      </div>
+    );
+
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-12">
       {/* Action bar — pinned above the story */}
@@ -119,25 +179,7 @@ export const DraftReview: React.FC = () => {
               Done — redirecting…
             </span>
           ) : (
-            <div className="flex flex-wrap items-center gap-3">
-              {actionError && (
-                <span className="text-sm text-red-400">{actionError}</span>
-              )}
-              <button
-                onClick={handleReject}
-                disabled={busy}
-                className="rounded-lg border border-red-500/40 px-4 py-2 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/10 disabled:opacity-50"
-              >
-                {actionState === 'rejecting' ? 'Rejecting…' : 'Reject'}
-              </button>
-              <button
-                onClick={handlePublish}
-                disabled={busy}
-                className="rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50"
-              >
-                {actionState === 'publishing' ? 'Publishing…' : 'Publish'}
-              </button>
-            </div>
+            renderActions()
           )}
         </div>
       </div>
@@ -168,24 +210,7 @@ export const DraftReview: React.FC = () => {
         <Link to="/review" className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-muted hover:text-accent">
           ← Back to queue
         </Link>
-        {!done && (
-          <div className="flex items-center gap-3">
-            <button
-              onClick={handleReject}
-              disabled={busy}
-              className="rounded-lg border border-red-500/40 px-4 py-2 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/10 disabled:opacity-50"
-            >
-              {actionState === 'rejecting' ? 'Rejecting…' : 'Reject'}
-            </button>
-            <button
-              onClick={handlePublish}
-              disabled={busy}
-              className="rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50"
-            >
-              {actionState === 'publishing' ? 'Publishing…' : 'Publish'}
-            </button>
-          </div>
-        )}
+        {!done && renderActions()}
       </div>
     </div>
   );

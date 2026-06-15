@@ -213,12 +213,15 @@ func handleReject(st Store) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if err := st.Reject(r.Context(), id); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
+			switch {
+			case errors.Is(err, store.ErrNotFound):
 				writeError(w, http.StatusNotFound, "story not found")
-				return
+			case errors.Is(err, store.ErrNotDraft):
+				writeError(w, http.StatusConflict, "only drafts can be rejected")
+			default:
+				log.Printf("store.Reject: %v", err)
+				writeError(w, http.StatusInternalServerError, "failed to reject story")
 			}
-			log.Printf("store.Reject: %v", err)
-			writeError(w, http.StatusInternalServerError, "failed to reject story")
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"status": "rejected"})

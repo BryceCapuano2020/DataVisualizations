@@ -94,6 +94,25 @@ func TestReject(t *testing.T) {
 	}
 }
 
+func TestRejectPublishedIsProtected(t *testing.T) {
+	st := tempStore(t)
+	ctx := context.Background()
+
+	if err := st.Create(ctx, "id1", "slug1", "T", "D", nil, minimalBundle); err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if err := st.Publish(ctx, "id1"); err != nil {
+		t.Fatalf("Publish: %v", err)
+	}
+	// A published story cannot be rejected — it must remain intact.
+	if err := st.Reject(ctx, "id1"); err != ErrNotDraft {
+		t.Errorf("expected ErrNotDraft rejecting a published story, got %v", err)
+	}
+	if _, status, err := st.GetByID(ctx, "id1"); err != nil || status != "published" {
+		t.Errorf("published story should survive a reject attempt; got status=%q err=%v", status, err)
+	}
+}
+
 func TestTagFilter(t *testing.T) {
 	st := tempStore(t)
 	ctx := context.Background()

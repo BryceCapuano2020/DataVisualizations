@@ -20,6 +20,10 @@ var ErrNotFound = errors.New("story not found")
 // ErrSlugConflict is returned on a UNIQUE constraint violation for slug.
 var ErrSlugConflict = errors.New("slug already exists")
 
+// ErrNotDraft is returned when an operation valid only for drafts (e.g. Reject)
+// targets a story that exists but is not in 'draft' status (e.g. published).
+var ErrNotDraft = errors.New("story is not a draft")
+
 // StorySummary is returned in list endpoints — no bundle payload.
 type StorySummary struct {
 	ID          string    `json:"id"`
@@ -267,16 +271,26 @@ func (s *Store) Publish(ctx context.Context, id string) error {
 	return nil
 }
 
-// Reject deletes a story (regardless of status).
-// Returns ErrNotFound if the story doesn't exist.
+// Reject permanently deletes a DRAFT story. Published stories are protected:
+// rejecting one is a no-op that returns ErrNotDraft (un-publishing is a separate
+// concern), and a missing story returns ErrNotFound.
 func (s *Store) Reject(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM stories WHERE id=?`, id)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM stories WHERE id=? AND status='draft'`, id)
 	if err != nil {
 		return fmt.Errorf("reject: %w", err)
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {
-		return ErrNotFound
+		// Nothing deleted — distinguish "not found" from "exists but not a draft".
+		var status string
+		switch err := s.db.QueryRowContext(ctx, `SELECT status FROM stories WHERE id=?`, id).Scan(&status); {
+		case errors.Is(err, sql.ErrNoRows):
+			return ErrNotFound
+		case err != nil:
+			return fmt.Errorf("reject: %w", err)
+		default:
+			return ErrNotDraft
+		}
 	}
 	return nil
 }
