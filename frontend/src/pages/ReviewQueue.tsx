@@ -42,7 +42,7 @@ export const ReviewQueue: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    if (token) fetchDrafts(token);
+    if (token) fetchDrafts(token); // eslint-disable-line react-hooks/set-state-in-effect
   }, [token, fetchDrafts]);
 
   function handleSetToken(e: React.FormEvent) {

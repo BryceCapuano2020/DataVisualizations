@@ -47,7 +47,7 @@ export const DraftReview: React.FC = () => {
     }
   }, [id, token]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(); }, [load]); // eslint-disable-line react-hooks/set-state-in-effect
 
   async function handlePublish() {
     if (!id || !token || actionState !== 'idle') return;

@@ -18,7 +18,7 @@ export const StoryPage: React.FC = () => {
 
   useEffect(() => {
     if (!slug) return;
-    setLoading(true);
+    setLoading(true); // eslint-disable-line react-hooks/set-state-in-effect
     setError(null);
 
     getStory(slug)

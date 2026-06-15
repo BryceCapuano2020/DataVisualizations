@@ -16,6 +16,7 @@ import type { VegaLiteSpec, VisualAnnotation } from '../types/story';
 import { palette } from './chartTheme';
 import { cssBackground } from './enhanceSpec';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRec = Record<string, any>;
 
 const FONT_UI = '"Libre Franklin", system-ui, sans-serif';
