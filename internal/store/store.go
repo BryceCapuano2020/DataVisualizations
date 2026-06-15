@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -45,10 +46,21 @@ func New(dsn string) (*Store, error) {
 	if err := db.Ping(); err != nil {
 		return nil, fmt.Errorf("ping db: %w", err)
 	}
-	// Enable WAL for slightly better concurrent read performance.
-	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
-		return nil, fmt.Errorf("wal mode: %w", err)
+
+	db.SetMaxOpenConns(1)
+
+	// Set pragmas in order.
+	for _, pragma := range []string{
+		`PRAGMA journal_mode=WAL`,
+		`PRAGMA busy_timeout=5000`,
+		`PRAGMA foreign_keys=ON`,
+		`PRAGMA synchronous=NORMAL`,
+	} {
+		if _, err := db.Exec(pragma); err != nil {
+			return nil, fmt.Errorf("pragma %q: %w", pragma, err)
+		}
 	}
+
 	if err := migrate(db); err != nil {
 		return nil, fmt.Errorf("migrate: %w", err)
 	}
@@ -58,9 +70,9 @@ func New(dsn string) (*Store, error) {
 // Close releases the underlying database connection.
 func (s *Store) Close() error { return s.db.Close() }
 
-func migrate(db *sql.DB) error {
-	_, err := db.Exec(`
-CREATE TABLE IF NOT EXISTS stories (
+var migrations = []string{
+	// v1: initial schema
+	`CREATE TABLE IF NOT EXISTS stories (
     id           TEXT PRIMARY KEY,
     slug         TEXT NOT NULL UNIQUE,
     title        TEXT NOT NULL,
@@ -72,10 +84,33 @@ CREATE TABLE IF NOT EXISTS stories (
     created_at   TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_stories_status       ON stories(status);
-CREATE INDEX IF NOT EXISTS idx_stories_published_at ON stories(published_at DESC);
-CREATE INDEX IF NOT EXISTS idx_stories_slug         ON stories(slug);
-`)
-	return err
+CREATE INDEX IF NOT EXISTS idx_stories_published_at ON stories(published_at DESC);`,
+}
+
+func migrate(db *sql.DB) error {
+	var version int
+	if err := db.QueryRow("PRAGMA user_version").Scan(&version); err != nil {
+		return fmt.Errorf("get user_version: %w", err)
+	}
+	for i := version; i < len(migrations); i++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return fmt.Errorf("begin migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(migrations[i]); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("migration %d: %w", i+1, err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", i+1)); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("set user_version %d: %w", i+1, err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("commit migration %d: %w", i+1, err)
+		}
+		log.Printf("store: applied migration v%d", i+1)
+	}
+	return nil
 }
 
 // Create inserts a new story as status="draft". Returns ErrSlugConflict on
@@ -175,7 +210,8 @@ func (s *Store) ListPublished(tagFilter string, limit int) ([]StorySummary, erro
 	}
 	query += ` ORDER BY published_at DESC`
 	if limit > 0 {
-		query += fmt.Sprintf(` LIMIT %d`, limit)
+		query += ` LIMIT ?`
+		args = append(args, limit)
 	}
 
 	rows, err := s.db.Query(query, args...)
