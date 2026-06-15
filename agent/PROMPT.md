@@ -33,10 +33,17 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
 4. **Compute every statistic; never hand-write one.** Any number in a caption, `finding`,
    `callout`, or `stats` badge — a correlation, slope, ratio, difference, count, extreme —
    must be **computed in code this run from the actual rows you ship**, not eyeballed or
-   recalled. A `pearson_r` you typed by hand is prose. The integrity gate (Stage 6) will
-   recompute your `stats.pearson_r` from your shipped rows and **fail the bundle** if it
-   disagrees by more than 0.02. Use `catalog/join.py` to compute correlations and
-   robustness; copy the numbers it prints.
+   recalled. A `pearson_r` you typed by hand is prose. **Whenever you ship a
+   `stats.pearson_r` you MUST also set `stats.source_dataset_id` (the id of the dataset
+   whose shipped rows produced it — normally the derived join) and `stats.value_columns`
+   (exactly the two numeric column names correlated).** The integrity gate (Stage 6)
+   resolves that dataset, recomputes Pearson r from those two columns of your shipped rows,
+   and **fails the bundle** if it disagrees by more than 0.02. A claimed `pearson_r` the
+   gate **cannot recompute** (missing/invalid `source_dataset_id`/`value_columns`, a named
+   column absent or non-numeric, an `n` that doesn't equal the recomputed pair count, or a
+   constant column) now **fails by default** — an unverifiable statistic is treated as
+   fabricated. Use `catalog/join.py` to compute correlations and robustness; copy the
+   numbers it prints.
 
 5. **Correlation is a fact; causation is prose (hard guardrail).** State relationships as
    measured numbers, never as explanations. The words **because, due to, driven by, leads
@@ -247,12 +254,18 @@ the surprise land:
     the legend (a negative `dx` makes the label grow leftward, for points on the right side).
     Don't set `color` to the same field already shown by `x` or the facet `column` — it adds
     nothing (the renderer drops the redundant legend, but it's noise to author).
-- **`stats`** `{ "relationship": "correlation", "pearson_r"?, "n"?, "ci_low"?, "ci_high"?,
-  "robustness"? }` — the honesty badge on a relational chart. Fill `pearson_r` and `n` with
-  the numbers `catalog/join.py` printed; `n` **must equal the derived dataset's row count**.
-  Add a `robustness` note from the drop-extreme / log checks (e.g. `"survives drop-top-
-  outlier (r=0.51) and log-x"`). The badge renders as "curiosity, not causation" — that
-  honesty is the voice, not an apology.
+- **`stats`** `{ "relationship": "correlation", "pearson_r"?, "n"?, "source_dataset_id"?,
+  "value_columns"?, "ci_low"?, "ci_high"?, "robustness"? }` — the honesty badge on a
+  relational chart. Fill `pearson_r` and `n` with the numbers `catalog/join.py` printed;
+  `n` **must equal the derived dataset's row count** (and the recomputed numeric-pair
+  count). **Whenever you set `pearson_r`, you MUST also set `source_dataset_id` (the id of
+  the dataset whose rows produced it — your derived join) and `value_columns` (the exact
+  two numeric column names correlated, e.g. `["rate_per_1000", "gdp_per_capita"]`).** The
+  gate uses them to recompute r from your shipped rows; omitting them, naming a column that
+  isn't there, or shipping a row where either column is non-numeric makes the stat
+  unverifiable and **fails the bundle**. Add a `robustness` note from the drop-extreme /
+  log checks (e.g. `"survives drop-top-outlier (r=0.51) and log-x"`). The badge renders as
+  "curiosity, not causation" — that honesty is the voice, not an apology.
 
 **The narrative arc.** The reader scrolls title → dek → finding/expectation → each visual in
 order. A reliable 4-beat shape (adapt to the data):
@@ -326,7 +339,9 @@ values are looked up onto it. Include a **join-key column that matches the geome
    the key and how many rows matched (use `catalog/join.py`).
 3. Plot the derived dataset as a **scatter / connected scatter**; add the `stats` badge.
 4. Compute the caption statistic (Pearson r, n, slope, ratio) **in `catalog/join.py` from the
-   joined rows** — never by eye. The integrity gate recomputes it.
+   joined rows** — never by eye. On the `stats` badge set `source_dataset_id` to the derived
+   join's id and `value_columns` to the two correlated columns so the integrity gate can
+   recompute and verify it.
 
 **Articles** (2–3): real, publicly-accessible URLs that motivate or corroborate the
 question. Include `title`, `url`, `publisher`, `published_at` (RFC3339). No blurbs.
@@ -338,12 +353,21 @@ python3 agent/submit.py --dry-run --strict bundle.json
 ```
 
 This runs schema/structural checks **and** the integrity gate. The gate will:
-- **Recompute your `stats.pearson_r`** from the shipped derived rows and **fail** on a
-  mismatch > 0.02 (fabricated-stat guard).
+- **Recompute your `stats.pearson_r`** from the rows of the dataset named by
+  `stats.source_dataset_id`, over the two `stats.value_columns`, and **fail** on a mismatch
+  > 0.02 (fabricated-stat guard).
+- **Fail by default** if a `stats.pearson_r` is present but the gate cannot recompute it:
+  missing/invalid `source_dataset_id` or `value_columns`, a named column absent or
+  non-numeric, an `n` that doesn't equal the recomputed pair count, or a constant column.
+  An unverifiable statistic is treated as fabricated — set the linkage fields and ship clean
+  numeric pairs.
 - **Fail** on banned causation words in `dek`/`finding`/captions.
+- **Check shipped rows against the catalog**: for a non-derived dataset whose id matches a
+  `catalog/manifest.json` entry and whose `catalog/data/<id>.csv` exists, a sample of its
+  rows is compared to that CSV — a value or key that doesn't match the cited source **fails**
+  the bundle (fabricated-rows guard). If the catalog file isn't materialised it only warns.
 - **Warn** (and under `--strict`, fail) if a `stats` correlation ships without an
-  `expectation`, without a `robustness` note, or with an `n` that doesn't match the derived
-  dataset's row count.
+  `expectation` or without a `robustness` note.
 
 **Do not submit unless this exits 0.** If it fails: read the finding, fix the specific field
 (recompute the number, add the `expectation`, reword the caption), and re-run until clean.
@@ -374,7 +398,8 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 - [ ] Every number in every row came from a fetch/catalog-materialisation in THIS run.
 - [ ] Every statistic (r, slope, ratio, extreme) was **computed in code from the shipped
       rows**, not hand-written; `stats.pearson_r` matches the data and `stats.n` equals the
-      derived dataset's row count.
+      derived dataset's row count. Any `stats.pearson_r` carries `source_dataset_id` and the
+      two `value_columns` so the gate can recompute it (else it fails as unverifiable).
 - [ ] Every dataset has `source_url`, `publisher`, `license`, `retrieved_at`.
 - [ ] Any `derived_from` lists only ids that exist in this story (not itself) with a
       `methodology_note` describing the join and match count.
