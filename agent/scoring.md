@@ -1,0 +1,146 @@
+# Candidate scoring rubric — the value function
+
+The pipeline agent does **not** pick the topic with the highest correlation. It picks the
+topic with the highest **composite value to an informed reader**. A high `pearson_r` on a
+textbook pattern is worth nothing. This file is the durable, machine-attackable definition of
+that value function: Stage 2 scores every candidate against it explicitly, Stage 3 selects by
+the composite and the hard gates, and a later automated critic stage may re-attack these exact
+axes. Keep the axis names and bands stable so the critic and the prompt stay in sync.
+
+## Why this exists (the failure it prevents)
+
+Collapsing everything into one fuzzy "surprise" score lets a high-`r`, evergreen, news-irrelevant,
+textbook finding masquerade as a good pick. The canonical trap: **meat consumption × life
+expectancy, r=+0.67, n=10138** — picked on a live run, stopped by the owner. The number is real
+and big, but the finding is the *textbook ecological-fallacy chestnut* ("both track national
+wealth"), informed readers already know it, and there is no news peg. The single criterion hid a
+low-novelty pick instead of penalizing it. The four axes below split out what the owner actually
+values so each can be scored — and gated — on its own.
+
+## The four axes (score each candidate 0–3)
+
+For every candidate, assign an integer 0–3 on each axis. Higher is better. Write the scores down
+(Stage 2 fills the table below per candidate).
+
+### 1. Novelty to an *informed* reader — gated
+Would someone who actively follows this topic still **guess wrong** before seeing the data? Not
+"is it surprising to a random person" — is it surprising to a reader who knows the domain?
+
+| Score | Meaning |
+|---|---|
+| 0 | **Textbook / canonical pattern.** A known chestnut an informed reader recites on sight. **Auto-disqualify (see gates).** |
+| 1 | Known to anyone following the topic; mild reframing at best. |
+| 2 | An informed reader would hesitate or get the *magnitude/direction* partly wrong. |
+| 3 | An informed reader confidently predicts the opposite (or assumes no relationship where a strong one exists). |
+
+**Known-pattern penalty (force to 0).** If the finding reduces to any of these, score Novelty 0
+regardless of `r`:
+- **Ecological-fallacy "both track wealth" correlations** — X correlates with longevity / health /
+  literacy / internet use because X and the outcome both rise with GDP per capita (meat
+  consumption × life expectancy is the archetype; also sugar, calories, cars, electricity,
+  air-conditioning × any development outcome).
+- **Richer-emits-more / bigger-is-more** tautological size effects ("richer countries emit more",
+  "bigger countries have more total deaths").
+- **Stock Simpson's-paradox chestnuts** taught in every stats course (e.g. Berkeley admissions,
+  kidney-stone treatments, batting-average reversals) presented as if novel.
+- Anything whose punchline you could have written from memory **before** fetching the data.
+
+### 2. Timeliness — weighted, not optional
+Is there a **live news peg in roughly the last 7 days** that makes a reader ask this question
+*now*? This axis carries real weight; it is no longer a demoted bonus.
+
+| Score | Meaning |
+|---|---|
+| 0 | Pure evergreen — no peg; the question is equally (un)interesting any week of any year. |
+| 1 | Loosely topical — the theme recurs in the news but no specific recent event. |
+| 2 | A relevant story ran in the **last ~30 days**. |
+| 3 | A specific event/report/release in the **last ~7 days** makes the question live right now. |
+
+A score of 0 is not an automatic kill, but a 0-timeliness candidate must clear a higher composite
+bar (see Stage 3) — evergreen wins only when it is genuinely novel and deep.
+
+### 3. Non-circularity / non-tautology — gated
+Is the finding **true by construction** or **confounded by definition** — i.e. the two variables
+are the same thing measured twice, or one mechanically contains the other?
+
+| Score | Meaning |
+|---|---|
+| 0 | **Tautological / definitional.** The relationship cannot fail to hold. **Auto-disqualify (see gates).** |
+| 1 | Heavily mechanical — mostly a definitional artifact with thin independent content. |
+| 2 | Some shared construction, but the relationship could plausibly have come out otherwise. |
+| 3 | The two variables are genuinely independent in construction; the relationship is a real empirical fact. |
+
+**Tautology examples (force to 0):** "oil-producing economies are oil-intensive", "coastal
+countries have more ports", "countries with more cars have more car traffic", "high-income
+countries have high GDP per capita", "populous countries have large total X". If you can derive the
+finding from the *definitions* of the variables without any data, score 0.
+
+### 4. Synthesis depth — weighted
+Is this a **derived, multi-source, or confounder-controlled** insight, or a single known series
+displayed?
+
+| Score | Meaning |
+|---|---|
+| 0 | A single, already-famous series shown as-is (one chart of a number everyone has seen). |
+| 1 | One series with light reframing (a normalization or a single annotation). |
+| 2 | A genuine cross-source join or a normalization flip that re-ranks a famous leaderboard. |
+| 3 | Derived insight that *controls for or exposes a confounder* — e.g. the relationship survives after partialling out the obvious driver, or the per-capita/per-dollar cut reverses the raw one. |
+
+## Composite and hard gates
+
+**Hard gates (apply first — a gate failure disqualifies the candidate no matter how high `r` or the
+composite is):**
+- **Novelty == 0 → disqualified.** A textbook/canonical pattern is never a valid pick.
+- **Non-circularity == 0 → disqualified.** A true-by-construction finding is never a valid pick.
+- (Either lowest-band score is fatal on its own. These mirror Prime directive 1: surprise is the
+  product, and a tautology isn't a surprise.)
+
+**Composite (only for candidates that pass both gates):**
+```
+composite = Novelty + Timeliness + Non-circularity + Synthesis-depth   (max 12)
+```
+Pick the **highest composite**. Tie-breakers, in order: higher Novelty, then higher Synthesis
+depth, then higher Timeliness.
+
+**Evergreen floor.** If the chosen candidate scored **Timeliness == 0**, it must reach **composite
+≥ 9** with **Novelty ≥ 2** and **Synthesis-depth ≥ 2** — i.e. a no-news-peg story is only worth a
+run when it is strongly novel and genuinely synthetic. Otherwise prefer a timelier candidate or go
+back and generate more.
+
+`r` (and `n`, robustness) are **inputs to Stages 4/6 integrity**, not selection axes. A finding can
+have r=0.67 and still be disqualified here; a finding with a modest r can win if it is novel,
+timely, non-circular, and deep. **Statistical robustness is a floor you must clear in Stage 6, not a
+score you maximize in Stage 3.**
+
+## Worked negative example — the trap to recognize
+
+> **Candidate: meat consumption × life expectancy** (catalog join, r=+0.67, n=10138)
+> Expectation: "Eating more meat shortens lives." Finding: "Countries that eat more meat live
+> longer."
+
+| Axis | Score | Why |
+|---|---|---|
+| Novelty (informed) | **0** | Textbook ecological-fallacy chestnut — both variables track GDP per capita; any informed reader recites this. **Gate-fail.** |
+| Timeliness | 0 | Evergreen, no news peg. |
+| Non-circularity | 2 | Not definitional, but the relationship is a pure wealth confounder. |
+| Synthesis depth | 1 | A single famous cross-section displayed; no confounder controlled. |
+| **Composite** | **3 / 12** | — |
+
+**Verdict: DISQUALIFIED.** Novelty == 0 trips the hard gate; high `r` does not rescue it. The fix is
+not a different chart of the same pair — it is a different *question*: either control for the
+confounder (does the meat↔longevity tie survive after partialling out GDP per capita? If it
+vanishes, *that* — "the link is entirely wealth" — is the novel, deep finding), or pick a pair where
+an informed reader's prior is genuinely wrong.
+
+## Worked positive example — what clears the bar
+
+> **Candidate: per-capita CO₂ re-ranking of the famous total-emissions leaderboard**, pegged to a
+> recent COP/emissions-report release.
+
+| Axis | Score | Why |
+|---|---|---|
+| Novelty (informed) | 2 | The per-person leaderboard inverts the one everyone cites; informed readers get the top entries wrong. |
+| Timeliness | 3 | A specific emissions report ran in the last week. |
+| Non-circularity | 3 | Emissions and population are independently measured. |
+| Synthesis depth | 3 | Normalization flip that re-ranks a famous leaderboard and exposes the population confounder. |
+| **Composite** | **11 / 12** | Passes both gates; high composite. **Selectable.** |
