@@ -285,7 +285,19 @@
           "type": "number",
           "minimum": -1,
           "maximum": 1,
-          "description": "OPTIONAL. Pearson correlation coefficient in [-1, 1], computed from the plotted rows."
+          "description": "OPTIONAL. Pearson correlation coefficient in [-1, 1], computed from the plotted rows. When present, the integrity gate REQUIRES source_dataset_id and value_columns so it can resolve the rows and recompute r; an unverifiable pearson_r is fatal."
+        },
+        "source_dataset_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "OPTIONAL in JSON Schema, but REQUIRED by the integrity gate whenever pearson_r is present. The id of the Dataset in this story whose shipped rows the correlation was computed from (typically the derived inner-join dataset). The gate resolves this id, reads value_columns, and recomputes pearson_r from those columns."
+        },
+        "value_columns": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": { "type": "string", "minLength": 1 },
+          "description": "OPTIONAL in JSON Schema, but REQUIRED by the integrity gate whenever pearson_r is present. Exactly two column names in source_dataset_id naming the two numeric series correlated. The gate recomputes Pearson r over these two columns of the shipped rows and FAILS on a mismatch > 0.02."
         },
         "n": {
           "type": "integer",

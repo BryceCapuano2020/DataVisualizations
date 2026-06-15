@@ -159,6 +159,8 @@
         "n": 14,
         "ci_low": -0.83,
         "ci_high": -0.01,
+        "source_dataset_id": "under5-rate-vs-income-2022",
+        "value_columns": ["rate_per_1000", "gdp_per_capita"],
         "robustness": "survives drop-top-outlier (r=-0.57); strengthens to r=-0.88 on log-x GDP per capita"
       },
       "vega_lite": {
