@@ -5,6 +5,7 @@ import type { Dataset, VegaLiteSpec, VisualAnnotation } from '../types/story';
 import { buildTheme } from './chartTheme';
 import { enhanceSpec, usesGeoshape } from './enhanceSpec';
 import { annotateSpec } from './annotateSpec';
+import { restrictedLoader } from './vegaLoader';
 
 interface ChartProps {
   dataset: Dataset;
@@ -90,6 +91,7 @@ export const Chart: React.FC<ChartProps> = ({ dataset, spec, annotations }) => {
           actions: false,
           renderer: 'svg',
           tooltip: { theme: 'custom', offsetX: 8, offsetY: 8 },
+          loader: restrictedLoader,
         }}
         style={{ display: 'block', width: '100%' }}
       />
