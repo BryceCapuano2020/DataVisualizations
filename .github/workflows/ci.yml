@@ -1,0 +1,87 @@
+# CI: runs on every push to main and on pull_request.
+#
+# Browser / UI verification (Playwright + screenshots) is intentionally
+# NOT included here — it requires a running Go server and Vite dev server
+# and produces visual screenshots that must be inspected by a human.
+# See CLAUDE.md §"Browser / UI verification" for the manual flow.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # ── Go: build, vet, test ────────────────────────────────────────────
+  go:
+    name: Go
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test ./...
+
+  # ── Python: stdlib unittest suites (no third-party deps) ────────────
+  python:
+    name: Python
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+
+      - name: Test agent/tests
+        run: python3 -m unittest discover -s agent/tests -p "test_*.py" -v
+
+      - name: Test catalog/tests
+        run: python3 -m unittest discover -s catalog/tests -p "test_*.py" -v
+
+  # ── Frontend: TypeScript, lint, build, vitest ────────────────────────
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Type check
+        working-directory: frontend
+        run: npx tsc --noEmit
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+      - name: Test (vitest)
+        working-directory: frontend
+        run: npm test
