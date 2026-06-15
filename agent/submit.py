@@ -639,8 +639,12 @@ def main():
         )
         sys.exit(1)
 
-    with open(bundle_path, "r", encoding="utf-8") as f:
-        bundle_json = f.read()
+    # POST the in-memory bundle that was actually validated — NOT bytes re-read
+    # from disk. Re-reading would reopen a TOCTOU gap where the file could change
+    # (or be swapped) between validation and submission, letting an unvalidated
+    # payload reach the API. Serializing the parsed object guarantees the bytes we
+    # send are exactly what passed schema + integrity above.
+    bundle_json = json.dumps(bundle)
 
     post_bundle(bundle_json, api_base, auth_token)
 
