@@ -8,6 +8,7 @@
 import type { VegaLiteSpec } from '../types/story';
 import { hexToRgba, palette } from './chartTheme';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRec = Record<string, any>;
 
 function markType(spec: AnyRec): string | null {
@@ -759,6 +760,13 @@ export function enhanceSpec(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
 }
 
 function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
+  // Guard: non-object specs (null, string, number, array) cannot be enhanced;
+  // return a safe empty object so downstream renders show Vega's own error
+  // rather than a JS crash that would blank the whole page.
+  if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
+    return {};
+  }
+
   // Log-axis hygiene first, so it reaches BOTH the simple views we enhance below
   // and the hand-authored layered specs that pass straight through.
   const responsive = tidyLogAxesInView(makeResponsive(spec as AnyRec));
