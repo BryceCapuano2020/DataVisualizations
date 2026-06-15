@@ -1,0 +1,479 @@
+#!/usr/bin/env python3
+"""Tests for catalog/fetch.py.
+
+All tests are pure-stdlib unittest, run without network access.
+Mock/stub all HTTP; use tempdir fixtures so nothing touches catalog/data/.
+"""
+
+import csv
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone, timedelta
+from pathlib import Path
+from unittest.mock import patch, MagicMock
+
+# Ensure the repo root is importable so `from catalog.fetch import ...` works
+# regardless of where pytest/unittest is invoked from.
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from catalog import fetch
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+def _make_owid_csv(value_col: str, rows: list[list]) -> bytes:
+    """Build a minimal OWID grapher CSV with the given value column header."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["Entity", "Code", "Year", value_col])
+    w.writerows(rows)
+    return buf.getvalue().encode("utf-8")
+
+
+def _make_fred_csv(series_id: str, rows: list[list]) -> bytes:
+    """Build a minimal FRED single-series CSV."""
+    buf = io.StringIO()
+    w = csv.writer(buf)
+    w.writerow(["observation_date", series_id])
+    w.writerows(rows)
+    return buf.getvalue().encode("utf-8")
+
+
+def _minimal_entry(eid="test-dataset", value_header="My Value", value_col="my_value"):
+    return {
+        "id": eid,
+        "title": "Test",
+        "domain": "test",
+        "entity_grain": "country_year",
+        "join_keys": ["iso3", "year"],
+        "source_url": "https://example.com/test.csv",
+        "publisher": "Test Publisher",
+        "license": "CC BY 4.0",
+        "value_columns": [value_col],
+        "value_header": value_header,
+        "cadence": "annual",
+        "notes": "Test entry",
+    }
+
+
+# ---------------------------------------------------------------------------
+# Test 1: Atomic write — no partial file left after a simulated mid-write failure
+# ---------------------------------------------------------------------------
+
+class TestAtomicWrites(unittest.TestCase):
+
+    def test_atomic_text_write_no_partial_on_failure(self):
+        """If _atomic_write_text fails mid-write, the destination must not exist."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "output.csv"
+            # Simulate failure by patching os.replace to raise
+            with patch("catalog.fetch.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    fetch._atomic_write_text(target, "col1,col2\nval1,val2\n")
+            # Target must NOT exist (the temp file should have been cleaned up)
+            self.assertFalse(target.exists(),
+                             "Destination file must not exist after a failed atomic write")
+            # No stray temp files left in the directory
+            leftover = [f for f in os.listdir(td) if not f.startswith(".tmp_")]
+            self.assertEqual(leftover, [],
+                             "No non-temp files should exist after failed write")
+
+    def test_atomic_bytes_write_no_partial_on_failure(self):
+        """If _atomic_write_bytes fails mid-write, the destination must not exist."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "output.raw"
+            with patch("catalog.fetch.os.replace", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    fetch._atomic_write_bytes(target, b"\x00\x01\x02")
+            self.assertFalse(target.exists())
+
+    def test_atomic_text_write_success(self):
+        """Happy-path: file is written with the correct content."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "output.csv"
+            fetch._atomic_write_text(target, "a,b\n1,2\n")
+            self.assertEqual(target.read_text(encoding="utf-8"), "a,b\n1,2\n")
+
+    def test_atomic_text_write_replaces_existing(self):
+        """Atomic write replaces an existing file cleanly."""
+        with tempfile.TemporaryDirectory() as td:
+            target = Path(td) / "output.csv"
+            target.write_text("old content", encoding="utf-8")
+            fetch._atomic_write_text(target, "new content")
+            self.assertEqual(target.read_text(encoding="utf-8"), "new content")
+
+    def test_write_outputs_uses_atomic_write(self):
+        """write_outputs should produce both CSV and meta.json atomically."""
+        entry = _minimal_entry()
+        headers = ["iso3", "m49", "country", "year", "my_value"]
+        rows = [["USA", "840", "United States", "2020", "1.5"]]
+        coverage = {"rows": 1, "distinct_iso3": 1, "m49_mapped": 1, "m49_unmapped": 0}
+
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(fetch, "DATA_DIR", Path(td)):
+                csv_path, meta = fetch.write_outputs(entry, headers, rows, coverage)
+            self.assertTrue(Path(td, "test-dataset.csv").exists())
+            self.assertTrue(Path(td, "test-dataset.meta.json").exists())
+            loaded_meta = json.loads(Path(td, "test-dataset.meta.json").read_text())
+            self.assertEqual(loaded_meta["row_count"], 1)
+            self.assertIn("retrieved_at", loaded_meta)
+
+
+# ---------------------------------------------------------------------------
+# Test 2: Freshness skip vs --force
+# ---------------------------------------------------------------------------
+
+class TestFreshnessSkip(unittest.TestCase):
+
+    def _write_fresh_meta(self, td: str, eid: str, age_hours: float = 0.5):
+        """Write a meta.json with retrieved_at set to `age_hours` ago."""
+        retrieved = datetime.now(timezone.utc) - timedelta(hours=age_hours)
+        meta = {"retrieved_at": retrieved.strftime("%Y-%m-%dT%H:%M:%SZ")}
+        Path(td, f"{eid}.meta.json").write_text(json.dumps(meta), encoding="utf-8")
+        Path(td, f"{eid}.csv").write_text("iso3,year,val\n", encoding="utf-8")
+
+    def test_is_fresh_returns_true_when_within_max_age(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._write_fresh_meta(td, "x", age_hours=1.0)
+            with patch.object(fetch, "DATA_DIR", Path(td)):
+                self.assertTrue(fetch._is_fresh("x", max_age_hours=24.0))
+
+    def test_is_fresh_returns_false_when_beyond_max_age(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._write_fresh_meta(td, "x", age_hours=25.0)
+            with patch.object(fetch, "DATA_DIR", Path(td)):
+                self.assertFalse(fetch._is_fresh("x", max_age_hours=24.0))
+
+    def test_is_fresh_returns_false_when_files_missing(self):
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(fetch, "DATA_DIR", Path(td)):
+                self.assertFalse(fetch._is_fresh("nonexistent", max_age_hours=24.0))
+
+    def test_is_fresh_returns_false_when_csv_missing_but_meta_exists(self):
+        with tempfile.TemporaryDirectory() as td:
+            retrieved = datetime.now(timezone.utc)
+            meta = {"retrieved_at": retrieved.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            Path(td, "x.meta.json").write_text(json.dumps(meta))
+            # No x.csv
+            with patch.object(fetch, "DATA_DIR", Path(td)):
+                self.assertFalse(fetch._is_fresh("x", max_age_hours=24.0))
+
+    def test_main_skips_fresh_entry_without_force(self):
+        """main() should skip an entry whose outputs are fresh (no process_entry call)."""
+        entry = _minimal_entry("skip-me")
+        manifest = {"datasets": [entry]}
+        with tempfile.TemporaryDirectory() as td:
+            # Write fresh outputs
+            retrieved = datetime.now(timezone.utc) - timedelta(hours=1)
+            meta = {"retrieved_at": retrieved.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            Path(td, "skip-me.meta.json").write_text(json.dumps(meta))
+            Path(td, "skip-me.csv").write_text("iso3,year,val\n")
+
+            with patch.object(fetch, "DATA_DIR", Path(td)), \
+                 patch.object(fetch, "MANIFEST", MagicMock(read_text=lambda **kw: json.dumps(manifest))), \
+                 patch("catalog.fetch.process_entry") as mock_process, \
+                 patch("sys.argv", ["fetch.py"]):
+                # Should not raise
+                try:
+                    fetch.main()
+                except SystemExit as e:
+                    self.fail(f"main() exited with code {e.code} unexpectedly")
+            mock_process.assert_not_called()
+
+    def test_main_fetches_fresh_entry_when_force(self):
+        """With --force, main() calls process_entry even for a fresh entry."""
+        entry = _minimal_entry("force-me")
+        manifest = {"datasets": [entry]}
+        with tempfile.TemporaryDirectory() as td:
+            # Write fresh outputs
+            retrieved = datetime.now(timezone.utc) - timedelta(hours=1)
+            meta = {"retrieved_at": retrieved.strftime("%Y-%m-%dT%H:%M:%SZ")}
+            Path(td, "force-me.meta.json").write_text(json.dumps(meta))
+            Path(td, "force-me.csv").write_text("iso3,year,val\n")
+
+            mock_result = {
+                "id": "force-me", "rows": 1,
+                "coverage": {"distinct_iso3": 1, "m49_mapped": 1},
+                "csv": str(Path(td, "force-me.csv")),
+            }
+            with patch.object(fetch, "DATA_DIR", Path(td)), \
+                 patch.object(fetch, "MANIFEST", MagicMock(read_text=lambda **kw: json.dumps(manifest))), \
+                 patch("catalog.fetch.process_entry", return_value=mock_result) as mock_process, \
+                 patch("sys.argv", ["fetch.py", "--force"]):
+                try:
+                    fetch.main()
+                except SystemExit as e:
+                    if e.code != 0:
+                        self.fail(f"main() exited {e.code}")
+            mock_process.assert_called_once()
+
+
+# ---------------------------------------------------------------------------
+# Test 3: Coverage threshold failure and non-zero exit
+# ---------------------------------------------------------------------------
+
+class TestCoverageThreshold(unittest.TestCase):
+
+    def _make_us_entry(self, eid="us-state-test"):
+        return {
+            "id": eid,
+            "entity_grain": "us_state",
+            "source_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id={STATE}TEST",
+            "value_columns": ["test_value"],
+            "cadence": "annual",
+        }
+
+    def test_fetch_us_state_raises_when_below_threshold(self):
+        """fetch_us_state_entry must raise ValueError when coverage < threshold."""
+        entry = self._make_us_entry()
+        fred_ok = _make_fred_csv("ALTEST", [["2020-01-01", "5.0"], ["2021-01-01", "4.5"]])
+        # Make ALL states fail except one (2% coverage, well below 90% threshold)
+
+        def fake_http_get(url, timeout=60):
+            if "AL" in url:
+                return fred_ok
+            raise urllib.error.URLError("simulated timeout")
+
+        import urllib.error
+        with patch("catalog.fetch.http_get", side_effect=fake_http_get), \
+             patch.object(fetch, "COVERAGE_THRESHOLD_PCT", 0.90):
+            with self.assertRaises(ValueError) as ctx:
+                fetch.fetch_us_state_entry(entry)
+            self.assertIn("coverage too low", str(ctx.exception).lower())
+
+    def test_fetch_us_state_succeeds_above_threshold(self):
+        """fetch_us_state_entry must succeed when enough states come through."""
+        entry = self._make_us_entry()
+        fred_csv = _make_fred_csv("XXTEST", [["2020-01-01", "5.0"]])
+
+        # All states succeed
+        with patch("catalog.fetch.http_get", return_value=fred_csv), \
+             patch.object(fetch, "COVERAGE_THRESHOLD_PCT", 0.90):
+            headers, rows, coverage = fetch.fetch_us_state_entry(entry)
+        self.assertEqual(coverage["states_ok"], len(fetch.USPS_TO_FIPS))
+        self.assertGreater(len(rows), 0)
+
+    def test_main_exits_nonzero_on_failed_entry(self):
+        """main() must exit with code 1 if any entry fails."""
+        entry = _minimal_entry("failing-entry")
+        manifest = {"datasets": [entry]}
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(fetch, "DATA_DIR", Path(td)), \
+                 patch.object(fetch, "MANIFEST", MagicMock(read_text=lambda **kw: json.dumps(manifest))), \
+                 patch("catalog.fetch.process_entry", side_effect=RuntimeError("boom")), \
+                 patch("sys.argv", ["fetch.py"]):
+                with self.assertRaises(SystemExit) as ctx:
+                    fetch.main()
+                self.assertEqual(ctx.exception.code, 1)
+
+    def test_main_exits_zero_on_all_success(self):
+        """main() must exit cleanly (or return) when all entries succeed."""
+        entry = _minimal_entry("good-entry")
+        manifest = {"datasets": [entry]}
+        mock_result = {
+            "id": "good-entry", "rows": 5,
+            "coverage": {"distinct_iso3": 5, "m49_mapped": 5},
+            "csv": "/tmp/good-entry.csv",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(fetch, "DATA_DIR", Path(td)), \
+                 patch.object(fetch, "MANIFEST", MagicMock(read_text=lambda **kw: json.dumps(manifest))), \
+                 patch("catalog.fetch.process_entry", return_value=mock_result), \
+                 patch("sys.argv", ["fetch.py"]):
+                try:
+                    fetch.main()
+                except SystemExit as e:
+                    self.assertIn(e.code, (0, None),
+                                  f"Expected clean exit, got code {e.code}")
+
+
+# ---------------------------------------------------------------------------
+# Test 4: _pick_value_header matching and loud failure on drift
+# ---------------------------------------------------------------------------
+
+class TestPickValueHeader(unittest.TestCase):
+
+    def test_exact_match(self):
+        headers = ["Entity", "Code", "Year", "Life expectancy", "Some other col"]
+        result = fetch._pick_value_header(headers, "Life expectancy")
+        self.assertEqual(result, "Life expectancy")
+
+    def test_substring_match_single(self):
+        """Obesity column has a long name; the manifest value_header is a substring."""
+        headers = [
+            "Entity", "Code", "Year",
+            "Obesity among adults, BMI >= 30 (% of adults)",
+            "World region according to OWID",
+        ]
+        result = fetch._pick_value_header(headers, "Obesity among adults, BMI >= 30")
+        self.assertEqual(result, "Obesity among adults, BMI >= 30 (% of adults)")
+
+    def test_exact_match_takes_precedence_over_substring(self):
+        """If the manifest's value_header is present exactly, use it directly."""
+        headers = ["Entity", "Code", "Year", "Life expectancy", "Life expectancy extended"]
+        result = fetch._pick_value_header(headers, "Life expectancy")
+        self.assertEqual(result, "Life expectancy")
+
+    def test_raises_on_missing_header(self):
+        """If the expected header is absent, raise ValueError — never guess."""
+        headers = ["Entity", "Code", "Year", "GDP per capita"]
+        with self.assertRaises(ValueError) as ctx:
+            fetch._pick_value_header(headers, "Life expectancy")
+        self.assertIn("not found", str(ctx.exception))
+
+    def test_raises_on_ambiguous_substring_match(self):
+        """Multiple substring matches must raise, not guess."""
+        headers = [
+            "Entity", "Code", "Year",
+            "Life expectancy at birth",
+            "Life expectancy at age 65",
+        ]
+        with self.assertRaises(ValueError) as ctx:
+            fetch._pick_value_header(headers, "Life expectancy")
+        self.assertIn("Ambiguous", str(ctx.exception))
+
+    def test_owid_region_column_excluded_from_candidates(self):
+        """The 'World region according to OWID' column must be excluded."""
+        headers = [
+            "Entity", "Code", "Year",
+            "World region according to OWID",
+            "GDP per capita",
+        ]
+        result = fetch._pick_value_header(headers, "GDP per capita")
+        self.assertEqual(result, "GDP per capita")
+
+    def test_fetch_country_entry_raises_without_value_header_in_entry(self):
+        """If the manifest entry lacks value_header, fail loudly."""
+        entry = _minimal_entry()
+        del entry["value_header"]
+        raw = _make_owid_csv("My Value", [["United States", "USA", "2020", "1.5"]])
+        with self.assertRaises(ValueError) as ctx:
+            fetch.fetch_country_entry(entry, raw)
+        self.assertIn("value_header", str(ctx.exception))
+
+    def test_fetch_country_entry_raises_on_schema_drift(self):
+        """If the CSV no longer has the expected header, fail loudly."""
+        entry = _minimal_entry(value_header="Old Column Name")
+        raw = _make_owid_csv("New Column Name", [["United States", "USA", "2020", "1.5"]])
+        with self.assertRaises(ValueError) as ctx:
+            fetch.fetch_country_entry(entry, raw)
+        self.assertIn("Old Column Name", str(ctx.exception))
+
+    def test_fetch_country_entry_succeeds_with_matching_header(self):
+        """Happy path: correct value_header in manifest yields tidy rows."""
+        entry = _minimal_entry(value_header="Life expectancy", value_col="life_expectancy")
+        raw = _make_owid_csv("Life expectancy", [
+            ["United States", "USA", "2020", "78.5"],
+            ["France", "FRA", "2020", "82.1"],
+        ])
+        headers, rows, coverage = fetch.fetch_country_entry(entry, raw)
+        self.assertEqual(headers[-1], "life_expectancy")
+        self.assertEqual(coverage["rows"], 2)
+        self.assertEqual(coverage["distinct_iso3"], 2)
+
+
+# ---------------------------------------------------------------------------
+# Test 5: http_get size cap
+# ---------------------------------------------------------------------------
+
+class TestHttpGetSizeCap(unittest.TestCase):
+
+    def _make_mock_response(self, content: bytes):
+        """Return a mock context-manager response that reads chunks of content."""
+        resp = MagicMock()
+        # Simulate chunked read: first call returns content, then b""
+        chunk_size = 65536
+        chunks = [content[i:i+chunk_size] for i in range(0, len(content), chunk_size)]
+        chunks.append(b"")
+        resp.read.side_effect = chunks
+        resp.__enter__ = lambda s: s
+        resp.__exit__ = MagicMock(return_value=False)
+        return resp
+
+    def test_raises_when_response_exceeds_cap(self):
+        """http_get must raise ValueError when the response body exceeds MAX_RESPONSE_MB."""
+        # Write just over the cap
+        big_content = b"x" * (fetch._MAX_RESPONSE_BYTES + 1)
+        mock_resp = self._make_mock_response(big_content)
+
+        with patch("catalog.fetch.urllib.request.urlopen", return_value=mock_resp):
+            with self.assertRaises(ValueError) as ctx:
+                fetch.http_get("https://example.com/big.csv")
+            self.assertIn("size cap", str(ctx.exception))
+
+    def test_succeeds_when_response_under_cap(self):
+        """http_get must succeed for responses within the size cap."""
+        small_content = b"Entity,Code,Year,Value\nUSA,USA,2020,1.0\n"
+        mock_resp = self._make_mock_response(small_content)
+
+        with patch("catalog.fetch.urllib.request.urlopen", return_value=mock_resp):
+            result = fetch.http_get("https://example.com/small.csv")
+        self.assertEqual(result, small_content)
+
+    def test_exactly_at_cap_succeeds(self):
+        """A response exactly at the cap (not exceeding it) must succeed."""
+        # Exactly at the cap: total == _MAX_RESPONSE_BYTES after all chunks
+        # One chunk of exactly the cap size
+        content = b"a" * fetch._MAX_RESPONSE_BYTES
+        mock_resp = self._make_mock_response(content)
+
+        with patch("catalog.fetch.urllib.request.urlopen", return_value=mock_resp):
+            result = fetch.http_get("https://example.com/edge.csv")
+        self.assertEqual(len(result), fetch._MAX_RESPONSE_BYTES)
+
+
+# ---------------------------------------------------------------------------
+# Test 6: integration — fetch_country_entry produces canonical tidy output
+# ---------------------------------------------------------------------------
+
+class TestFetchCountryEntry(unittest.TestCase):
+
+    def test_fips_zero_padded_and_iso3_upper(self):
+        """iso3 must be upper-case; m49 must be zero-padded."""
+        entry = _minimal_entry(value_header="Life expectancy", value_col="life_expectancy")
+        raw = _make_owid_csv("Life expectancy", [
+            ["Afghanistan", "AFG", "2020", "65.0"],
+        ])
+        headers, rows, coverage = fetch.fetch_country_entry(entry, raw)
+        iso3_col = headers.index("iso3")
+        m49_col = headers.index("m49")
+        self.assertEqual(rows[0][iso3_col], "AFG")
+        # AFG -> M49=4 -> zero-padded "004"
+        self.assertEqual(rows[0][m49_col], "004")
+
+    def test_owid_aggregate_regions_dropped(self):
+        """OWID aggregate region rows (no valid ISO3 code) must be dropped."""
+        entry = _minimal_entry(value_header="Life expectancy", value_col="life_expectancy")
+        raw = _make_owid_csv("Life expectancy", [
+            ["World", "OWID_WRL", "2020", "72.0"],
+            ["United States", "USA", "2020", "78.5"],
+        ])
+        _, rows, coverage = fetch.fetch_country_entry(entry, raw)
+        iso3_values = [r[0] for r in rows]
+        self.assertNotIn("OWID_WRL", iso3_values)
+        self.assertIn("USA", iso3_values)
+        self.assertEqual(coverage["rows"], 1)
+
+    def test_empty_value_rows_skipped(self):
+        """Rows with empty year or value must be skipped."""
+        entry = _minimal_entry(value_header="Life expectancy", value_col="life_expectancy")
+        raw = _make_owid_csv("Life expectancy", [
+            ["United States", "USA", "", "78.5"],  # no year
+            ["France", "FRA", "2020", ""],          # no value
+            ["Germany", "DEU", "2020", "81.0"],     # valid
+        ])
+        _, rows, coverage = fetch.fetch_country_entry(entry, raw)
+        self.assertEqual(coverage["rows"], 1)
+        self.assertEqual(rows[0][0], "DEU")
+
+
+if __name__ == "__main__":
+    unittest.main()
