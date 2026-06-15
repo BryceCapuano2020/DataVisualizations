@@ -5,10 +5,18 @@ This is the correctness layer for the "surprising-but-true" genre: as stories ge
 looser (loosely-correlated verified datasets), this module catches the failure modes
 that loose correlations invite — fabricated statistics, p-hacking, and causation prose.
 
-Guiding principle: "a number you did not compute is prose." When a statistic CAN be
-reproduced from the rows actually shipped in the bundle, we recompute it and FAIL on a
-real mismatch. When it can't be lined up confidently, we DO NOT fail — we warn that it
-is unverifiable, so illustrative examples pass while fabricated stats get caught.
+Guiding principle: "a number you did not compute is prose." A claimed pearson_r MUST be
+recomputable from the rows actually shipped in the bundle. The preferred path is EXPLICIT
+linkage — stats.source_dataset_id + value_columns name exactly which dataset and which two
+columns produced r — which the gate resolves, recomputes, and FAILS on a real mismatch
+(> 0.02). A claimed pearson_r that CANNOT be verified (missing/invalid linkage, columns
+absent or non-numeric, mismatched lengths, a constant column) is now FATAL by default — an
+unverifiable statistic is indistinguishable from a fabricated one. A legacy heuristic
+(infer the derived dataset by a unique row-count match) remains as a fallback only when no
+explicit linkage is present, and its unverifiable outcomes are fatal too. Separately, a
+shipped non-derived dataset whose id matches the catalog and whose catalog CSV is on disk
+has a sample of its rows checked against that CSV (fabricated rows under real provenance —
+fatal); if the catalog file isn't materialised we warn rather than fail.
 
 Public API (imported by agent/submit.py):
 
@@ -62,12 +70,21 @@ CAUSAL_PHRASES = [
 # Severity per check (the one place policy lives). "fatal" blocks submit (nonzero
 # exit) unless reported as unverifiable; "warn" is advisory unless --strict.
 SEVERITY = {
-    "stat-verification": "fatal",    # only emitted as fatal on a REAL recomputed mismatch
-    "stat-unverifiable": "warn",     # the can't-line-it-up advisory
+    "stat-verification": "fatal",    # emitted as fatal on a REAL recomputed mismatch
+    # A claimed pearson_r that cannot be recomputed is now FATAL by default: an
+    # unverifiable statistic is indistinguishable from a fabricated one, so the
+    # gate refuses to wave it through. (Was "warn"; escalated to close the trust gap.)
+    "stat-unverifiable": "fatal",
+    "stat-linkage": "fatal",         # pearson_r present but missing/invalid explicit linkage
     "hypothesis-before-correlation": "warn",
     "causation-language": "fatal",
     "robustness-nudge": "warn",
     "n-consistency": "warn",
+    # Shipped rows that disagree with the catalog CSV they cite is a provenance
+    # breach (fabricated rows under real sourcing) — fatal.
+    "row-provenance": "fatal",
+    # Catalog file simply not materialised on disk: we cannot verify, so warn.
+    "row-provenance-unverifiable": "warn",
 }
 
 
@@ -220,6 +237,16 @@ def _row_count(dataset):
     return len(rows) if isinstance(rows, list) else None
 
 
+def _dataset_by_id(bundle, ds_id):
+    """Return the dataset dict whose id == ds_id, or None."""
+    if not isinstance(ds_id, str) or not ds_id:
+        return None
+    for ds in bundle.get("datasets", []) if isinstance(bundle.get("datasets"), list) else []:
+        if isinstance(ds, dict) and ds.get("id") == ds_id:
+            return ds
+    return None
+
+
 def _find_matching_derived(bundle, n):
     """Return the derived dataset whose row count equals n, if exactly one exists.
 
@@ -269,18 +296,157 @@ def _check_stats_per_visual(bundle, vis, where, findings):
             where,
         ))
 
-    # --- Check 1: recompute r from the shipped rows when verifiable ---
+    # --- Check 1: recompute r from the shipped rows. ---
+    # When a pearson_r is claimed it MUST be recomputable, and an unrecomputable
+    # claim is fatal (an unverifiable statistic is indistinguishable from a
+    # fabricated one). Two paths:
+    #   (a) EXPLICIT linkage (preferred): stats.source_dataset_id + value_columns
+    #       name exactly which dataset and which two columns produced r. Required
+    #       whenever pearson_r is present.
+    #   (b) HEURISTIC fallback (legacy bundles without explicit linkage): infer the
+    #       derived dataset by a unique row-count match. Retained for back-compat,
+    #       but its can't-line-it-up outcomes are now fatal too.
     if not isinstance(claimed_r, (int, float)) or isinstance(claimed_r, bool):
         return
     claimed_r = float(claimed_r)
 
-    # We can only verify with a row-count-matched derived dataset.
+    has_explicit = ("source_dataset_id" in stats) or ("value_columns" in stats)
+    if has_explicit:
+        _verify_explicit(bundle, stats, claimed_r, claimed_n, where, findings)
+    else:
+        _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings)
+
+
+def _verify_explicit(bundle, stats, claimed_r, claimed_n, where, findings):
+    """Recompute r from the explicitly-named dataset + value_columns. Any failure to
+    line it up (missing linkage, bad dataset, wrong column count, non-numeric,
+    mismatched lengths, constant column) is FATAL — a stat-linkage finding."""
+    src_id = stats.get("source_dataset_id")
+    cols = stats.get("value_columns")
+
+    if not isinstance(src_id, str) or not src_id:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.pearson_r={claimed_r} is present but stats.source_dataset_id is "
+            "missing/invalid. A claimed correlation must name the dataset whose shipped "
+            "rows it was computed from so the gate can recompute it.",
+            where,
+        ))
+        return
+
+    if (not isinstance(cols, list) or len(cols) != 2
+            or not all(isinstance(c, str) and c for c in cols)):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.pearson_r={claimed_r} is present but stats.value_columns must be "
+            f"exactly two non-empty column names (got {cols!r}). Name the two numeric "
+            "series correlated so the gate can recompute r.",
+            where,
+        ))
+        return
+
+    ds = _dataset_by_id(bundle, src_id)
+    if ds is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.source_dataset_id={src_id!r} does not resolve to any dataset id in "
+            "this story, so stats.pearson_r cannot be recomputed.",
+            where,
+        ))
+        return
+
+    col_a, col_b = cols[0], cols[1]
+    declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    missing = [c for c in (col_a, col_b) if c not in declared]
+    if missing:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.value_columns {cols!r} name column(s) {missing!r} absent from the "
+            f"declared columns of dataset {src_id!r}. r cannot be recomputed.",
+            where,
+        ))
+        return
+
+    # Build PAIRED series: only rows where BOTH columns coerce to a number count.
+    xs, ys = [], []
+    bad = 0
+    for row in ds.get("rows", []):
+        if not isinstance(row, dict):
+            continue
+        a = _coerce_number(row.get(col_a))
+        b = _coerce_number(row.get(col_b))
+        if a is None or b is None:
+            bad += 1
+            continue
+        xs.append(a)
+        ys.append(b)
+
+    if bad:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.value_columns {cols!r} in dataset {src_id!r} have {bad} row(s) where "
+            "a value is missing or non-numeric, so the correlation cannot be cleanly "
+            "recomputed. Ship clean numeric pairs for the two correlated columns.",
+            where,
+        ))
+        return
+
+    if len(xs) < 3:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.pearson_r={claimed_r} cannot be recomputed: dataset {src_id!r} yields "
+            f"only {len(xs)} numeric pair(s) over columns {cols!r} (need >= 3).",
+            where,
+        ))
+        return
+
+    # n-consistency against the actual recomputed pair count (when n is claimed).
+    if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
+        if int(claimed_n) != len(xs):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.n={int(claimed_n)} does not equal the {len(xs)} numeric pairs "
+                f"in {src_id!r} over columns {cols!r}. Set n to the recomputed pair count.",
+                where,
+            ))
+            return
+
+    actual_r = _pearson(xs, ys)
+    if actual_r is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.pearson_r={claimed_r} cannot be recomputed: a column in {cols!r} of "
+            f"dataset {src_id!r} is constant (zero variance). r is undefined.",
+            where,
+        ))
+        return
+
+    delta = abs(actual_r - claimed_r)
+    if delta > PEARSON_TOLERANCE:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.pearson_r={claimed_r:+.4f} does NOT match the value recomputed from "
+            f"the shipped rows of dataset {src_id!r} ({cols[0]} vs {cols[1]}): "
+            f"actual r={actual_r:+.4f} (|Δ|={delta:.4f} > tol {PEARSON_TOLERANCE}). "
+            "A number you did not compute is prose — fix stats.pearson_r or the rows.",
+            where,
+        ))
+    # else: verified clean — no finding (silence == pass).
+
+
+def _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings):
+    """Legacy fallback for bundles WITHOUT explicit linkage: infer the derived
+    dataset by a unique row-count match and recompute. Unverifiable outcomes are
+    now FATAL (escalated from warn) so an unrecomputable claim never passes."""
+    sev = SEVERITY["stat-unverifiable"]
+
     if not isinstance(claimed_n, (int, float)) or isinstance(claimed_n, bool):
         findings.append(Finding(
-            "stat-unverifiable", SEVERITY["stat-unverifiable"],
-            f"stats.pearson_r={claimed_r} claimed but stats.n is missing, so it cannot "
-            "be lined up with a derived dataset to recompute. Treat the number as "
-            "unverified from this bundle.",
+            "stat-unverifiable", sev,
+            f"stats.pearson_r={claimed_r} claimed without stats.source_dataset_id/"
+            "value_columns AND without stats.n, so it cannot be lined up with any "
+            "dataset to recompute. Add explicit linkage (source_dataset_id + "
+            "value_columns) so the gate can verify the number.",
             where,
         ))
         return
@@ -288,10 +454,11 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     matched = _find_matching_derived(bundle, int(claimed_n))
     if matched is None:
         findings.append(Finding(
-            "stat-unverifiable", SEVERITY["stat-unverifiable"],
-            f"stats.pearson_r={claimed_r} (n={int(claimed_n)}) is not verifiable from this "
-            "bundle: no single derived (derived_from) dataset has exactly that many rows. "
-            "Ship the joined rows as a derived dataset with n matching to make r checkable.",
+            "stat-unverifiable", sev,
+            f"stats.pearson_r={claimed_r} (n={int(claimed_n)}) is not verifiable: no single "
+            "derived dataset has exactly that many rows, and no explicit "
+            "source_dataset_id/value_columns were given. Add explicit linkage to make r "
+            "checkable.",
             where,
         ))
         return
@@ -299,10 +466,10 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     numeric_cols = _numeric_value_columns(matched)
     if len(numeric_cols) != 2:
         findings.append(Finding(
-            "stat-unverifiable", SEVERITY["stat-unverifiable"],
+            "stat-unverifiable", sev,
             f"stats.pearson_r={claimed_r} could not be recomputed: derived dataset "
             f"{matched.get('id')!r} does not have exactly two clearly-numeric value "
-            f"columns (found {numeric_cols!r}). r left unverified.",
+            f"columns (found {numeric_cols!r}). Add stats.value_columns to disambiguate.",
             where,
         ))
         return
@@ -311,10 +478,10 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     ys = _column_series(matched, numeric_cols[1])
     if len(xs) != len(ys) or len(xs) != int(claimed_n):
         findings.append(Finding(
-            "stat-unverifiable", SEVERITY["stat-unverifiable"],
+            "stat-unverifiable", sev,
             f"stats.pearson_r={claimed_r} could not be recomputed: numeric columns "
             f"{numeric_cols!r} in {matched.get('id')!r} yielded unequal/short series "
-            f"(len {len(xs)},{len(ys)} vs n={int(claimed_n)}). r left unverified.",
+            f"(len {len(xs)},{len(ys)} vs n={int(claimed_n)}).",
             where,
         ))
         return
@@ -322,9 +489,9 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     actual_r = _pearson(xs, ys)
     if actual_r is None:
         findings.append(Finding(
-            "stat-unverifiable", SEVERITY["stat-unverifiable"],
+            "stat-unverifiable", sev,
             f"stats.pearson_r={claimed_r} could not be recomputed (a column is constant "
-            f"or n<3 in derived dataset {matched.get('id')!r}). r left unverified.",
+            f"or n<3 in derived dataset {matched.get('id')!r}).",
             where,
         ))
         return
@@ -404,6 +571,155 @@ def _check_causation(bundle, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 6: row-vs-catalog provenance.
+#
+# A dataset can ship fabricated rows under real provenance (real source_url /
+# publisher / license) and pass every other check. When a shipped non-derived
+# dataset's id matches a catalog/manifest.json entry AND catalog/data/<id>.csv is
+# materialised, we sample a handful of its rows and confirm the values actually
+# appear in the catalog CSV. A value that does not match is a provenance breach
+# (fatal). If the catalog CSV is not on disk we cannot verify (warn, not fatal).
+# ---------------------------------------------------------------------------
+
+_CATALOG_DIR = os.path.join(_REPO_ROOT, "catalog")
+_CATALOG_DATA_DIR = os.path.join(_CATALOG_DIR, "data")
+_CATALOG_MANIFEST = os.path.join(_CATALOG_DIR, "manifest.json")
+
+# How many shipped rows to sample-compare per dataset (cheap, deterministic).
+_PROVENANCE_SAMPLE = 8
+# A shipped numeric value matches a catalog cell if within this relative epsilon
+# (string CSV round-trip + minor rounding shouldn't fail an honest row).
+_PROVENANCE_REL_TOL = 1e-6
+
+
+def _load_catalog_manifest_ids():
+    """Set of dataset ids declared in catalog/manifest.json (empty on any error)."""
+    try:
+        import json as _json
+        with open(_CATALOG_MANIFEST, "r", encoding="utf-8") as f:
+            man = _json.load(f)
+        return {d.get("id") for d in man.get("datasets", []) if isinstance(d, dict)}
+    except Exception:
+        return set()
+
+
+def _read_catalog_csv(ds_id):
+    """Read catalog/data/<id>.csv into (headers, list-of-dict-rows). Returns None if
+    the file is absent or unreadable."""
+    path = os.path.join(_CATALOG_DATA_DIR, f"{ds_id}.csv")
+    if not os.path.exists(path):
+        return None
+    try:
+        import csv as _csv
+        with open(path, newline="", encoding="utf-8") as f:
+            reader = _csv.DictReader(f)
+            headers = reader.fieldnames or []
+            rows = list(reader)
+        return headers, rows
+    except Exception:
+        return None
+
+
+def _values_match(shipped, catalog_cell):
+    """Compare a shipped row value against a catalog CSV cell (always a string).
+    Numbers compare with relative tolerance; everything else compares as trimmed
+    strings (case-insensitive)."""
+    if shipped is None:
+        return catalog_cell is None or str(catalog_cell).strip() == ""
+    sn = _coerce_number(shipped)
+    cn = _coerce_number(catalog_cell)
+    if sn is not None and cn is not None:
+        scale = max(abs(sn), abs(cn), 1.0)
+        return abs(sn - cn) <= _PROVENANCE_REL_TOL * scale
+    return str(shipped).strip().lower() == str(catalog_cell).strip().lower()
+
+
+def _check_row_provenance(bundle, findings):
+    manifest_ids = _load_catalog_manifest_ids()
+    if not manifest_ids:
+        return
+    datasets = bundle.get("datasets") if isinstance(bundle.get("datasets"), list) else []
+    for i, ds in enumerate(datasets):
+        if not isinstance(ds, dict):
+            continue
+        ds_id = ds.get("id")
+        if ds_id not in manifest_ids:
+            continue
+        if ds.get("derived_from"):  # derived datasets are checked by recompute, not catalog
+            continue
+        where = f"datasets[{i}]({ds_id})"
+
+        cat = _read_catalog_csv(ds_id)
+        if cat is None:
+            findings.append(Finding(
+                "row-provenance-unverifiable", SEVERITY["row-provenance-unverifiable"],
+                f"dataset {ds_id!r} matches a catalog entry but catalog/data/{ds_id}.csv "
+                "is not materialised, so its shipped rows could not be checked against the "
+                "catalog source. Run catalog/fetch.py to enable provenance verification.",
+                where,
+            ))
+            continue
+
+        headers, cat_rows = cat
+        # Index catalog rows by a hashable tuple of the join-key columns present in
+        # both the catalog and the shipped columns, so we can find the counterpart row.
+        shipped_cols = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+        key_cols = [h for h in ("iso3", "fips", "year", "m49") if h in headers and h in shipped_cols]
+        if not key_cols:
+            findings.append(Finding(
+                "row-provenance-unverifiable", SEVERITY["row-provenance-unverifiable"],
+                f"dataset {ds_id!r} shares no join-key column (iso3/fips/year/m49) with "
+                f"its catalog CSV, so individual rows could not be aligned for a "
+                "provenance check.",
+                where,
+            ))
+            continue
+
+        cat_index = {}
+        for r in cat_rows:
+            try:
+                cat_index[tuple(str(r[k]).strip() for k in key_cols)] = r
+            except (KeyError, TypeError):
+                continue
+
+        shipped_rows = ds.get("rows") if isinstance(ds.get("rows"), list) else []
+        # Compare value columns the shipped dataset shares with the catalog CSV.
+        value_cols = [h for h in headers if h in shipped_cols and h not in key_cols]
+        checked = 0
+        for row in shipped_rows:
+            if checked >= _PROVENANCE_SAMPLE:
+                break
+            if not isinstance(row, dict):
+                continue
+            try:
+                key = tuple(str(row[k]).strip() for k in key_cols)
+            except (KeyError, TypeError):
+                continue
+            cat_row = cat_index.get(key)
+            if cat_row is None:
+                findings.append(Finding(
+                    "row-provenance", SEVERITY["row-provenance"],
+                    f"dataset {ds_id!r} ships a row for key {dict(zip(key_cols, key))} that "
+                    "does not exist in the catalog CSV it cites — the rows do not trace to "
+                    "the catalog source. Ship rows copied from catalog/data, not invented.",
+                    where,
+                ))
+                checked += 1
+                continue
+            for vc in value_cols:
+                if not _values_match(row.get(vc), cat_row.get(vc)):
+                    findings.append(Finding(
+                        "row-provenance", SEVERITY["row-provenance"],
+                        f"dataset {ds_id!r} row {dict(zip(key_cols, key))} column {vc!r} "
+                        f"ships {row.get(vc)!r} but the catalog CSV has "
+                        f"{cat_row.get(vc)!r} — shipped values disagree with the cited "
+                        "source. Ship the catalog's values, not altered ones.",
+                        where,
+                    ))
+            checked += 1
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -429,6 +745,9 @@ def run_integrity_checks(bundle):
     for i, vis in enumerate(visuals):
         if isinstance(vis, dict):
             _check_stats_per_visual(bundle, vis, f"visuals[{i}].stats", findings)
+
+    # Check 6: shipped non-derived rows must trace to the catalog CSV they cite.
+    _check_row_provenance(bundle, findings)
 
     return findings
 
