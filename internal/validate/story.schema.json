@@ -278,8 +278,74 @@
       "properties": {
         "relationship": {
           "type": "string",
-          "enum": ["correlation"],
-          "description": "The kind of association reported. Currently only 'correlation' (descriptive); the enum leaves room to grow without weakening the no-causation guardrail."
+          "enum": ["correlation", "regression"],
+          "description": "The kind of association reported. 'correlation' is a single bivariate Pearson r; 'regression' is a multi-predictor OLS reported in the 'model' badge (standardized betas / partial r / R^2). Both are descriptive (curiosity, not causation); the enum leaves room to grow without weakening the no-causation guardrail."
+        },
+        "model": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["outcome", "predictors", "r2", "n"],
+          "description": "OPTIONAL. A multi-predictor regression badge (the multivariate analogue of pearson_r). When present (or when relationship=='regression'), the integrity gate resolves source_dataset_id, reads the raw shipped rows, re-applies each predictor's transform, recomputes the OLS via catalog.derive.regress_from_rows, and FAILS on a mismatch (> tolerance) in r2 or any beta_std / partial_r. Ship the model EXACTLY as catalog/derive.py::multi_regress emits its stats.",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Column name in source_dataset_id holding the outcome (dependent) series."
+            },
+            "predictors": {
+              "type": "array",
+              "minItems": 1,
+              "description": "The predictors (independent vars), in model order. Each names a column in source_dataset_id and carries its standardized beta, transform, and (optionally) partial r and VIF.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "beta_std", "transform"],
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "description": "Column name in source_dataset_id for this predictor's RAW values."
+                  },
+                  "beta_std": {
+                    "type": "number",
+                    "description": "Standardized regression coefficient (z-scored predictor & outcome) — the headline 'which matters most' number the gate recomputes."
+                  },
+                  "partial_r": {
+                    "type": "number",
+                    "minimum": -1,
+                    "maximum": 1,
+                    "description": "OPTIONAL. Partial correlation of this predictor with the outcome, controlling for the other predictors. When present the gate recomputes and verifies it too."
+                  },
+                  "transform": {
+                    "type": "string",
+                    "enum": ["raw", "log"],
+                    "description": "Functional form applied to this predictor's RAW shipped column before fitting: 'raw' (as-is) or 'log' (natural log). The gate re-applies this to reproduce the fit deterministically."
+                  },
+                  "vif": {
+                    "type": ["number", "null"],
+                    "description": "OPTIONAL. Variance inflation factor (collinearity diagnostic); null when undefined (single predictor / singular)."
+                  }
+                }
+              }
+            },
+            "r2": {
+              "type": "number",
+              "description": "Coefficient of determination of the fitted model; the gate recomputes it from the shipped rows."
+            },
+            "adj_r2": {
+              "type": "number",
+              "description": "OPTIONAL. Adjusted R^2 (penalizes predictor count)."
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Number of observations the model was fit on; must equal the recomputed row count and the badge-level 'n' when both are present."
+            },
+            "pooled": {
+              "type": "boolean",
+              "description": "OPTIONAL. True when the rows pool a multi-year panel (n double-counts entities); false for a single cross-section."
+            }
+          }
         },
         "pearson_r": {
           "type": "number",
@@ -290,7 +356,7 @@
         "source_dataset_id": {
           "type": "string",
           "minLength": 1,
-          "description": "OPTIONAL in JSON Schema, but REQUIRED by the integrity gate whenever pearson_r is present. The id of the Dataset in this story whose shipped rows the correlation was computed from (typically the derived inner-join dataset). The gate resolves this id, reads value_columns, and recomputes pearson_r from those columns."
+          "description": "OPTIONAL in JSON Schema, but REQUIRED by the integrity gate whenever pearson_r OR a model badge is present. The id of the Dataset in this story whose shipped rows the statistic was computed from (typically the derived inner-join dataset). For a correlation the gate reads value_columns and recomputes pearson_r; for a regression it reads model.outcome / model.predictors and recomputes the OLS from those columns."
         },
         "value_columns": {
           "type": "array",

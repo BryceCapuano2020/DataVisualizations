@@ -15,7 +15,8 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from catalog.derive import (
-    multi_regress, _ols_multi, _solve_linear, _zscore, _is_right_skewed,
+    multi_regress, regress_from_rows, _ols_multi, _solve_linear, _zscore,
+    _is_right_skewed,
 )
 from catalog.join import _pearson
 
@@ -330,6 +331,80 @@ class TestDegenerate(unittest.TestCase):
             self.assertAlmostEqual(p["partial_r"], _pearson(x1, y), places=9)
             # A lone predictor has no collinearity: VIF == 1.
             self.assertAlmostEqual(p["vif"], 1.0, places=9)
+
+
+# ---------------------------------------------------------------------------
+# regress_from_rows: the pure-compute core integrity.py recomputes against.
+# It must reproduce multi_regress's stats on the same data + transforms.
+# ---------------------------------------------------------------------------
+
+class TestRegressFromRows(unittest.TestCase):
+
+    def test_core_matches_multi_regress_stats(self):
+        # Same fixture as TestMultiRegressClosedForm: run multi_regress, then feed its
+        # SHIPPED raw rows + the per-predictor transforms back into regress_from_rows and
+        # assert the model-level stats are identical (the integrity-gate contract).
+        with tempfile.TemporaryDirectory() as td:
+            X = [(0, 0), (1, 0), (0, 1), (1, 1), (2, 1), (2, 3), (4, 2), (3, 5)]
+            isos = ["AAA", "BBB", "CCC", "DDD", "EEE", "FFF", "GGG", "HHH"]
+            _write_csv(td, "outcome", ["iso3", "year", "yv"],
+                       [[iso, "2020", 2 + 3 * a - b] for iso, (a, b) in zip(isos, X)])
+            _write_csv(td, "x1", ["iso3", "year", "x1v"],
+                       [[iso, "2020", a] for iso, (a, b) in zip(isos, X)])
+            _write_csv(td, "x2", ["iso3", "year", "x2v"],
+                       [[iso, "2020", b] for iso, (a, b) in zip(isos, X)])
+            res = multi_regress("outcome", ["x1", "x2"], data_dir=td)
+            s = res["stats"]
+            specs = [(f, s["predictors"][f]["transform"])
+                     for f in res["predictor_fields"]]
+            core = regress_from_rows(res["rows"], res["outcome_field"], specs)
+            self.assertEqual(core["n"], s["n"])
+            self.assertEqual(core["k"], s["k"])
+            self.assertEqual(core["logged"], s["logged"])
+            self.assertAlmostEqual(core["r2"], s["r2"], places=12)
+            self.assertAlmostEqual(core["adj_r2"], s["adj_r2"], places=12)
+            for f in res["predictor_fields"]:
+                self.assertEqual(core["predictors"][f]["transform"],
+                                 s["predictors"][f]["transform"])
+                for key in ("beta_std", "partial_r", "vif"):
+                    self.assertAlmostEqual(core["predictors"][f][key],
+                                           s["predictors"][f][key], places=12,
+                                           msg=f"{f}.{key}")
+
+    def test_core_matches_with_log_transform(self):
+        # A skewed predictor that multi_regress logs: feeding the RAW shipped rows + the
+        # recorded transform back through the core must reproduce the same numbers.
+        with tempfile.TemporaryDirectory() as td:
+            isos = [f"C{i:02d}" for i in range(25)]
+            skewed = [float(2 ** (i % 12) + 1) for i in range(25)]
+            flat = [float(i % 7) + 1.0 for i in range(25)]
+            y = [math.log(s) + 0.1 * f for s, f in zip(skewed, flat)]
+            _write_csv(td, "outcome", ["iso3", "yv"],
+                       [[iso, v] for iso, v in zip(isos, y)])
+            _write_csv(td, "skewed", ["iso3", "sv"],
+                       [[iso, v] for iso, v in zip(isos, skewed)])
+            _write_csv(td, "flat", ["iso3", "fv"],
+                       [[iso, v] for iso, v in zip(isos, flat)])
+            res = multi_regress("outcome", ["skewed", "flat"], data_dir=td)
+            s = res["stats"]
+            self.assertEqual(s["predictors"]["skewed"]["transform"], "log")
+            specs = [(f, s["predictors"][f]["transform"])
+                     for f in res["predictor_fields"]]
+            core = regress_from_rows(res["rows"], res["outcome_field"], specs)
+            self.assertAlmostEqual(core["r2"], s["r2"], places=12)
+            for f in res["predictor_fields"]:
+                self.assertAlmostEqual(core["predictors"][f]["beta_std"],
+                                       s["predictors"][f]["beta_std"], places=12)
+
+    def test_core_underdetermined_returns_none(self):
+        rows = [{"y": 1.0, "a": 1.0, "b": 2.0},
+                {"y": 2.0, "a": 2.0, "b": 1.0},
+                {"y": 3.0, "a": 3.0, "b": 5.0}]  # n=3, k=2 -> n <= k+1
+        self.assertIsNone(regress_from_rows(rows, "y", [("a", "raw"), ("b", "raw")]))
+
+    def test_core_log_nonpositive_returns_none(self):
+        rows = [{"y": float(i), "a": float(i - 2)} for i in range(8)]  # a has <=0 values
+        self.assertIsNone(regress_from_rows(rows, "y", [("a", "log")]))
 
 
 if __name__ == "__main__":

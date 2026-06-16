@@ -639,6 +639,124 @@ def _r2_on_others(target_col, other_cols):
     return 1.0 - fit["sse"] / fit["sst"]
 
 
+def regress_from_rows(rows, outcome_field, predictor_specs):
+    """PURE-COMPUTE core of multi_regress: given already-joined `rows` (list of dicts),
+    an `outcome_field`, and an ordered list of `predictor_specs` = [(field, transform),
+    ...] where transform is "raw" or "log", fit the OLS and return the `stats` dict
+    EXACTLY as multi_regress emits it (minus pooled/n_years/n_entities/warnings, which
+    depend on the join key and are added by multi_regress).
+
+    The integrity gate calls THIS on the shipped bundle rows with the predictor order +
+    transforms taken from the badge, so badge numbers match by construction. Returns the
+    sub-dict { r2, adj_r2, n, k, predictors{field:{beta_std,partial_r,transform,vif}},
+    logged } or None if underdetermined (n <= k+1) or the design is singular.
+
+    DETERMINISM (must match multi_regress / the recompute):
+      * a predictor's transform=="log" applies natural log to its RAW value in `rows`;
+      * standardization uses POPULATION sd (÷n) via _zscore (matches _pearson moments);
+      * partial_r residualizes x and y against ALL OTHER (transformed) predictors via
+        multiple OLS, then Pearsons the residuals;
+      * VIF = 1/(1 - R^2 of this predictor on the others).
+    """
+    f_preds = [f for f, _t in predictor_specs]
+    transforms = {f: t for f, t in predictor_specs}
+
+    # Build raw columns from the joined rows; bail if a column is missing/non-numeric on
+    # any row (the caller's join already guarantees clean floats in normal use).
+    n = len(rows)
+    k = len(f_preds)
+    if n <= k + 1:
+        return None  # underdetermined — mirrors _ols_multi guard
+    try:
+        outcome = [float(r[outcome_field]) for r in rows]
+        pred_cols_raw = {f: [float(r[f]) for r in rows] for f in f_preds}
+    except (KeyError, TypeError, ValueError):
+        return None
+
+    # Apply the per-predictor transform recorded in the spec (RAW or natural log).
+    pred_cols = {}
+    logged = []
+    for f in f_preds:
+        col = pred_cols_raw[f]
+        if transforms.get(f) == "log":
+            if not all(v > 0 for v in col):
+                return None  # log of a non-positive value is undefined
+            pred_cols[f] = [math.log(v) for v in col]
+            logged.append(f)
+        else:
+            transforms[f] = "raw"
+            pred_cols[f] = list(col)
+
+    # --- Fit the model on the (possibly log) predictors. ---
+    X_rows = [[pred_cols[f][i] for f in f_preds] for i in range(n)]
+    fit = _ols_multi(X_rows, outcome)
+    if fit is None:
+        return None  # singular design
+    sst, sse = fit["sst"], fit["sse"]
+    r2 = 1.0 - sse / sst if sst > 0 else None
+    adj_r2 = None
+    if r2 is not None and (n - k - 1) > 0:
+        adj_r2 = 1.0 - (1.0 - r2) * (n - 1) / (n - k - 1)
+
+    # --- Standardized betas via a z-scored fit (comparable across predictors). ---
+    zy = _zscore(outcome)
+    z_pred = {f: _zscore(pred_cols[f]) for f in f_preds}
+    beta_std = {f: None for f in f_preds}
+    if zy is not None and all(z_pred[f] is not None for f in f_preds):
+        zX = [[z_pred[f][i] for f in f_preds] for i in range(n)]
+        zfit = _ols_multi(zX, zy)
+        if zfit is not None:
+            # zfit["coef"][0] is the (≈0) intercept; slopes are the standardized betas.
+            for j, f in enumerate(f_preds):
+                beta_std[f] = zfit["coef"][j + 1]
+
+    # --- Per-predictor partial r (residual-of-x vs residual-of-y on the OTHERS) & VIF. ---
+    partial_r = {f: None for f in f_preds}
+    vif = {f: None for f in f_preds}
+    for j, f in enumerate(f_preds):
+        others = [pred_cols[g] for g in f_preds if g != f]
+        # Partial correlation: residualize BOTH this predictor and the outcome on the
+        # other predictors (multiple OLS), then Pearson the residuals.
+        if others:
+            other_rows = [list(v) for v in zip(*others)]
+            fit_x = _ols_multi(other_rows, pred_cols[f])
+            fit_y = _ols_multi(other_rows, outcome)
+            if fit_x is not None and fit_y is not None:
+                rx = [pred_cols[f][i] - (fit_x["coef"][0]
+                      + sum(fit_x["coef"][a + 1] * other_rows[i][a]
+                            for a in range(len(others)))) for i in range(n)]
+                ry = [outcome[i] - (fit_y["coef"][0]
+                      + sum(fit_y["coef"][a + 1] * other_rows[i][a]
+                            for a in range(len(others)))) for i in range(n)]
+                partial_r[f] = _pearson(rx, ry)
+        else:
+            # Single predictor: partial r == simple Pearson with the outcome.
+            partial_r[f] = _pearson(pred_cols[f], outcome)
+        # VIF: regress this predictor on the others; VIF = 1/(1 - R^2_j).
+        r2_j = _r2_on_others(pred_cols[f], [pred_cols[g] for g in f_preds if g != f])
+        if r2_j is not None and r2_j < 1.0:
+            vif[f] = 1.0 / (1.0 - r2_j)
+
+    # --- Per-predictor stats block, keyed by field name (matches `rows`). ---
+    predictors = {}
+    for f in f_preds:
+        predictors[f] = {
+            "beta_std": beta_std[f],
+            "partial_r": partial_r[f],
+            "transform": transforms[f],
+            "vif": vif[f],
+        }
+
+    return {
+        "r2": r2,
+        "adj_r2": adj_r2,
+        "n": n,
+        "k": k,
+        "predictors": predictors,
+        "logged": logged,
+    }
+
+
 def multi_regress(id_outcome, predictor_ids, year=None, on=None, standardize=True,
                   log_skewed=True, values=None, value_outcome=None, data_dir=None):
     """Multiple regression: the multivariate analogue of residualize(). Inner-joins the
@@ -705,74 +823,30 @@ def multi_regress(id_outcome, predictor_ids, year=None, on=None, standardize=Tru
     if n <= k + 1:
         return None  # underdetermined — gracefully no model (mirrors _ols_multi guard)
 
-    outcome = [r[f_out] for r in rows]
     pred_cols_raw = {f: [r[f] for r in rows] for f in f_preds}
 
     # --- Per-predictor transform decision (residualize's exact skew rule, positive). ---
-    transforms = {}
-    pred_cols = {}  # the (possibly log) modelling column per predictor
-    logged = []
+    # The decision lives HERE (it needs the raw columns + log_skewed flag); the actual
+    # fit/standardization/partial-r/VIF math is delegated to regress_from_rows so the
+    # integrity gate recomputes byte-identical numbers from the shipped rows + the
+    # per-predictor transform recorded below.
+    predictor_specs = []
     for f in f_preds:
         col = pred_cols_raw[f]
         positive = all(v > 0 for v in col)
         if log_skewed and positive and _is_right_skewed(col):
-            transforms[f] = "log"
-            pred_cols[f] = [math.log(v) for v in col]
-            logged.append(f)
+            predictor_specs.append((f, "log"))
         else:
-            transforms[f] = "raw"
-            pred_cols[f] = list(col)
+            predictor_specs.append((f, "raw"))
 
-    # --- Fit the model on the (possibly log) predictors. ---
-    X_rows = [[pred_cols[f][i] for f in f_preds] for i in range(n)]
-    fit = _ols_multi(X_rows, outcome)
-    if fit is None:
-        return None  # singular design
-    sst, sse = fit["sst"], fit["sse"]
-    r2 = 1.0 - sse / sst if sst > 0 else None
-    adj_r2 = None
-    if r2 is not None and (n - k - 1) > 0:
-        adj_r2 = 1.0 - (1.0 - r2) * (n - 1) / (n - k - 1)
-
-    # --- Standardized betas via a z-scored fit (comparable across predictors). ---
-    zy = _zscore(outcome)
-    z_pred = {f: _zscore(pred_cols[f]) for f in f_preds}
-    beta_std = {f: None for f in f_preds}
-    if zy is not None and all(z_pred[f] is not None for f in f_preds):
-        zX = [[z_pred[f][i] for f in f_preds] for i in range(n)]
-        zfit = _ols_multi(zX, zy)
-        if zfit is not None:
-            # zfit["coef"][0] is the (≈0) intercept; slopes are the standardized betas.
-            for j, f in enumerate(f_preds):
-                beta_std[f] = zfit["coef"][j + 1]
-
-    # --- Per-predictor partial r (residual-of-x vs residual-of-y on the OTHERS) & VIF. ---
-    partial_r = {f: None for f in f_preds}
-    vif = {f: None for f in f_preds}
-    for j, f in enumerate(f_preds):
-        others = [pred_cols[g] for g in f_preds if g != f]
-        # Partial correlation: residualize BOTH this predictor and the outcome on the
-        # other predictors (multiple OLS), then Pearson the residuals.
-        if others:
-            other_rows = [list(v) for v in zip(*others)]
-            fit_x = _ols_multi(other_rows, pred_cols[f])
-            fit_y = _ols_multi(other_rows, outcome)
-            if fit_x is not None and fit_y is not None:
-                pX = len(others) + 1
-                rx = [pred_cols[f][i] - (fit_x["coef"][0]
-                      + sum(fit_x["coef"][a + 1] * other_rows[i][a]
-                            for a in range(len(others)))) for i in range(n)]
-                ry = [outcome[i] - (fit_y["coef"][0]
-                      + sum(fit_y["coef"][a + 1] * other_rows[i][a]
-                            for a in range(len(others)))) for i in range(n)]
-                partial_r[f] = _pearson(rx, ry)
-        else:
-            # Single predictor: partial r == simple Pearson with the outcome.
-            partial_r[f] = _pearson(pred_cols[f], outcome)
-        # VIF: regress this predictor on the others; VIF = 1/(1 - R^2_j).
-        r2_j = _r2_on_others(pred_cols[f], [pred_cols[g] for g in f_preds if g != f])
-        if r2_j is not None and r2_j < 1.0:
-            vif[f] = 1.0 / (1.0 - r2_j)
+    core = regress_from_rows(rows, f_out, predictor_specs)
+    if core is None:
+        return None  # underdetermined / singular design
+    r2 = core["r2"]
+    adj_r2 = core["adj_r2"]
+    predictors = core["predictors"]
+    logged = core["logged"]
+    vif = {f: predictors[f]["vif"] for f in f_preds}
 
     # --- Pooled-panel detection (identical to residualize). ---
     pooled = False
@@ -820,15 +894,8 @@ def multi_regress(id_outcome, predictor_ids, year=None, on=None, standardize=Tru
             + " — model coefficients/betas for these are per unit of ln(value)."
         )
 
-    # --- Per-predictor stats block, keyed by safe field name (matches `rows`). ---
-    predictors = {}
-    for f in f_preds:
-        predictors[f] = {
-            "beta_std": beta_std[f],
-            "partial_r": partial_r[f],
-            "transform": transforms[f],
-            "vif": vif[f],
-        }
+    # `predictors`/`r2`/`adj_r2`/`logged` already came from regress_from_rows above —
+    # keyed by field name, matching `rows`.
 
     # --- Ship RAW joined rows (self-describing year carried in cross-section mode). ---
     out_rows = []

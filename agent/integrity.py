@@ -49,6 +49,12 @@ if _REPO_ROOT not in sys.path:
 # Check 1: recomputed Pearson r may differ from the claimed value by at most this.
 PEARSON_TOLERANCE = 0.02
 
+# Check 1b (regression badge): recomputed r2 / beta_std / partial_r may differ from the
+# claimed value by at most this. Same spirit as PEARSON_TOLERANCE — the recompute uses
+# the EXACT shared core (catalog.derive.regress_from_rows) on the shipped raw rows, so a
+# real difference means a fabricated/edited number, not floating-point drift.
+MODEL_TOLERANCE = 0.02
+
 # Check 3: causation lint. A correlation is a fact; an explanation is prose.
 # These phrases, matched case-insensitively on word boundaries, are BANNED in
 # dek / finding / visual captions. FATAL by default (preserves the site's
@@ -129,6 +135,20 @@ try:
 except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _join_pearson = None
     _PEARSON_SOURCE = "agent.integrity (local replica of catalog.join._pearson)"
+
+# Reuse the EXACT multivariate OLS core that produced the model badge. Importing the
+# shared compute (rather than reimplementing the math) makes the regression badge match
+# BY CONSTRUCTION: the gate calls the same function on the shipped raw rows with the
+# transforms recorded in the badge. The math is too large and stateful to replicate
+# faithfully, so if the import fails we MUST NOT silently re-derive — the regression
+# verifier records that it is unavailable and treats any model badge as a linkage
+# failure (a model we cannot recompute is indistinguishable from a fabricated one).
+try:
+    from catalog.derive import regress_from_rows as _regress_from_rows
+    _MODEL_CORE_SOURCE = "catalog.derive.regress_from_rows"
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _regress_from_rows = None
+    _MODEL_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
 
 def _pearson(xs, ys):
@@ -269,6 +289,13 @@ def _check_stats_per_visual(bundle, vis, where, findings):
         return
     claimed_r = stats.get("pearson_r")
     claimed_n = stats.get("n")
+
+    # --- Check 1b: regression (model) badge — recompute & certify the multivariate fit.
+    # Fires when a model object is present OR relationship=="regression" (the latter
+    # without a model is itself a linkage failure). Independent of pearson_r: a
+    # regression badge need carry no bivariate r.
+    if isinstance(stats.get("model"), dict) or stats.get("relationship") == "regression":
+        _verify_model(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
     if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
@@ -432,6 +459,273 @@ def _verify_explicit(bundle, stats, claimed_r, claimed_n, where, findings):
             where,
         ))
     # else: verified clean — no finding (silence == pass).
+
+
+def _verify_model(bundle, stats, where, findings):
+    """Recompute the multivariate regression badge from the shipped rows and certify it.
+
+    Resolves stats.source_dataset_id, confirms model.outcome and every predictor name are
+    real numeric columns, builds the paired numeric rows (dropping any row where a needed
+    value is missing/non-numeric — the bivariate path's discipline), re-applies each
+    predictor's recorded transform via the SHARED core catalog.derive.regress_from_rows,
+    then compares the recomputed r2 / per-predictor beta_std / partial_r (when claimed) to
+    the badge within MODEL_TOLERANCE. A real mismatch is a fatal stat-verification finding;
+    a structural problem (missing column, too few rows, predictor mismatch, unrecomputable)
+    is a fatal stat-linkage finding. Reuses the same shared compute that produced the badge,
+    so a clean badge matches by construction."""
+    model = stats.get("model")
+    if not isinstance(model, dict):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.relationship=='regression' but stats.model is missing/invalid. A "
+            "regression badge must carry a 'model' object (outcome + predictors + r2 + n) "
+            "so the gate can recompute it from the shipped rows.",
+            where,
+        ))
+        return
+
+    if _regress_from_rows is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.model is present but the shared regression core "
+            "(catalog.derive.regress_from_rows) could not be imported, so the model cannot "
+            "be recomputed and certified. An unverifiable model is treated as a linkage "
+            "failure.",
+            where,
+        ))
+        return
+
+    outcome = model.get("outcome")
+    predictors = model.get("predictors")
+    if not isinstance(outcome, str) or not outcome:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.model.outcome must be a non-empty column name so the gate knows which "
+            "shipped column is the regression outcome.",
+            where,
+        ))
+        return
+    if not isinstance(predictors, list) or len(predictors) < 1:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.model.predictors must be a non-empty array; a regression with no "
+            "predictors cannot be recomputed.",
+            where,
+        ))
+        return
+
+    # Extract (name, transform) specs in badge order; validate each predictor entry.
+    specs = []           # [(name, transform), ...]
+    claimed_beta = {}    # name -> claimed beta_std
+    claimed_partial = {} # name -> claimed partial_r (only when present)
+    for idx, p in enumerate(predictors):
+        if not isinstance(p, dict):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.model.predictors[{idx}] is not an object.", where,
+            ))
+            return
+        name = p.get("name")
+        transform = p.get("transform")
+        beta = p.get("beta_std")
+        if not isinstance(name, str) or not name:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.model.predictors[{idx}].name must be a non-empty column name.",
+                where,
+            ))
+            return
+        if transform not in ("raw", "log"):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.model.predictors[{idx}] ({name!r}) has transform {transform!r}; "
+                "must be one of 'raw'|'log' so the gate can reproduce the fit.",
+                where,
+            ))
+            return
+        if not isinstance(beta, (int, float)) or isinstance(beta, bool):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.model.predictors[{idx}] ({name!r}) is missing a numeric "
+                "beta_std to verify.",
+                where,
+            ))
+            return
+        specs.append((name, transform))
+        claimed_beta[name] = float(beta)
+        partial = p.get("partial_r")
+        if isinstance(partial, (int, float)) and not isinstance(partial, bool):
+            claimed_partial[name] = float(partial)
+
+    pred_names = [n for n, _t in specs]
+    if len(set(pred_names)) != len(pred_names):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.model.predictors have duplicate name(s) ({pred_names!r}); each "
+            "predictor must name a distinct column.",
+            where,
+        ))
+        return
+
+    claimed_r2 = model.get("r2")
+    claimed_n = model.get("n")
+    if not isinstance(claimed_r2, (int, float)) or isinstance(claimed_r2, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.model.r2 must be a number to verify the regression fit.", where,
+        ))
+        return
+
+    # Resolve the source dataset (same lookup the bivariate path uses).
+    src_id = stats.get("source_dataset_id")
+    if not isinstance(src_id, str) or not src_id:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.model is present but stats.source_dataset_id is missing/invalid. A "
+            "regression badge must name the dataset whose shipped rows it was fit on so "
+            "the gate can recompute it.",
+            where,
+        ))
+        return
+    ds = _dataset_by_id(bundle, src_id)
+    if ds is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.source_dataset_id={src_id!r} does not resolve to any dataset id in "
+            "this story, so stats.model cannot be recomputed.",
+            where,
+        ))
+        return
+
+    declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    needed = [outcome] + pred_names
+    missing = [c for c in needed if c not in declared]
+    if missing:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.model names column(s) {missing!r} absent from the declared columns of "
+            f"dataset {src_id!r}. The model cannot be recomputed.",
+            where,
+        ))
+        return
+
+    # Build paired numeric rows: keep only rows where the outcome AND every predictor
+    # coerce to a number (the bivariate path's drop-missing discipline). Preserve order.
+    clean_rows = []
+    bad = 0
+    for row in ds.get("rows", []):
+        if not isinstance(row, dict):
+            continue
+        vals = {}
+        ok = True
+        for c in needed:
+            f = _coerce_number(row.get(c))
+            if f is None:
+                ok = False
+                break
+            vals[c] = f
+        if not ok:
+            bad += 1
+            continue
+        clean_rows.append(vals)
+
+    if len(clean_rows) < 3:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.model cannot be recomputed: dataset {src_id!r} yields only "
+            f"{len(clean_rows)} fully-numeric row(s) over columns {needed!r} (need >= 3; "
+            f"{bad} row(s) dropped for missing/non-numeric values).",
+            where,
+        ))
+        return
+
+    # n-consistency: the badge n must equal the recomputed clean row count.
+    if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
+        if int(claimed_n) != len(clean_rows):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.model.n={int(claimed_n)} does not equal the {len(clean_rows)} "
+                f"fully-numeric rows in {src_id!r} over columns {needed!r}. Set n to the "
+                "recomputed row count.",
+                where,
+            ))
+            return
+
+    # Recompute via the SHARED core — identical math to the badge by construction.
+    try:
+        recomputed = _regress_from_rows(clean_rows, outcome, specs)
+    except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.model could not be recomputed from dataset {src_id!r}: the shared "
+            f"regression core raised {type(e).__name__}: {e}.",
+            where,
+        ))
+        return
+    if not isinstance(recomputed, dict) or recomputed.get("r2") is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.model could not be recomputed from dataset {src_id!r}: the fit is "
+            "underdetermined (n <= predictors+1), singular, or otherwise undefined.",
+            where,
+        ))
+        return
+
+    rec_preds = recomputed.get("predictors", {})
+
+    # --- Compare r2. ---
+    rec_r2 = recomputed["r2"]
+    if abs(rec_r2 - claimed_r2) > MODEL_TOLERANCE:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.model.r2={claimed_r2:+.4f} does NOT match the value recomputed from the "
+            f"shipped rows of dataset {src_id!r}: actual r2={rec_r2:+.4f} "
+            f"(|Δ|={abs(rec_r2 - claimed_r2):.4f} > tol {MODEL_TOLERANCE}). A number you "
+            "did not compute is prose — fix stats.model.r2 or the rows.",
+            where,
+        ))
+
+    # --- Compare each predictor's beta_std (and partial_r when claimed). ---
+    for name in pred_names:
+        rp = rec_preds.get(name, {}) if isinstance(rec_preds, dict) else {}
+        rec_beta = rp.get("beta_std")
+        if rec_beta is None:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.model predictor {name!r} could not be recomputed (its "
+                "standardized beta is undefined — likely a constant column).",
+                where,
+            ))
+            continue
+        if abs(rec_beta - claimed_beta[name]) > MODEL_TOLERANCE:
+            findings.append(Finding(
+                "stat-verification", SEVERITY["stat-verification"],
+                f"stats.model predictor {name!r} beta_std={claimed_beta[name]:+.4f} does "
+                f"NOT match the value recomputed from the shipped rows of {src_id!r}: "
+                f"actual beta_std={rec_beta:+.4f} "
+                f"(|Δ|={abs(rec_beta - claimed_beta[name]):.4f} > tol {MODEL_TOLERANCE}).",
+                where,
+            ))
+        if name in claimed_partial:
+            rec_partial = rp.get("partial_r")
+            if rec_partial is None:
+                findings.append(Finding(
+                    "stat-linkage", SEVERITY["stat-linkage"],
+                    f"stats.model predictor {name!r} claims a partial_r but it could not "
+                    "be recomputed (undefined — likely a constant residual).",
+                    where,
+                ))
+            elif abs(rec_partial - claimed_partial[name]) > MODEL_TOLERANCE:
+                findings.append(Finding(
+                    "stat-verification", SEVERITY["stat-verification"],
+                    f"stats.model predictor {name!r} partial_r={claimed_partial[name]:+.4f} "
+                    f"does NOT match the value recomputed from {src_id!r}: actual "
+                    f"partial_r={rec_partial:+.4f} "
+                    f"(|Δ|={abs(rec_partial - claimed_partial[name]):.4f} > tol "
+                    f"{MODEL_TOLERANCE}).",
+                    where,
+                ))
+    # else (all within tolerance): verified clean — no finding (silence == pass).
 
 
 def _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings):
@@ -755,3 +1049,9 @@ def run_integrity_checks(bundle):
 def pearson_source():
     """Diagnostic: where the Pearson implementation came from (reuse vs replica)."""
     return _PEARSON_SOURCE
+
+
+def model_core_source():
+    """Diagnostic: where the regression recompute core came from (shared import vs
+    unavailable). When unavailable, model badges fail as stat-linkage (unverifiable)."""
+    return _MODEL_CORE_SOURCE

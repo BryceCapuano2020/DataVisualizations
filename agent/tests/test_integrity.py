@@ -352,5 +352,174 @@ class TestExamplesPassGate(unittest.TestCase):
                 )
 
 
+# ---------------------------------------------------------------------------
+# Regression (model) badge recompute & certify.
+# ---------------------------------------------------------------------------
+
+from catalog.derive import multi_regress  # noqa: E402
+
+
+# A small, non-degenerate panel: outcome y driven by x1 (+) and x2 (-), 12 entities,
+# single year so the cross-section/pooled paths coincide.
+_MODEL_X = [(i, (i * 7) % 5) for i in range(12)]
+_MODEL_ISOS = [f"C{i:02d}" for i in range(12)]
+
+
+def _model_csvs(td):
+    import csv as _csv
+
+    def w(eid, headers, rows):
+        with open(os.path.join(td, f"{eid}.csv"), "w", newline="", encoding="utf-8") as f:
+            wr = _csv.writer(f)
+            wr.writerow(headers)
+            wr.writerows(rows)
+
+    w("outcome", ["iso3", "yv"],
+      [[iso, 3.0 + 2.0 * a - 1.0 * b] for iso, (a, b) in zip(_MODEL_ISOS, _MODEL_X)])
+    w("x1", ["iso3", "x1v"], [[iso, a] for iso, (a, b) in zip(_MODEL_ISOS, _MODEL_X)])
+    w("x2", ["iso3", "x2v"], [[iso, b] for iso, (a, b) in zip(_MODEL_ISOS, _MODEL_X)])
+
+
+def _build_model_bundle(tamper=None):
+    """Build a bundle whose visual carries a CORRECT model badge computed via
+    multi_regress from the shipped rows. `tamper` mutates the badge to test the gate."""
+    with tempfile.TemporaryDirectory() as td:
+        _model_csvs(td)
+        res = multi_regress("outcome", ["x1", "x2"], data_dir=td, log_skewed=False)
+    assert res is not None
+    s = res["stats"]
+    pf = res["predictor_fields"]            # ["x1", "x2"]
+    outcome_field = res["outcome_field"]    # "outcome"
+
+    # The shipped dataset's rows carry the raw joined columns (iso3, outcome, x1, x2).
+    rows = res["rows"]
+    cols = [{"name": "iso3", "type": "string"},
+            {"name": outcome_field, "type": "number"}]
+    cols += [{"name": f, "type": "number"} for f in pf]
+
+    model = {
+        "outcome": outcome_field,
+        "predictors": [
+            {"name": f,
+             "beta_std": round(s["predictors"][f]["beta_std"], 6),
+             "partial_r": round(s["predictors"][f]["partial_r"], 6),
+             "transform": s["predictors"][f]["transform"],
+             "vif": s["predictors"][f]["vif"]}
+            for f in pf
+        ],
+        "r2": round(s["r2"], 6),
+        "adj_r2": round(s["adj_r2"], 6),
+        "n": s["n"],
+        "pooled": s["pooled"],
+    }
+    if tamper:
+        tamper(model, rows, cols)
+
+    stats = {"relationship": "regression", "model": model,
+             "source_dataset_id": "joined", "n": model["n"]}
+
+    return {
+        "slug": "t", "title": "T", "dek": "d.", "topic_tags": ["t"],
+        "status": "draft", "published_at": None,
+        "expectation": "Readers expect no relationship.",
+        "finding": "There is one.",
+        "datasets": [
+            _dataset("joined", cols, rows, derived_from=["outcome", "x1"]),
+            _dataset("outcome", [{"name": "iso3", "type": "string"},
+                                 {"name": "yv", "type": "number"}],
+                     [{"iso3": r["iso3"], "yv": r[outcome_field]} for r in rows]),
+            _dataset("x1", [{"name": "iso3", "type": "string"},
+                            {"name": "x1v", "type": "number"}],
+                     [{"iso3": r["iso3"], "x1v": r["x1"]} for r in rows]),
+        ],
+        "visuals": [{
+            "id": "v1", "dataset_id": "joined", "caption": "regression",
+            "vega_lite": {"mark": "point",
+                          "encoding": {"x": {"field": "x1"}, "y": {"field": outcome_field}}},
+            "stats": stats,
+        }],
+        "articles": [],
+    }
+
+
+class TestModelBadge(unittest.TestCase):
+
+    def test_correct_model_passes(self):
+        bundle = _build_model_bundle()
+        findings = integrity.run_integrity_checks(bundle)
+        self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in findings])
+
+    def test_tampered_beta_std_fails(self):
+        def tamper(model, rows, cols):
+            model["predictors"][0]["beta_std"] += 0.5
+        findings = integrity.run_integrity_checks(_build_model_bundle(tamper))
+        self.assertIn("stat-verification", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+    def test_tampered_r2_fails(self):
+        def tamper(model, rows, cols):
+            model["r2"] = max(0.0, min(1.0, model["r2"] - 0.4))
+        findings = integrity.run_integrity_checks(_build_model_bundle(tamper))
+        self.assertIn("stat-verification", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+    def test_tampered_partial_r_fails(self):
+        def tamper(model, rows, cols):
+            model["predictors"][1]["partial_r"] = 0.5  # true is ~ -1.0
+        findings = integrity.run_integrity_checks(_build_model_bundle(tamper))
+        self.assertIn("stat-verification", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+    def test_dropped_predictor_column_fails(self):
+        # Remove x2 from the shipped rows AND declared columns -> column absent.
+        def tamper(model, rows, cols):
+            cols[:] = [c for c in cols if c["name"] != "x2"]
+            for r in rows:
+                r.pop("x2", None)
+        findings = integrity.run_integrity_checks(_build_model_bundle(tamper))
+        self.assertIn("stat-linkage", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+    def test_wrong_n_fails(self):
+        def tamper(model, rows, cols):
+            model["n"] = model["n"] + 3
+        findings = integrity.run_integrity_checks(_build_model_bundle(tamper))
+        # n no longer matches the recomputed row count -> stat-linkage fatal.
+        self.assertIn("stat-linkage", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+    def test_regression_relationship_without_model_fails(self):
+        bundle = _build_model_bundle()
+        bundle["visuals"][0]["stats"].pop("model")
+        findings = integrity.run_integrity_checks(bundle)
+        self.assertIn("stat-linkage", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+    def test_missing_source_dataset_id_fails(self):
+        bundle = _build_model_bundle()
+        bundle["visuals"][0]["stats"].pop("source_dataset_id")
+        findings = integrity.run_integrity_checks(bundle)
+        self.assertIn("stat-linkage", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+    def test_model_core_source_reports_shared_import(self):
+        # The recompute must use the shared derive core, not a replica (badge-match by
+        # construction). If this is unavailable the gate would fail every model badge.
+        self.assertIn("catalog.derive", integrity.model_core_source())
+
+
+class TestBivariateBackwardCompat(unittest.TestCase):
+    def test_existing_pearson_badge_still_passes(self):
+        # A pre-existing bivariate correlation badge (no model) is unaffected by the
+        # model-badge additions and still verifies clean.
+        r = round(_true_r(_ROWS), 4)
+        s = {"relationship": "correlation", "pearson_r": r,
+             "source_dataset_id": "joined", "value_columns": ["x", "y"],
+             "robustness": "log-x ok", "n": len(_ROWS)}
+        bundle = _bundle_with_stats(_ROWS, s)
+        findings = integrity.run_integrity_checks(bundle)
+        self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in findings])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -145,6 +145,84 @@ def _collect_transform_outputs(node, out: set) -> None:
             _collect_transform_outputs(item, out)
 
 
+VALID_MODEL_TRANSFORMS = {"raw", "log"}
+
+
+def _validate_stats_model(stats, prefix: str) -> list[str]:
+    """Structural validation of the regression (model) badge on a Visual's stats.
+
+    Mirrors the existing bivariate stats discipline (the schema permits; structural +
+    integrity layers enforce cross-field rules). Rules:
+      * relationship=='regression'  => 'model' object is REQUIRED;
+      * model.predictors            => non-empty array; each item needs a non-empty
+                                       'name', a numeric 'beta_std', and a 'transform' in
+                                       {raw, log};
+      * model.n (when present)      => must equal stats.n (the badge-level n) when both
+                                       are present.
+    The integrity gate recomputes the numbers; this only checks shape/consistency so a
+    malformed badge fails fast with a clear message. Returns a list of error strings."""
+    errors: list[str] = []
+    if not isinstance(stats, dict):
+        return errors  # no stats badge -> nothing to validate here
+
+    relationship = stats.get("relationship")
+    model = stats.get("model")
+
+    if relationship == "regression" and not isinstance(model, dict):
+        errors.append(
+            f"{prefix}: relationship=='regression' requires a 'model' object "
+            "(outcome + predictors + r2 + n)."
+        )
+    if model is None:
+        return errors
+    if not isinstance(model, dict):
+        errors.append(f"{prefix}.model must be an object.")
+        return errors
+
+    outcome = model.get("outcome")
+    if not isinstance(outcome, str) or not outcome.strip():
+        errors.append(f"{prefix}.model.outcome must be a non-empty column name.")
+
+    if not isinstance(model.get("r2"), (int, float)) or isinstance(model.get("r2"), bool):
+        errors.append(f"{prefix}.model.r2 must be a number.")
+
+    preds = model.get("predictors")
+    if not isinstance(preds, list) or len(preds) < 1:
+        errors.append(f"{prefix}.model.predictors must be a non-empty array.")
+    else:
+        for j, p in enumerate(preds):
+            pprefix = f"{prefix}.model.predictors[{j}]"
+            if not isinstance(p, dict):
+                errors.append(f"{pprefix} is not an object.")
+                continue
+            pname = p.get("name")
+            if not isinstance(pname, str) or not pname.strip():
+                errors.append(f"{pprefix}.name must be a non-empty column name.")
+            beta = p.get("beta_std")
+            if not isinstance(beta, (int, float)) or isinstance(beta, bool):
+                errors.append(f"{pprefix}.beta_std must be a number.")
+            transform = p.get("transform")
+            if transform not in VALID_MODEL_TRANSFORMS:
+                errors.append(
+                    f"{pprefix}.transform must be one of "
+                    f"{sorted(VALID_MODEL_TRANSFORMS)}, got {transform!r}."
+                )
+
+    model_n = model.get("n")
+    if not isinstance(model_n, int) or isinstance(model_n, bool) or model_n < 1:
+        errors.append(f"{prefix}.model.n must be a positive integer.")
+    else:
+        badge_n = stats.get("n")
+        if (isinstance(badge_n, int) and not isinstance(badge_n, bool)
+                and badge_n != model_n):
+            errors.append(
+                f"{prefix}.model.n={model_n} does not match stats.n={badge_n}; the "
+                "regression's observation count must equal the badge n."
+            )
+
+    return errors
+
+
 def structural_validate(bundle: dict) -> list[str]:
     """Run structural and cross-field checks. Returns a list of error strings."""
     errors = []
@@ -345,6 +423,13 @@ def structural_validate(bundle: dict) -> list[str]:
         if not isinstance(vl, dict):
             errors.append(f"{vprefix}: 'vega_lite' must be an object.")
 
+        # stats.model structural checks (cross-field rules the integrity gate then
+        # recomputes). Bivariate (pearson_r) validation is unchanged; this only adds the
+        # regression badge contract: relationship=='regression' requires a model;
+        # predictors must be a non-empty array of {name,beta_std,transform(enum)}; and
+        # model.n (when present) must equal the badge-level stats.n.
+        errors += _validate_stats_model(vis.get("stats"), f"{vprefix}.stats")
+
     # --- articles ---
     articles = bundle.get("articles")
     if not isinstance(articles, list):
@@ -477,6 +562,7 @@ def run_integrity_report(bundle: dict, strict: bool) -> bool:
 
     print("\nINTEGRITY CHECKS")
     print(f"  pearson math: {integrity.pearson_source()}")
+    print(f"  model recompute: {integrity.model_core_source()}")
     if not findings:
         print("  Clean — no statistical-integrity findings.")
         return True
