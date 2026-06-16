@@ -173,25 +173,32 @@ function bandLayers(
   onX: boolean,
 ): AnyRec[] {
   const p = palette();
-  const start = literalPos(axis, coerce(axis, a.start));
-  const end = literalPos(axis, coerce(axis, a.end));
-  // datum literals go on `*` / `*2`; the rect spans the full opposite axis.
+  const startVal = coerce(axis, a.start);
+  const endVal = coerce(axis, a.end);
+  // A band must draw EXACTLY ONCE. Left to inherit the base chart's data it
+  // redraws once per row — ~50 stacked copies of a translucent rect compound into
+  // a near-solid slab that buries the data. So the band gets its own single
+  // synthetic row and positions purely by `datum` on the SHARED x/y scale, with NO
+  // `field` (a field ref does a lookup against the empty row and renders nothing).
+  const SINGLE = { values: [{}] };
+  const startPos: AnyRec = { datum: startVal, type: axis.type };
+  // datum literals go on `*` / `*2`; with no opposite-axis encoding the rect spans
+  // the full opposite axis.
   const rectEnc: AnyRec = onX
-    ? { x: { datum: start.datum, field: axis.field, type: axis.type }, x2: { datum: end.datum } }
-    : { y: { datum: start.datum, field: axis.field, type: axis.type }, y2: { datum: end.datum } };
-  // A band should read as a gentle region, not a solid slab — especially on a
-  // log axis, where a start clamped to 1 can sweep the band across most of the
-  // plot. Keep the fill very subtle; thresholds + point labels carry the
-  // emphasis. We also outline the leading edge faintly so the region still
-  // reads when the fill is near-invisible.
+    ? { x: startPos, x2: { datum: endVal } }
+    : { y: startPos, y2: { datum: endVal } };
+  // 0.14 reads as a gentle, perceptible region. (The old 0.045 was a band-aid for
+  // the stacking bug above — at a single rect it's nearly invisible.)
   const layers: AnyRec[] = [
     {
-      mark: { type: 'rect', color: p.accent, opacity: 0.045 },
+      data: SINGLE,
+      mark: { type: 'rect', color: p.accent, opacity: 0.14 },
       encoding: rectEnc,
     },
   ];
   if (a.label) {
     layers.push({
+      data: SINGLE,
       mark: {
         type: 'text',
         align: 'left',
@@ -207,8 +214,8 @@ function bandLayers(
         fill: p.accent,
       },
       encoding: onX
-        ? { x: { datum: start.datum, field: axis.field, type: axis.type }, y: { value: 6 }, text: { value: a.label } }
-        : { y: { datum: start.datum, field: axis.field, type: axis.type }, x: { value: 6 }, text: { value: a.label } },
+        ? { x: startPos, y: { value: 6 }, text: { value: a.label } }
+        : { y: startPos, x: { value: 6 }, text: { value: a.label } },
     });
   }
   return layers;

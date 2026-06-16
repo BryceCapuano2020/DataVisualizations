@@ -233,6 +233,37 @@ describe('enhanceSpec — area charts get a hover crosshair + tooltip', () => {
   });
 });
 
+// ── Annotation band draws exactly once (no per-row stacking) ───────────────
+
+describe('annotateSpec — x-band draws a single rect, not one per data row', () => {
+  it('gives the band rect its own single-row data and datum-only positioning', () => {
+    const base = {
+      mark: 'line',
+      encoding: {
+        x: { field: 'year', type: 'quantitative' },
+        y: { field: 'value', type: 'quantitative' },
+      },
+    };
+    const enhanced = enhanceSpec(base as VegaLiteSpec, []);
+    const composed = annotateSpec(enhanced, base as VegaLiteSpec, [
+      { type: 'x-band', start: 1973, end: 1981, label: 'oil-shock era' },
+    ]) as Record<string, unknown>;
+    const layers = (composed.layer ?? []) as Record<string, unknown>[];
+    const rectLayer = layers.find(l => {
+      const m = l.mark as Record<string, unknown> | undefined;
+      return m && m.type === 'rect';
+    });
+    expect(rectLayer).toBeDefined();
+    // its own single synthetic row — so it can't redraw once per base-data row
+    const data = rectLayer!.data as { values?: unknown[] } | undefined;
+    expect(data?.values?.length).toBe(1);
+    // positioned by datum, not a field lookup (which would fail on the empty row)
+    const enc = rectLayer!.encoding as Record<string, Record<string, unknown>>;
+    expect(enc.x.datum).toBe(1973);
+    expect('field' in enc.x).toBe(false);
+  });
+});
+
 // ── Loader allowlist ───────────────────────────────────────────────────────
 
 describe('isAllowedUrl — loader allowlist', () => {
