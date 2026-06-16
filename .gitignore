@@ -44,3 +44,4 @@ verification/
 catalog/data/
 # Agent scratch output written to repo root
 /bundle.json
+/scripts
