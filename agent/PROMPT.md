@@ -469,17 +469,12 @@ the surprise land:
   unverifiable and **fails the bundle**. Add a `robustness` note from the drop-extreme /
   log checks (e.g. `"survives drop-top-outlier (r=0.51) and log-x"`). The badge renders as
   "curiosity, not causation" — that honesty is the voice, not an apology.
-- **`stats` with a `model` (the MULTIVARIATE badge).** For a `multi_regress` finding, set
-  `"relationship":"regression"`, `source_dataset_id` to the derived join carrying the RAW
-  joined rows, and a `model` block — copy the numbers `multi_regress` printed VERBATIM (each
-  `predictors[].name` MUST equal a shipped column name):
-  ```json
-  "stats": { "relationship":"regression", "source_dataset_id":"<derived-join-id>", "n":N,
-    "model": { "outcome":"<col>", "predictors":[ {"name":"<col>","beta_std":..,"partial_r":..,
-      "transform":"raw|log","vif":..} ], "r2":.., "adj_r2":.., "n":N, "pooled":false } }
-  ```
-  The integrity gate RECOMPUTES the whole model from the shipped rows — fabricated betas fail.
-  Use `--year` so `pooled` is `false`.
+- **`stats` with a `model` (the MULTIVARIATE badge).** Ship a multivariate finding via
+  `BundleBuilder.add_regression(outcome, [predictors], year=...)` — it runs `multi_regress`,
+  computes the certified betas, attaches the `model` badge the integrity gate recomputes, and
+  draws an added-variable (partial-regression) plot of the controlled effect by default
+  (`add_bubble` / `add_small_multiples` are the other multidimensional chart options). NEVER
+  hand-type betas; pass `year=` so `pooled` is `false`.
 
 **The narrative arc.** The reader scrolls title → dek → finding/expectation → each visual in
 order. A reliable shape — **at least 5 beats** (expand a function into two beats rather than

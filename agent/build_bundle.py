@@ -70,6 +70,12 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from catalog.join import _pearson, inner_join  # noqa: E402  (shared Pearson + cross-section join)
+from catalog.derive import (  # noqa: E402  (certified multivariate engine + shared OLS)
+    multi_regress,
+    regress_from_rows,
+    _ols_multi,
+    _safe_field as _derive_safe_field,
+)
 
 # ---------------------------------------------------------------------------
 # Catalog locations (the single source of verbatim rows + provenance).
@@ -201,6 +207,19 @@ def _safe_field(ds_id):
     return ds_id.replace("-", "_")
 
 
+def _math_log(v):
+    import math
+    return math.log(v)
+
+
+def _round_or_none(v, places=6):
+    """Round a stat for the badge, leaving None as None. The integrity gate recomputes
+    with a 0.02 tolerance, so 6 decimals is always exact enough yet keeps JSON tidy."""
+    if v is None:
+        return None
+    return round(float(v), places)
+
+
 # ---------------------------------------------------------------------------
 # The builder.
 # ---------------------------------------------------------------------------
@@ -229,6 +248,7 @@ class BundleBuilder:
         self._visuals = []
         self._articles = []
         self._robustness = {}        # dataset_id -> auto robustness sentence (from join diagnostics)
+        self._last_regression = None  # metadata from the most recent add_regression call
 
     # --- story-level setters (chainable) ---
 
@@ -482,6 +502,374 @@ class BundleBuilder:
             "mark": {"type": "circle", "opacity": 0.75, "size": 70},
             "encoding": encoding,
         }
+        return self.add_visual(
+            dataset_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=stats,
+        )
+
+    # --- multivariate helpers (model badge + multidimensional visuals) ---
+
+    def add_regression(self, outcome_id, predictor_ids, year=None, on=None,
+                       caption=None, x_title=None, y_title=None, tooltip=None,
+                       visual_id=None, callout=None, annotations=None,
+                       ds_id=None, log_skewed=True, lead=None):
+        """Ship a MULTIVARIATE finding: a certified `model` badge + a legible visual.
+
+        Runs catalog.derive.multi_regress(outcome_id, predictor_ids, year=, on=) to fit a
+        pure-stdlib OLS, ships the RAW joined rows as a derived dataset (verbatim values +
+        derived_from provenance), and attaches the `model` stats badge built STRAIGHT from
+        the engine envelope — outcome / predictors[name,beta_std,partial_r,transform,vif] /
+        r2 / adj_r2 / n / pooled. Because the badge columns are the raw shipped columns and
+        the betas come from the same engine the integrity gate recomputes with, the badge
+        recompute-PASSES integrity by construction (never hand-typed).
+
+        The DEFAULT visual is an ADDED-VARIABLE (partial-regression) plot for the lead
+        predictor: x = lead predictor residualized on the OTHER (transformed) predictors,
+        y = outcome residualized on the same others. The slope of that cloud IS the
+        controlled effect the badge certifies, so it shows the multivariate model honestly
+        rather than a misleading raw pairwise scatter. Residual columns are computed via
+        derive's OLS (no reimplementation) and shipped ALONGSIDE the raw columns (the raw
+        columns stay present so the badge recompute still resolves). For the raw
+        multi-predictor view instead, call add_small_multiples on the same dataset.
+
+        `lead` picks the predictor to feature (default: the predictor with the largest
+        |beta_std|). `year='auto'` chooses the year maximizing joined n. Returns the
+        visual id; the derived dataset id is available as the returned visual's
+        `source_dataset_id` (also stored on self for chaining via the last call).
+        """
+        res = multi_regress(outcome_id, predictor_ids, year=year, on=on,
+                            log_skewed=log_skewed, data_dir=_DATA_DIR)
+        if res is None:
+            raise ValueError(
+                f"multi_regress({outcome_id!r}, {list(predictor_ids)!r}) returned no model "
+                "(underdetermined n<=k+1 or singular design). Loosen the year/predictors."
+            )
+        outcome_field = res["outcome_field"]
+        pred_fields = list(res["predictor_fields"])
+        stats_block = res["stats"]
+        pred_stats = stats_block["predictors"]
+
+        # Ship the parents verbatim so derived_from resolves (each passes row-provenance).
+        for pid in [outcome_id] + list(predictor_ids):
+            self.add_catalog_dataset(pid)
+
+        # --- Build the derived dataset id + columns from the engine's raw rows. ---
+        year_tag = res.get("year")
+        new_id = ds_id or (
+            f"{outcome_id}-vs-" + "-".join(predictor_ids)
+            + (f"-{year_tag}" if year_tag is not None else "")
+        )
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        # Decide the lead predictor (largest |beta_std|, ties broken by field order).
+        def _abeta(f):
+            b = pred_stats[f].get("beta_std")
+            return abs(b) if isinstance(b, (int, float)) else -1.0
+        lead_field = None
+        if lead is not None:
+            lead_field = _derive_safe_field(lead) if lead not in pred_fields else lead
+            if lead_field not in pred_fields:
+                raise ValueError(
+                    f"lead={lead!r} is not one of the predictors {pred_fields!r}.")
+        else:
+            lead_field = max(pred_fields, key=_abeta)
+        other_fields = [f for f in pred_fields if f != lead_field]
+
+        # --- Compute added-variable residuals via derive's OLS (no reimplementation). ---
+        # Residualize the lead predictor AND the outcome on the OTHER predictors, applying
+        # each other predictor's recorded transform so the residual slope equals the
+        # controlled (partial) effect the badge certifies. With no other predictors the
+        # AV plot degenerates to the raw lead-vs-outcome scatter.
+        rows = res["rows"]
+        n = len(rows)
+        transforms = {f: pred_stats[f]["transform"] for f in pred_fields}
+        lead_col = [float(r[lead_field]) for r in rows]
+        out_col = [float(r[outcome_field]) for r in rows]
+        resid_x = list(lead_col)
+        resid_y = list(out_col)
+        if other_fields:
+            def _transformed(f):
+                col = [float(r[f]) for r in rows]
+                if transforms[f] == "log":
+                    return [_math_log(v) for v in col]
+                return col
+            other_cols = [_transformed(f) for f in other_fields]
+            other_rows = [list(v) for v in zip(*other_cols)]
+            fit_x = _ols_multi(other_rows, lead_col)
+            fit_y = _ols_multi(other_rows, out_col)
+            if fit_x is None or fit_y is None:
+                raise ValueError(
+                    "could not residualize the added-variable plot (singular design on "
+                    "the other predictors); ship the raw scatter via add_small_multiples.")
+            kk = len(other_fields)
+            resid_x = [lead_col[i] - (fit_x["coef"][0]
+                       + sum(fit_x["coef"][a + 1] * other_rows[i][a] for a in range(kk)))
+                       for i in range(n)]
+            resid_y = [out_col[i] - (fit_y["coef"][0]
+                       + sum(fit_y["coef"][a + 1] * other_rows[i][a] for a in range(kk)))
+                       for i in range(n)]
+
+        av_x = f"resid_{lead_field}"
+        av_y = f"resid_{outcome_field}"
+
+        # --- Assemble shipped rows: keys + label + RAW value cols + the two residuals. ---
+        key_cols = [c for c in res["columns"] if c in _KEY_COLS]
+        has_year = "year" in res["columns"] or year_tag is not None
+        out_rows = []
+        for i, r in enumerate(rows):
+            nr = {}
+            for k in key_cols:
+                if k in r:
+                    nr[k] = r[k]
+            if has_year and "year" not in nr:
+                yv = r.get("year", year_tag)
+                if yv is not None:
+                    nr["year"] = yv
+            nr["country"] = r.get("label", "")
+            nr[outcome_field] = float(r[outcome_field])
+            for f in pred_fields:
+                nr[f] = float(r[f])
+            nr[av_x] = resid_x[i]
+            nr[av_y] = resid_y[i]
+            out_rows.append(nr)
+
+        columns = [{"name": k, "type": "string"} for k in key_cols if k != "year"]
+        if has_year:
+            columns.append({"name": "year", "type": "string"})
+        columns.append({"name": "country", "type": "string"})
+        columns.append({"name": outcome_field, "type": "number"})
+        for f in pred_fields:
+            columns.append({"name": f, "type": "number"})
+        columns.append({"name": av_x, "type": "number"})
+        columns.append({"name": av_y, "type": "number"})
+
+        pred_human = ", ".join(predictor_ids)
+        year_phrase = f" for {year_tag}" if year_tag is not None else ""
+        note = (
+            f"Multiple-regression join of catalog datasets {outcome_id!r} (outcome) on "
+            f"predictors {list(predictor_ids)!r} over {'+'.join(res['on'])}{year_phrase}, "
+            f"keeping only entities present in all. Columns {outcome_field!r} and the "
+            f"predictor columns carry verbatim parent values; {av_x!r}/{av_y!r} are the "
+            f"added-variable residuals (lead predictor and outcome residualized on the "
+            f"other predictors via OLS) for the partial-regression plot."
+        )
+        meta_o = _load_meta(outcome_id)
+        self._datasets.append({
+            "id": new_id,
+            "columns": columns,
+            "rows": out_rows,
+            "source_url": meta_o["source_url"],
+            "publisher": meta_o["publisher"],
+            "license": meta_o["license"],
+            "retrieved_at": _now_rfc3339(),
+            "derived_from": [outcome_id] + list(predictor_ids),
+            "methodology_note": note,
+        })
+        self._dataset_ids.add(new_id)
+
+        # --- The certified model badge, built straight from the engine envelope. ---
+        predictors_badge = []
+        for f in pred_fields:
+            p = pred_stats[f]
+            entry = {
+                "name": f,
+                "beta_std": _round_or_none(p["beta_std"]),
+                "transform": p["transform"],
+            }
+            if p.get("partial_r") is not None:
+                entry["partial_r"] = _round_or_none(p["partial_r"])
+            if p.get("vif") is not None:
+                entry["vif"] = _round_or_none(p["vif"])
+            else:
+                entry["vif"] = None
+            predictors_badge.append(entry)
+
+        model = {
+            "outcome": outcome_field,
+            "predictors": predictors_badge,
+            "r2": _round_or_none(stats_block["r2"]),
+            "n": stats_block["n"],
+            "pooled": bool(stats_block.get("pooled")),
+        }
+        if stats_block.get("adj_r2") is not None:
+            model["adj_r2"] = _round_or_none(stats_block["adj_r2"])
+        stats = {
+            "relationship": "regression",
+            "source_dataset_id": new_id,
+            "n": stats_block["n"],
+            "model": model,
+        }
+
+        # --- The default added-variable visual (residual x vs residual y). ---
+        lead_label = lead_field.replace("_", " ")
+        out_label = outcome_field.replace("_", " ")
+        others_label = (", ".join(f.replace("_", " ") for f in other_fields)
+                        or "no other predictors")
+        if caption is None:
+            partial = pred_stats[lead_field].get("partial_r")
+            pr = f" (partial r = {partial:+.2f})" if isinstance(partial, (int, float)) else ""
+            caption = (
+                f"Added-variable plot: the effect of {lead_label} on {out_label}, holding "
+                f"{others_label} constant{pr}. Each point is an entity; the slope is the "
+                f"controlled effect the regression badge certifies, not a raw correlation."
+            )
+        encoding = {
+            "x": {"field": av_x, "type": "quantitative",
+                  "title": x_title or f"{lead_label} (residual, controls held constant)"},
+            "y": {"field": av_y, "type": "quantitative",
+                  "title": y_title or f"{out_label} (residual)"},
+        }
+        if tooltip is not None:
+            encoding["tooltip"] = tooltip
+        else:
+            encoding["tooltip"] = [
+                {"field": "country", "type": "nominal"},
+                {"field": av_x, "type": "quantitative"},
+                {"field": av_y, "type": "quantitative"},
+            ]
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "mark": {"type": "circle", "opacity": 0.75, "size": 70},
+            "encoding": encoding,
+        }
+        vid = self.add_visual(
+            new_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=stats,
+        )
+        self._last_regression = {
+            "visual_id": vid, "source_dataset_id": new_id,
+            "lead_field": lead_field, "av_x": av_x, "av_y": av_y,
+        }
+        return vid
+
+    def add_bubble(self, dataset_id, x, y, size, color=None, caption=None,
+                   stats_from=None, x_title=None, y_title=None, size_title=None,
+                   color_title=None, tooltip=None, visual_id=None, callout=None,
+                   annotations=None, robustness=None):
+        """A 3-4 dimensional scatter: x, y, size (and optional continuous color).
+
+        Maps a third (and optional fourth) measure onto a point's AREA and color so a
+        single chart carries more than two dimensions. `size` and `color` MUST be
+        continuous measures — the frontend's enhanceScatter gives the size channel a sqrt
+        scale (so a wide range stays decodable) and continuous size/color are exempt from
+        the 8-series legend cap, exactly like add_scatter's color. If `stats_from=(a,b)` is
+        given, the bivariate `stats` badge is COMPUTED from the shipped rows (same anti-drift
+        path as add_scatter); omit it for a purely descriptive multidimensional view.
+        Returns the visual id.
+        """
+        ds = self._dataset(dataset_id)
+        declared = {c["name"] for c in ds["columns"]}
+        for ch, fld in (("x", x), ("y", y), ("size", size)):
+            if fld not in declared:
+                raise ValueError(
+                    f"bubble {ch} field {fld!r} is not a column of {dataset_id!r} "
+                    f"(have {sorted(declared)}).")
+        if color is not None and color not in declared:
+            raise ValueError(
+                f"bubble color field {color!r} is not a column of {dataset_id!r}.")
+
+        stats = None
+        if stats_from is not None:
+            col_a, col_b = stats_from
+            nn, rr = self._recompute_stats(ds, col_a, col_b)
+            stats = {
+                "relationship": "correlation",
+                "pearson_r": round(rr, 4),
+                "n": nn,
+                "source_dataset_id": dataset_id,
+                "value_columns": [col_a, col_b],
+            }
+            if robustness is None:
+                robustness = self._robustness.get(dataset_id)
+            if robustness is not None:
+                stats["robustness"] = robustness
+
+        encoding = {
+            "x": {"field": x, "type": "quantitative", "title": x_title or x},
+            "y": {"field": y, "type": "quantitative", "title": y_title or y},
+            "size": {"field": size, "type": "quantitative", "title": size_title or size},
+        }
+        if color is not None:
+            encoding["color"] = {"field": color, "type": "quantitative",
+                                 "title": color_title or color}
+        if tooltip is not None:
+            encoding["tooltip"] = tooltip
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "mark": {"type": "circle", "opacity": 0.7},
+            "encoding": encoding,
+        }
+        if caption is None:
+            caption = f"{y} vs {x}, sized by {size}" + (f" and colored by {color}." if color else ".")
+        return self.add_visual(
+            dataset_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=stats,
+        )
+
+    def add_small_multiples(self, dataset_id, x, y, facet, caption=None,
+                            mark="circle", stats_from=None, columns_per_row=None,
+                            x_title=None, y_title=None, tooltip=None,
+                            visual_id=None, callout=None, annotations=None,
+                            robustness=None):
+        """Faceted small-multiples: the x->y relationship repeated across `facet` groups.
+
+        Emits a Vega-Lite `facet` (column) view — the frontend renders composite/faceted
+        specs natively (it sizes each panel by band step and drops a redundant color
+        legend, so no frontend change is needed). `facet` is a categorical/binned column
+        (e.g. a region or a binned year). `mark` is 'circle'/'point' (scatter panels) or
+        'line' (trend panels). If `stats_from=(a,b)` is given a bivariate badge is COMPUTED
+        over the POOLED shipped rows (the cross-facet relationship). Returns the visual id.
+        """
+        ds = self._dataset(dataset_id)
+        declared = {c["name"] for c in ds["columns"]}
+        for ch, fld in (("x", x), ("y", y), ("facet", facet)):
+            if fld not in declared:
+                raise ValueError(
+                    f"small-multiples {ch} field {fld!r} is not a column of "
+                    f"{dataset_id!r} (have {sorted(declared)}).")
+        if mark not in ("circle", "point", "line"):
+            raise ValueError("small-multiples mark must be 'circle', 'point', or 'line'.")
+
+        stats = None
+        if stats_from is not None:
+            col_a, col_b = stats_from
+            nn, rr = self._recompute_stats(ds, col_a, col_b)
+            stats = {
+                "relationship": "correlation",
+                "pearson_r": round(rr, 4),
+                "n": nn,
+                "source_dataset_id": dataset_id,
+                "value_columns": [col_a, col_b],
+            }
+            if robustness is None:
+                robustness = self._robustness.get(dataset_id)
+            if robustness is not None:
+                stats["robustness"] = robustness
+
+        inner_enc = {
+            "x": {"field": x, "type": "quantitative", "title": x_title or x},
+            "y": {"field": y, "type": "quantitative", "title": y_title or y},
+        }
+        if tooltip is not None:
+            inner_enc["tooltip"] = tooltip
+        inner_mark = ({"type": "line", "interpolate": "monotone", "strokeWidth": 2}
+                      if mark == "line"
+                      else {"type": mark, "opacity": 0.7, "size": 45})
+        facet_def = {"field": facet, "type": "nominal", "title": facet.replace("_", " ")}
+        if columns_per_row is not None:
+            facet_def["columns"] = int(columns_per_row)
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "facet": facet_def,
+            "spec": {"mark": inner_mark, "encoding": inner_enc},
+        }
+        if columns_per_row is not None:
+            # Vega-Lite v5 wants `columns` at the top level for a facet operator.
+            spec["columns"] = int(columns_per_row)
+            facet_def.pop("columns", None)
+        if caption is None:
+            caption = f"{y} vs {x}, faceted by {facet} — one small panel per group."
         return self.add_visual(
             dataset_id, caption, spec, visual_id=visual_id,
             callout=callout, annotations=annotations, stats=stats,
