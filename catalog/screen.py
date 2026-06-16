@@ -33,7 +33,8 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
            [--year auto|YYYY] [--min-n N] [--top K] [--json]
 
   3. REVERSAL / SIMPSON'S scanner — pairs whose POOLED correlation sign disagrees with
-     the consistent WITHIN-group sign (grouped by year; region/income = Phase-5 follow-up):
+     the consistent WITHIN-group sign, grouped by YEAR and by the categorical entity
+     classifications REGION and INCOME GROUP (iso3 lookup in classifications.json):
        python3 catalog/screen.py --reversals [--min-n N] [--top K] [--json]
 
     --control     one or more catalog dataset ids to hold constant (comma-separated).
@@ -64,6 +65,7 @@ try:
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
     )
+    from catalog.classify import load_classifications, group_of, DIMENSIONS
 except Exception:  # pragma: no cover - path/layout fallback
     HERE = Path(__file__).resolve().parent
     if str(HERE.parent) not in sys.path:
@@ -72,6 +74,7 @@ except Exception:  # pragma: no cover - path/layout fallback
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
     )
+    from catalog.classify import load_classifications, group_of, DIMENSIONS
 
 # The entity key of a cross-section is a key column that is neither 'year' nor a label
 # (country/state spellings, m49 alias). For the country panels that's 'iso3'; for the
@@ -522,45 +525,98 @@ def screen_outcome(outcome_id, predictor_ids=None, year="auto", min_n=20,
 # Mode 3: Simpson's / sign-reversal scanner.
 # ---------------------------------------------------------------------------
 # A pooled correlation whose sign DISAGREES with the consistent within-subgroup sign is a
-# genuine Simpson's reversal — a premium surprise. We have no entity->region/income lookup
-# in the catalog yet, so the always-available grouping dimension is YEAR: compute the
-# pooled (all-years) r for a pair, then the within-year r for every year, and flag the
-# pairs whose pooled sign is opposite to a CONSISTENT within-year sign.
-# (Region/income grouping is a Phase-5 follow-up once such a lookup ships.)
+# genuine Simpson's reversal — a premium surprise. We group along three dimensions: YEAR
+# (always available, a column on every panel) and the categorical entity classifications
+# REGION and INCOME GROUP (iso3 -> group via catalog/classify.py over classifications.json,
+# the Phase-5 lookup). For each pair we compute the pooled r, then the within-group r for
+# every group, and flag pairs whose pooled sign is opposite to a CONSISTENT within-group
+# sign. The entity dimensions are what surface cross-country development reversals that a
+# year-only scan structurally cannot see.
 
 REVERSAL_MIN_GROUP_R = 0.15   # ignore near-zero within-group r's (no real sign to flip).
 
 
-def _pair_xy_by_group(a, ha, ra, b, hb, rb, ekey, group_key="year"):
-    """Inner-join two series on (entity, group) and bucket the (x, y) value pairs BY the
-    group value. Returns {group_value: [(xa, yb), ...]} plus the pooled [(xa, yb), ...].
-    Pure indexing — the correlations themselves use join.py's _pearson."""
+def _pair_xy_by_group(a, ha, ra, b, hb, rb, ekey, group_key="year", group_fn=None):
+    """Inner-join two series and bucket the (x, y) value pairs BY a grouping dimension.
+
+    Two grouping modes:
+      * COLUMN grouping (group_fn None): the group is a column present in BOTH series
+        (e.g. 'year'); rows are joined on (entity, group) so each (entity, year) point
+        lands in its own year bucket.
+      * ENTITY grouping (group_fn given): the group is a function of the ENTITY KEY
+        (e.g. region/income via the iso3 classification lookup). Rows are joined on the
+        entity key alone — so within a cross-sectional grouping like region we still get
+        one point per (entity, year) it appears in — and bucketed by group_fn(entity).
+        A None group (ungrouped entity) is dropped.
+
+    Returns {group_value: [(xa, yb), ...]} plus the pooled [(xa, yb), ...]. Pure indexing;
+    the correlations themselves use join.py's _pearson."""
     acol = next(iter(_value_columns(ha)), None)
     bcol = next(iter(_value_columns(hb)), None)
     if acol is None or bcol is None:
         return {}, []
-    # Index b by (entity, group).
+
+    if group_fn is None:
+        # Column grouping: join on (entity, group_key).
+        b_idx = {}
+        for r in rb:
+            ent, grp = r.get(ekey), r.get(group_key)
+            if ent is None or grp is None:
+                continue
+            try:
+                b_idx[(ent, grp)] = float(r[bcol])
+            except (ValueError, TypeError):
+                continue
+        by_group = {}
+        pooled = []
+        for r in ra:
+            ent, grp = r.get(ekey), r.get(group_key)
+            key = (ent, grp)
+            if key not in b_idx:
+                continue
+            try:
+                xa = float(r[acol])
+            except (ValueError, TypeError):
+                continue
+            yb = b_idx[key]
+            by_group.setdefault(grp, []).append((xa, yb))
+            pooled.append((xa, yb))
+        return by_group, pooled
+
+    # Entity grouping: join on (entity, year-if-present) to keep distinct points, then
+    # bucket by the entity's classification group. Using year in the join key (when
+    # present) avoids collapsing a multi-year panel to one point per entity.
+    join_extra = "year" if ("year" in ha and "year" in hb) else None
+
+    def jkey(r):
+        ent = r.get(ekey)
+        if ent is None:
+            return None
+        return (ent, r.get(join_extra)) if join_extra else (ent,)
+
     b_idx = {}
     for r in rb:
-        ent, grp = r.get(ekey), r.get(group_key)
-        if ent is None or grp is None:
+        k = jkey(r)
+        if k is None:
             continue
         try:
-            b_idx[(ent, grp)] = float(r[bcol])
+            b_idx[k] = float(r[bcol])
         except (ValueError, TypeError):
             continue
     by_group = {}
     pooled = []
     for r in ra:
-        ent, grp = r.get(ekey), r.get(group_key)
-        key = (ent, grp)
-        if key not in b_idx:
+        k = jkey(r)
+        if k is None or k not in b_idx:
             continue
+        grp = group_fn(r.get(ekey))
+        if grp is None:
+            continue  # ungrouped entity (unknown region/income) — skip cleanly
         try:
             xa = float(r[acol])
         except (ValueError, TypeError):
             continue
-        yb = b_idx[key]
+        yb = b_idx[k]
         by_group.setdefault(grp, []).append((xa, yb))
         pooled.append((xa, yb))
     return by_group, pooled
@@ -570,10 +626,18 @@ def _sign(x):
     return 0 if x is None or abs(x) < 1e-12 else (1 if x > 0 else -1)
 
 
-def screen_reversals(min_n=20, data_dir=None, group_key="year"):
+def screen_reversals(min_n=20, data_dir=None, group_key="year", group_fn=None):
     """Scan every catalog pair for a Simpson's sign-reversal: pooled r sign vs the
-    within-`group_key` r sign. Surface pairs whose pooled sign disagrees with a CONSISTENT
+    within-group r sign. Surface pairs whose pooled sign disagrees with a CONSISTENT
     within-group sign, ranked by how stark the flip is (pooled |r| + min within-group |r|).
+
+    Grouping (two modes):
+      * COLUMN (group_fn None): group by `group_key` (default 'year') — a column present
+        in both series. The always-available dimension.
+      * ENTITY (group_fn given): group by a function of the ENTITY KEY (iso3) — region or
+        income group via the classification lookup. `group_key` is then just a label
+        ('region'|'income_group'); the pair only needs a shared entity key, NOT a shared
+        group column. (This is the Phase-5 region/income wiring.)
 
     Returns {"records": [...], "group_key": ..., "skipped": [...]} where each surviving
     record is:
@@ -599,12 +663,13 @@ def screen_reversals(min_n=20, data_dir=None, group_key="year"):
             ha, ra = cache[a]
             hb, rb = cache[b]
             ekey = _entity_key(ha)
-            if (ekey is None or _entity_key(hb) != ekey
-                    or group_key not in ha or group_key not in hb):
-                continue  # needs a shared entity key AND the grouping dimension
+            if ekey is None or _entity_key(hb) != ekey:
+                continue  # needs a shared entity key
+            if group_fn is None and (group_key not in ha or group_key not in hb):
+                continue  # column grouping needs the grouping column in both series
             try:
                 by_group, pooled = _pair_xy_by_group(a, ha, ra, b, hb, rb, ekey,
-                                                      group_key)
+                                                      group_key, group_fn=group_fn)
             except Exception as e:  # pragma: no cover - one bad pair never aborts
                 skipped.append(((a, b), f"{type(e).__name__}: {e}"))
                 continue
@@ -616,6 +681,43 @@ def screen_reversals(min_n=20, data_dir=None, group_key="year"):
     records.sort(key=lambda r: r["starkness"], reverse=True)
     return {"mode": "reversals", "group_key": group_key,
             "records": records, "skipped": skipped, "n_candidates": len(cand)}
+
+
+# Grouping dimensions the reversal scanner runs: 'year' (column) plus the categorical
+# entity classifications (region, income_group) via the iso3 lookup — the Phase-5
+# follow-up that turns "year only" into a real Simpson's search.
+def _entity_group_fns(data_dir=None):
+    """Return {dimension: group_fn(iso3)->group|None} for the classification dimensions,
+    or {} (with a note) if classifications.json is not materialized. Loads the lookup
+    once and closes over it so each group_fn is a cheap dict hit."""
+    cls = load_classifications(data_dir=data_dir, required=False)
+    if not cls:
+        return {}, ("classifications.json not materialized — region/income grouping "
+                    "skipped. Run `python3 catalog/fetch.py classifications`.")
+    fns = {}
+    for dim in DIMENSIONS:
+        fns[dim] = (lambda iso3, d=dim: group_of(iso3, d, cls=cls))
+    return fns, None
+
+
+def screen_reversals_all(min_n=20, data_dir=None, dimensions=None):
+    """Run the reversal scan across MULTIPLE grouping dimensions: 'year' (column) plus the
+    categorical entity classifications ('region','income_group') when the lookup is
+    materialized. Returns {"by_dimension": {dim: <screen_reversals result>}, "note": ...}.
+    This is what the CLI / tests call to get a real Simpson's search, not year-only."""
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    want = list(dimensions) if dimensions else ["year"] + list(DIMENSIONS)
+    entity_fns, note = _entity_group_fns(data_dir)
+    out = {}
+    for dim in want:
+        if dim == "year":
+            out[dim] = screen_reversals(min_n=min_n, data_dir=data_dir, group_key="year")
+        elif dim in entity_fns:
+            out[dim] = screen_reversals(min_n=min_n, data_dir=data_dir,
+                                        group_key=dim, group_fn=entity_fns[dim])
+        # else: classifications absent -> dimension silently skipped (note explains).
+    return {"by_dimension": out, "note": note,
+            "dimensions": [d for d in want if d == "year" or d in entity_fns]}
 
 
 def _reversal_record(a, b, by_group, pooled, min_n):
@@ -749,12 +851,12 @@ def _print_outcome(result, top):
         print(f"\n  WARNING: {w}")
 
 
-def _print_reversals(result, top):
-    """Render the Simpson's / sign-reversal scanner (mode 3)."""
+def _print_reversals_one(result, top):
+    """Render ONE dimension's Simpson's / sign-reversal result."""
     gk = result["group_key"]
     print("=" * 78)
     print(f"REVERSAL SCAN — pooled correlation sign vs WITHIN-{gk} sign (Simpson's)")
-    print(f"  grouping dimension: {gk}   (region/income grouping = Phase-5 follow-up)")
+    print(f"  grouping dimension: {gk}")
     print(f"  pairs scanned: {result['n_candidates']} series -> "
           f"{len(result['records'])} genuine reversals")
     print("  a reversal: pooled says one sign, but WITHIN every group it is the OTHER "
@@ -762,8 +864,8 @@ def _print_reversals(result, top):
     print("=" * 78)
     recs = result["records"]
     if not recs:
-        print("  (no genuine sign-reversals found at this min-n — the catalog's pooled "
-              "and within-group")
+        print("  (no genuine sign-reversals found at this min-n — the pooled and "
+              "within-group")
         print("   signs agree, or no pair has >=2 well-populated groups.)")
         return
     for rank, r in enumerate(recs[:top], 1):
@@ -782,6 +884,23 @@ def _print_reversals(result, top):
               f"(starkness {r['starkness']:.2f}).")
     if result["skipped"]:
         print(f"\n({len(result['skipped'])} pairs skipped: failed join.)")
+
+
+def _print_reversals(all_result, top):
+    """Render the multi-dimension Simpson's scanner (year + region + income)."""
+    note = all_result.get("note")
+    dims = all_result["by_dimension"]
+    total = sum(len(r["records"]) for r in dims.values())
+    print("#" * 78)
+    print(f"SIMPSON'S REVERSAL SEARCH across {len(dims)} grouping dimension(s): "
+          f"{', '.join(dims)}")
+    print(f"  {total} genuine reversal(s) found in total.")
+    if note:
+        print(f"  note: {note}")
+    print("#" * 78)
+    for dim, result in dims.items():
+        print()
+        _print_reversals_one(result, top)
 
 
 def main():
@@ -843,7 +962,7 @@ def main():
         return
 
     if reversals:
-        result = screen_reversals(min_n=min_n, data_dir=data_dir)
+        result = screen_reversals_all(min_n=min_n, data_dir=data_dir)
         if as_json:
             print(json.dumps(result, indent=2))
             return

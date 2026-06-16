@@ -24,13 +24,17 @@ catalog/
   derive.py            synthesis primitives: multi-join, per-capita/ratio/index, residualize,
                        multi_regress (multivariate OLS: betas / partial_r / VIF / r2)
   screen.py            3 modes: pair-sweep (survive wealth), --outcome (strongest independent
-                       driver, multivariate), --reversals (Simpson's sign-flip scanner)
+                       driver, multivariate), --reversals (Simpson's sign-flip scanner,
+                       grouped by year + region + income group)
+  classify.py          load the categorical entity classification (iso3 -> region/income group)
   mapcheck.py          check a dataset's region keys cover a map geometry (run before any map)
   README.md            this file
   data/                materialized outputs (created by fetch.py)
     <id>.raw           the exact bytes fetched (OWID CSV; FRED entries store a marker)
     <id>.csv           TIDY LONG: one row per observation, string-typed join key
     <id>.meta.json     {retrieved_at, row_count, key_coverage, source_url, publisher, license}
+    classifications.json  iso3 -> {country, region, income_group} categorical lookup
+                          (NOT a tidy series — see "Entity classification" below)
 ```
 
 ## How it works
@@ -266,10 +270,64 @@ python3 catalog/screen.py --reversals [--min-n N] [--top K] [--json]
   It flags severe collinearity (VIF>10, whose beta is not separately interpretable) and the
   pooled-panel warning; `--year` gives the single-year cross-section.
 - **`--reversals` (Simpson's scanner)** compares each pair's POOLED correlation sign to the sign
-  WITHIN each subgroup (grouped by year — region/income grouping is a Phase-5 follow-up once a
-  country→group lookup exists) and surfaces the genuine sign-reversals ("pooled says +, but within
-  every year it's −"), ranked by how stark the flip is. A well-formed empty result means no pair's
-  pooled and within-group signs disagree.
+  WITHIN each subgroup and surfaces the genuine sign-reversals ("pooled says +, but within every
+  group it's −"), ranked by how stark the flip is. It now scans **three grouping dimensions**:
+  `year` (a column on every panel) plus the categorical entity classifications `region` and
+  `income_group` (iso3 → group via `classifications.json`; see "Entity classification"). The
+  entity dimensions surface cross-country development reversals a year-only scan structurally
+  cannot. A well-formed empty result for a dimension means no pair's pooled and within-group signs
+  disagree there. If `classifications.json` is not materialized, the entity dimensions are skipped
+  with a note (year still runs). Example real finding: `energy-use-per-capita × renewable-share`
+  pools to `r=+0.10` but is **negative within every income group** (−0.25, −0.26).
+
+## Entity classification (`classifications.json` + `classify.py`)
+
+The catalog is otherwise tidy numeric `[iso3, year, value]` series, but two moves need a
+**categorical** grouping of countries that does not fit that shape: the Simpson's `--reversals`
+scan (group by region / income) and small-multiples faceting (one panel per **real** income tier,
+not a GDP tercile proxy). That grouping is a single JSON lookup, not a per-id tidy CSV:
+
+```
+data/classifications.json
+{ "version": 1, "retrieved_at": ..., "sources": {...},
+  "iso3": { "USA": {"country":"United States","region":"North America",
+                    "income_group":"High-income countries"}, ... },
+  "coverage": {"distinct_iso3": 245, "with_region": 244, "with_income_group": 220} }
+```
+
+- **Sources (raw, parsed in code):** OWID continents (`region`) + World Bank income groups
+  (`income_group`). Both are downloaded as raw OWID grapher CSVs and parsed by
+  `fetch.parse_owid_categorical`, declared in `manifest.json` under `classifications` /
+  `classification_conventions`.
+- **Year reduction:** income classification is year-varying in the source; the lookup stores each
+  country's **most recent** label (a documented reduction to a current cross-section, not a
+  fabrication). Region is effectively time-invariant.
+- **Materialize:** `python3 catalog/fetch.py classifications` (a pseudo-id; also fetched by a bare
+  `fetch.py`). It honors the 24h freshness skip and `--force`.
+- **Load:** `from catalog.classify import load_classifications, group_of`. `group_of(iso3, dim)`
+  returns the group string or `None` (never raises on a lookup miss); `dim ∈ {"region",
+  "income_group"}`. `screen.py --reversals` imports these.
+- **Faceting:** attach an `income_group` column to a derived dataset's rows (via `group_of`) and
+  pass `facet="income_group"` to `BundleBuilder.add_small_multiples` for a real per-income-tier
+  small-multiples panel.
+
+## Macronutrient-supply component series (the compositional question)
+
+Three FAO food-balance series ship as separate tidy `country_year` datasets so all existing
+tooling works unchanged:
+
+- `calories-supply` — total dietary energy, kcal/person/day.
+- `protein-supply` — protein, g/person/day.
+- `fat-supply` — fat, g/person/day.
+
+Together they make the **macronutrient mix** expressible. A `multi_regress` of `obesity-adults`
+on `fat-supply, protein-supply, calories-supply, gdp-per-capita` becomes possible, and the
+composition question — *does the MIX predict obesity beyond total calories?* — is built from
+`derive.ratio`: `fat_kcal = 9 × fat_supply`, `fat_share = fat_kcal / calories`. The grams are
+shipped raw; the kcal conversion (×4 protein, ×9 fat) is a documented caller-side scale, not a
+fabricated column. Real finding (2022 cross-section, n≈179): net of calories + GDP, **fat supply
+is the strongest independent driver of obesity** (β_std≈+0.49), and with **fat_share** in the
+model calories and wealth collapse to ~0 while fat_share dominates (β_std≈+0.50, partial r≈+0.39).
 
 ## Map coverage check (`mapcheck.py`) — run before any choropleth
 

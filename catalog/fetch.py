@@ -176,6 +176,22 @@ def _is_fresh(eid: str, max_age_hours: float = MAX_AGE_HOURS) -> bool:
         return False
 
 
+def _classifications_fresh(path: Path, max_age_hours: float = MAX_AGE_HOURS) -> bool:
+    """True if classifications.json exists and its retrieved_at is within max_age_hours."""
+    if not path.exists():
+        return False
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        retrieved_at = payload.get("retrieved_at", "")
+        if not retrieved_at:
+            return False
+        dt = datetime.strptime(retrieved_at, "%Y-%m-%dT%H:%M:%SZ").replace(
+            tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - dt).total_seconds() / 3600.0 < max_age_hours
+    except Exception:
+        return False
+
+
 def slugify_value_col(name: str) -> str:
     return name.strip().lower()
 
@@ -353,6 +369,115 @@ def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
 
 
 # ---------------------------------------------------------------------------
+# Categorical entity classification (region + income group).
+#
+# These OWID grapher CSVs are Entity,Code,Year,<label> just like the numeric series,
+# but the value is a CATEGORICAL string, not a number, and we want one CURRENT label
+# per country — not a tidy [iso3, year, value] panel. So they are parsed here into an
+# iso3 -> latest-label dict and merged into a single classifications.json lookup, which
+# is the documented categorical convention (see manifest.classification_conventions).
+# ---------------------------------------------------------------------------
+
+def parse_owid_categorical(raw_bytes: bytes, value_header_expected: str):
+    """Parse an OWID grapher CSV (Entity,Code,Year,<categorical label>) into
+    {iso3: (label, year, country)} keeping, per country, the row with the LATEST year
+    (so a year-varying classification like World Bank income reduces to its current
+    label). Matches the expected value header EXACTLY against the post-Year columns (a
+    schema drift fails loudly). Unlike the numeric _pick_value_header it does NOT drop a
+    'World region according to OWID' column — for the continents source THAT is the value
+    column. Returns the dict plus simple coverage counts."""
+    text = raw_bytes.decode("utf-8-sig")
+    rows = list(csv.reader(text.splitlines()))
+    if not rows:
+        raise ValueError("empty CSV")
+    headers = rows[0]
+    if len(headers) < 4 or headers[1] != "Code" or headers[2] != "Year":
+        raise ValueError(f"unexpected OWID header layout: {headers[:4]}")
+    candidates = [h for h in headers[3:] if h]
+    if value_header_expected not in candidates:
+        raise ValueError(
+            f"Expected categorical value header {value_header_expected!r} not found in "
+            f"CSV columns. Candidates were: {candidates!r}. The source schema may have "
+            "drifted — update the manifest classification's value_header field."
+        )
+    value_idx = headers.index(value_header_expected)
+
+    by_iso = {}  # iso3 -> (label, year_int, country)
+    for r in rows[1:]:
+        if len(r) <= value_idx:
+            continue
+        entity, code, year, label = r[0], r[1], r[2], r[value_idx]
+        if not code or len(code) != 3 or not code.isalpha():
+            continue  # drop OWID aggregate regions / blank-code meta rows
+        if label == "" or year == "":
+            continue
+        try:
+            y = int(year)
+        except ValueError:
+            continue
+        iso3 = code.upper()
+        prev = by_iso.get(iso3)
+        if prev is None or y > prev[1]:
+            by_iso[iso3] = (label, y, entity)
+    return by_iso
+
+
+def fetch_classifications(classifications: list) -> dict:
+    """Download each classification-source OWID CSV (RAW bytes, parsed in code) and merge
+    them into one iso3 -> {country, region, income_group} lookup. `dimension` on each
+    source ('region'|'income_group') selects which field it fills. Returns the full
+    classifications.json payload dict."""
+    iso3_map = {}      # iso3 -> {"country":..., "region":..., "income_group":...}
+    sources_meta = {}
+    for src in classifications:
+        dim = src["dimension"]                       # 'region' | 'income_group'
+        url = src["source_url"]
+        raw = http_get(url)
+        raw_path = DATA_DIR / f"classification-{src['id']}.raw"
+        _atomic_write_bytes(raw_path, raw)
+        by_iso = parse_owid_categorical(raw, src["value_header"])
+        for iso3, (label, _y, country) in by_iso.items():
+            rec = iso3_map.setdefault(iso3, {"country": country, "region": None,
+                                             "income_group": None})
+            # Prefer a real entity name if one slot lacked it.
+            if not rec.get("country"):
+                rec["country"] = country
+            rec[dim] = label
+        sources_meta[src["id"]] = {
+            "dimension": dim, "source_url": url,
+            "publisher": src.get("publisher"), "license": src.get("license"),
+            "distinct_iso3": len(by_iso),
+        }
+    payload = {
+        "version": 1,
+        "retrieved_at": now_rfc3339(),
+        "sources": sources_meta,
+        "iso3": dict(sorted(iso3_map.items())),
+        "coverage": {
+            "distinct_iso3": len(iso3_map),
+            "with_region": sum(1 for v in iso3_map.values() if v["region"]),
+            "with_income_group": sum(1 for v in iso3_map.values()
+                                     if v["income_group"]),
+        },
+    }
+    return payload
+
+
+def process_classifications(manifest: dict) -> dict:
+    """Materialize catalog/data/classifications.json from the manifest's `classifications`
+    block. Returns a small result summary; raises on a network/parse failure (the driver
+    catches it and reports a failed entry, like any other)."""
+    classifications = manifest.get("classifications") or []
+    if not classifications:
+        raise ValueError("manifest has no 'classifications' block")
+    payload = fetch_classifications(classifications)
+    out_path = DATA_DIR / "classifications.json"
+    _atomic_write_text(out_path, json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+    return {"id": "classifications", "coverage": payload["coverage"],
+            "path": str(out_path)}
+
+
+# ---------------------------------------------------------------------------
 # Atomic write helpers
 # ---------------------------------------------------------------------------
 
@@ -459,7 +584,9 @@ def main():
     entries = manifest["datasets"]
     if wanted:
         entries = [e for e in entries if e["id"] in wanted]
-        if not entries:
+        # 'classifications' is a valid pseudo-id (the categorical lookup), not a tidy
+        # dataset entry — so it can be requested without any dataset entry matching.
+        if not entries and "classifications" not in wanted:
             print(f"No manifest entries match: {sorted(wanted)}", file=sys.stderr)
             sys.exit(1)
 
@@ -485,6 +612,30 @@ def main():
         except Exception as e:
             print(f"FAIL ({type(e).__name__}: {e})", file=sys.stderr)
             failed.append({"id": eid, "error": f"{type(e).__name__}: {e}"})
+
+    # --- Categorical classifications.json (region + income lookup). ---
+    # Fetched whenever the whole catalog is requested, or explicitly via the pseudo-id
+    # 'classifications'. It is a single JSON lookup (see manifest.classification_*),
+    # not a tidy CSV, so it is materialized by its own driver step.
+    want_classifications = (not wanted) or ("classifications" in wanted)
+    if want_classifications and manifest.get("classifications"):
+        cls_csv = DATA_DIR / "classifications.json"
+        cls_fresh = (not force and cls_csv.exists() and _classifications_fresh(cls_csv))
+        if cls_fresh:
+            print("[fetch] classifications ... SKIP (fresh, use --force to re-fetch)")
+            skipped.append("classifications")
+        else:
+            try:
+                print("[fetch] classifications ... ", end="", flush=True)
+                cres = process_classifications(manifest)
+                cov = cres["coverage"]
+                print(f"OK  iso3={cov['distinct_iso3']} "
+                      f"(region={cov['with_region']}, income={cov['with_income_group']})")
+                ok.append(cres)
+            except Exception as e:
+                print(f"FAIL ({type(e).__name__}: {e})", file=sys.stderr)
+                failed.append({"id": "classifications",
+                               "error": f"{type(e).__name__}: {e}"})
 
     print("\n=== fetch summary ===")
     print(f"  ok:      {len(ok)}  -> {[r['id'] for r in ok]}")

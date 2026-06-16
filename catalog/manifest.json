@@ -92,6 +92,48 @@
       "notes": "Litres of pure alcohol per adult per year. Value header: 'Alcohol consumption'. Coverage 2000+."
     },
     {
+      "id": "calories-supply",
+      "title": "Daily dietary energy supply per capita (kcal/person/day)",
+      "domain": "food",
+      "entity_grain": "country_year",
+      "join_keys": ["iso3", "year"],
+      "source_url": "https://ourworldindata.org/grapher/daily-per-capita-caloric-supply.csv?v=1&csvType=full&useColumnShortNames=false",
+      "publisher": "Our World in Data (FAO Food Balance Sheets)",
+      "license": "CC BY 4.0",
+      "value_columns": ["calories_supply"],
+      "value_header": "Daily calorie supply per person",
+      "cadence": "annual",
+      "notes": "Total dietary energy supply, kilocalories per person per day (FAO food balance sheets — supply at the retail level, not measured intake). Value header: 'Daily calorie supply per person'. Deep history (1961+). One of the macronutrient-supply component series (calories total; protein-supply and fat-supply are the macronutrient grams) that make the question 'does the macronutrient MIX predict obesity beyond total calories?' expressible."
+    },
+    {
+      "id": "protein-supply",
+      "title": "Daily protein supply per capita (g/person/day)",
+      "domain": "food",
+      "entity_grain": "country_year",
+      "join_keys": ["iso3", "year"],
+      "source_url": "https://ourworldindata.org/grapher/daily-per-capita-protein-supply.csv?v=1&csvType=full&useColumnShortNames=false",
+      "publisher": "Our World in Data (FAO Food Balance Sheets)",
+      "license": "CC BY 4.0",
+      "value_columns": ["protein_supply"],
+      "value_header": "Daily protein supply",
+      "cadence": "annual",
+      "notes": "Protein available for consumption, grams per person per day (FAO food balance sheets). Value header: 'Daily protein supply'. Deep history (1961+). Macronutrient component series. protein_kcal = 4 * protein_supply if a calorie share is wanted (derive.ratio against calories-supply); the raw grams are shipped, the kcal conversion is left to the caller."
+    },
+    {
+      "id": "fat-supply",
+      "title": "Daily fat supply per capita (g/person/day)",
+      "domain": "food",
+      "entity_grain": "country_year",
+      "join_keys": ["iso3", "year"],
+      "source_url": "https://ourworldindata.org/grapher/daily-per-capita-fat-supply.csv?v=1&csvType=full&useColumnShortNames=false",
+      "publisher": "Our World in Data (FAO Food Balance Sheets)",
+      "license": "CC BY 4.0",
+      "value_columns": ["fat_supply"],
+      "value_header": "Daily fat supply",
+      "cadence": "annual",
+      "notes": "Fat available for consumption, grams per person per day (FAO food balance sheets). Value header: 'Daily fat supply'. Deep history (1961+). Macronutrient component series. fat_kcal = 9 * fat_supply; fat_share = fat_kcal / calories (via derive.ratio against calories-supply) answers 'does the MIX predict obesity beyond total calories?'. The raw grams are shipped; the kcal conversion is left to the caller (no fabricated derivation)."
+    },
+    {
       "id": "meat-consumption",
       "title": "Daily meat consumption per person",
       "domain": "food",
@@ -227,6 +269,36 @@
       "value_columns": ["population_thousands"],
       "cadence": "annual",
       "notes": "FRED id pattern '<STATE>POP' (e.g. CAPOP). Annual. fetch.py maps USPS code to zero-padded FIPS and emits tidy long [fips, state, year, population_thousands]. Enables per-capita normalization of the other US-state series."
+    }
+  ],
+  "classification_conventions": {
+    "what": "A categorical entity lookup (NOT a numeric time series): iso3 -> {region, income_group}. It exists so the Simpson's --reversals scanner and small-multiples faceting can group countries by a REAL development/geography classification instead of only by year or gdp terciles. Because it is categorical and (for region) time-invariant, it does NOT fit the tidy numeric [iso3, year, value] shape, so it is materialized as a single JSON lookup file rather than a per-id tidy CSV.",
+    "materialized_as": "catalog/data/classifications.json — {\"version\": 1, \"retrieved_at\": ..., \"sources\": {...}, \"iso3\": {\"<ISO3>\": {\"country\": str, \"region\": str|null, \"income_group\": str|null}, ...}}",
+    "loader": "catalog/classify.py::load_classifications(data_dir=None) -> dict; group_of(iso3, dim) -> str|null. screen.py imports these for --reversals region/income grouping.",
+    "region_levels": ["Africa", "Asia", "Europe", "North America", "Oceania", "South America"],
+    "income_levels": ["Low-income countries", "Lower-middle-income countries", "Upper-middle-income countries", "High-income countries"],
+    "income_note": "World Bank income classification varies by year; the lookup stores each country's MOST RECENT available classification (latest year in the source), so it is a single current label per iso3. This is a documented reduction of a year-varying source to a current cross-section label — not a fabrication."
+  },
+  "classifications": [
+    {
+      "id": "owid-continents",
+      "role": "classification-source",
+      "dimension": "region",
+      "source_url": "https://ourworldindata.org/grapher/continents-according-to-our-world-in-data.csv?v=1&csvType=full&useColumnShortNames=false",
+      "publisher": "Our World in Data",
+      "license": "CC BY 4.0",
+      "value_header": "World region according to OWID",
+      "notes": "iso3 -> continent/region (Africa, Asia, Europe, North America, Oceania, South America). Single year per country; fetch.py keeps the latest year's label. Raw bytes downloaded + parsed in code; feeds classifications.json's 'region' field."
+    },
+    {
+      "id": "world-bank-income-groups",
+      "role": "classification-source",
+      "dimension": "income_group",
+      "source_url": "https://ourworldindata.org/grapher/world-bank-income-groups.csv?v=1&csvType=full&useColumnShortNames=false",
+      "publisher": "Our World in Data (World Bank)",
+      "license": "CC BY 4.0",
+      "value_header": "World Bank's income classification",
+      "notes": "iso3 -> World Bank income group (Low / Lower-middle / Upper-middle / High-income countries). Year-varying source; fetch.py keeps each country's MOST RECENT classification. Raw bytes downloaded + parsed in code; feeds classifications.json's 'income_group' field."
     }
   ]
 }

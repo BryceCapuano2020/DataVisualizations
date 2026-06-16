@@ -237,7 +237,13 @@ theme fits:
    ```
    python3 catalog/screen.py --reversals [--top K]
    ```
-   It flags pairs whose pooled sign DISAGREES with the consistent within-group sign.
+   It flags pairs whose pooled sign DISAGREES with the consistent within-group sign, now
+   grouped by **year AND by real region / income group** (iso3 → group via
+   `catalog/data/classifications.json`; run `catalog/fetch.py classifications` if absent).
+   The income/region dimensions catch cross-country development reversals year-only cannot.
+   Compositional move: the `calories-supply`/`protein-supply`/`fat-supply` series let you ask
+   whether the macronutrient MIX (e.g. `fat_share = 9·fat_supply / calories`, via
+   `derive.ratio`) predicts an outcome beyond the LEVEL (total calories) + wealth.
 
 The pair-sweep is still here when you only want "which single link survives wealth":
 `python3 catalog/screen.py --control gdp-per-capita [--year auto]` ranks survivors (raw |r|≥0.3,
