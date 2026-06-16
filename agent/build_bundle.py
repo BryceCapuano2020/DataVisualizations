@@ -73,7 +73,11 @@ from catalog.join import _pearson, inner_join  # noqa: E402  (shared Pearson + c
 from catalog.derive import (  # noqa: E402  (certified multivariate engine + shared OLS)
     multi_regress,
     regress_from_rows,
+    residuals_from_rows,
+    cluster_entities,
     _ols_multi,
+    _is_right_skewed,
+    multi_join,
     _safe_field as _derive_safe_field,
 )
 
@@ -669,37 +673,8 @@ class BundleBuilder:
         self._dataset_ids.add(new_id)
 
         # --- The certified model badge, built straight from the engine envelope. ---
-        predictors_badge = []
-        for f in pred_fields:
-            p = pred_stats[f]
-            entry = {
-                "name": f,
-                "beta_std": _round_or_none(p["beta_std"]),
-                "transform": p["transform"],
-            }
-            if p.get("partial_r") is not None:
-                entry["partial_r"] = _round_or_none(p["partial_r"])
-            if p.get("vif") is not None:
-                entry["vif"] = _round_or_none(p["vif"])
-            else:
-                entry["vif"] = None
-            predictors_badge.append(entry)
-
-        model = {
-            "outcome": outcome_field,
-            "predictors": predictors_badge,
-            "r2": _round_or_none(stats_block["r2"]),
-            "n": stats_block["n"],
-            "pooled": bool(stats_block.get("pooled")),
-        }
-        if stats_block.get("adj_r2") is not None:
-            model["adj_r2"] = _round_or_none(stats_block["adj_r2"])
-        stats = {
-            "relationship": "regression",
-            "source_dataset_id": new_id,
-            "n": stats_block["n"],
-            "model": model,
-        }
+        stats = self._build_model_badge(new_id, outcome_field, pred_fields,
+                                        stats_block, pred_stats)
 
         # --- The default added-variable visual (residual x vs residual y). ---
         lead_label = lead_field.replace("_", " ")
@@ -742,6 +717,469 @@ class BundleBuilder:
             "lead_field": lead_field, "av_x": av_x, "av_y": av_y,
         }
         return vid
+
+    @staticmethod
+    def _build_model_badge(source_dataset_id, outcome_field, pred_fields,
+                           stats_block, pred_stats):
+        """Build the certified `model` stats badge straight from a multi_regress engine
+        envelope. Shared by add_regression and add_residual_plot so the badge is built
+        IDENTICALLY (same rounding, same fields) regardless of which visual ships it.
+
+        `source_dataset_id` is the derived dataset (carrying the raw outcome + predictor
+        columns) the integrity gate recomputes the fit from; `stats_block` is the
+        multi_regress `stats` dict; `pred_stats` its `predictors` sub-dict keyed by field.
+        """
+        predictors_badge = []
+        for f in pred_fields:
+            p = pred_stats[f]
+            entry = {
+                "name": f,
+                "beta_std": _round_or_none(p["beta_std"]),
+                "transform": p["transform"],
+            }
+            if p.get("partial_r") is not None:
+                entry["partial_r"] = _round_or_none(p["partial_r"])
+            if p.get("vif") is not None:
+                entry["vif"] = _round_or_none(p["vif"])
+            else:
+                entry["vif"] = None
+            predictors_badge.append(entry)
+
+        model = {
+            "outcome": outcome_field,
+            "predictors": predictors_badge,
+            "r2": _round_or_none(stats_block["r2"]),
+            "n": stats_block["n"],
+            "pooled": bool(stats_block.get("pooled")),
+        }
+        if stats_block.get("adj_r2") is not None:
+            model["adj_r2"] = _round_or_none(stats_block["adj_r2"])
+        return {
+            "relationship": "regression",
+            "source_dataset_id": source_dataset_id,
+            "n": stats_block["n"],
+            "model": model,
+        }
+
+    def add_residual_plot(self, outcome_id, predictor_ids, year=None, on=None,
+                          caption=None, visual_id=None, callout=None, annotations=None,
+                          ds_id=None, log_skewed=True, top=6, x_title=None, y_title=None,
+                          tooltip=None):
+        """Ship a STRUCTURE-FIRST "who defies the joint model" finding.
+
+        Runs the SAME certified multi_regress fit add_regression runs, then ships a
+        residuals-as-subject dataset: per-entity keys + label + the RAW outcome and
+        predictor columns + `predicted`/`residual`/`residual_z`. The three residual
+        columns are computed by catalog.derive.residuals_from_rows on the EXACT float
+        values the dataset ships, so the integrity gate (which rebuilds clean_rows from
+        the shipped rows and recomputes residuals_from_rows) certifies them by
+        construction. The certified `model` badge (relationship "regression",
+        source_dataset_id = this dataset) is attached EXACTLY as add_regression builds it.
+
+        The default visual is an actual-vs-predicted scatter (x=predicted, y=outcome) — a
+        45-degree reference line means an entity ON the line is exactly explained; the
+        points farthest off the line are the defiers the story headlines. `top` controls
+        how many over- and under-performers the caption names (by |residual_z|). Returns
+        the visual id; the derived dataset id is stored on self._last_residual_plot.
+        """
+        res = multi_regress(outcome_id, predictor_ids, year=year, on=on,
+                            log_skewed=log_skewed, data_dir=_DATA_DIR)
+        if res is None:
+            raise ValueError(
+                f"multi_regress({outcome_id!r}, {list(predictor_ids)!r}) returned no model "
+                "(underdetermined n<=k+1 or singular design). Loosen the year/predictors."
+            )
+        outcome_field = res["outcome_field"]
+        pred_fields = list(res["predictor_fields"])
+        stats_block = res["stats"]
+        pred_stats = stats_block["predictors"]
+
+        # Ship the parents verbatim so derived_from resolves (each passes row-provenance).
+        for pid in [outcome_id] + list(predictor_ids):
+            self.add_catalog_dataset(pid)
+
+        year_tag = res.get("year")
+        new_id = ds_id or (
+            f"{outcome_id}-residuals-" + "-".join(predictor_ids)
+            + (f"-{year_tag}" if year_tag is not None else "")
+        )
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        rows = res["rows"]
+        key_cols = [c for c in res["columns"] if c in _KEY_COLS]
+        has_year = "year" in res["columns"] or year_tag is not None
+
+        # --- Build the SHIPPED rows first (full-precision floats), THEN compute the
+        # residual columns from those exact float values so the gate's recompute (which
+        # reads the shipped rows back) matches bit-for-bit. ---
+        shipped_floats = []
+        out_rows = []
+        for r in rows:
+            nr = {}
+            for k in key_cols:
+                if k in r:
+                    nr[k] = r[k]
+            if has_year and "year" not in nr:
+                yv = r.get("year", year_tag)
+                if yv is not None:
+                    nr["year"] = yv
+            nr["country"] = r.get("label", "")
+            nr[outcome_field] = float(r[outcome_field])
+            for f in pred_fields:
+                nr[f] = float(r[f])
+            out_rows.append(nr)
+            # The float view residuals_from_rows consumes is EXACTLY the shipped values.
+            fv = {outcome_field: nr[outcome_field]}
+            for f in pred_fields:
+                fv[f] = nr[f]
+            shipped_floats.append(fv)
+
+        predictor_specs = [(f, pred_stats[f]["transform"]) for f in pred_fields]
+        rr = residuals_from_rows(shipped_floats, outcome_field, predictor_specs)
+        if rr is None:  # pragma: no cover - multi_regress already proved the fit
+            raise ValueError(
+                "residuals_from_rows could not fit the shipped rows (underdetermined / "
+                "singular / log-of-nonpositive). Loosen the year/predictors.")
+        residuals = rr["residuals"]
+        # Attach predicted/residual/residual_z at FULL precision (no rounding — the gate's
+        # abs+relative tolerance then passes trivially; rounding could break the recompute).
+        for nr, rz in zip(out_rows, residuals):
+            nr["predicted"] = rz["predicted"]
+            nr["residual"] = rz["residual"]
+            nr["residual_z"] = rz["residual_z"]
+
+        columns = [{"name": k, "type": "string"} for k in key_cols if k != "year"]
+        if has_year:
+            columns.append({"name": "year", "type": "string"})
+        columns.append({"name": "country", "type": "string"})
+        columns.append({"name": outcome_field, "type": "number"})
+        for f in pred_fields:
+            columns.append({"name": f, "type": "number"})
+        columns.append({"name": "predicted", "type": "number"})
+        columns.append({"name": "residual", "type": "number"})
+        columns.append({"name": "residual_z", "type": "number"})
+
+        pred_human = ", ".join(predictor_ids)
+        year_phrase = f" for {year_tag}" if year_tag is not None else ""
+        note = (
+            f"Multiple-regression join of catalog datasets {outcome_id!r} (outcome) on "
+            f"predictors {list(predictor_ids)!r} over {'+'.join(res['on'])}{year_phrase}, "
+            f"keeping only entities present in all. {outcome_field!r} and the predictor "
+            f"columns carry verbatim parent values; 'predicted'/'residual'/'residual_z' are "
+            f"the OLS fit residuals — predicted is the joint model's fitted value, residual = "
+            f"actual - predicted (which entities the model over/under-predicts), and "
+            f"residual_z standardizes the residual (population sd). The largest |residual_z| "
+            f"rows are the entities that most defy the certified joint model."
+        )
+        meta_o = _load_meta(outcome_id)
+        self._datasets.append({
+            "id": new_id,
+            "columns": columns,
+            "rows": out_rows,
+            "source_url": meta_o["source_url"],
+            "publisher": meta_o["publisher"],
+            "license": meta_o["license"],
+            "retrieved_at": _now_rfc3339(),
+            "derived_from": [outcome_id] + list(predictor_ids),
+            "methodology_note": note,
+        })
+        self._dataset_ids.add(new_id)
+
+        # --- Certified model badge (identical construction to add_regression). ---
+        stats = self._build_model_badge(new_id, outcome_field, pred_fields,
+                                        stats_block, pred_stats)
+
+        # --- Name the top over- and under-performers from residual_z for the caption. ---
+        ranked = sorted(out_rows, key=lambda nr: nr["residual_z"])
+        n_each = max(1, min(top, len(ranked) // 2 or 1))
+        unders = ranked[:n_each]          # most negative residual_z (model OVER-predicts)
+        overs = list(reversed(ranked[-n_each:]))  # most positive (model UNDER-predicts)
+
+        def _names(group):
+            return ", ".join(str(nr.get("country") or nr.get(key_cols[0] if key_cols else ""))
+                             for nr in group)
+
+        out_label = outcome_field.replace("_", " ")
+        if caption is None:
+            caption = (
+                f"Each entity's actual {out_label} vs the joint model's prediction; points "
+                f"far off the 45-degree line are the ones the model misses. Biggest "
+                f"over-performers (higher {out_label} than predicted): {_names(overs)}. "
+                f"Biggest under-performers: {_names(unders)}. The subject is who defies the "
+                f"joint fit, not any one coefficient."
+            )
+
+        # Actual-vs-predicted scatter with a 45-degree reference rule (layered).
+        point_layer = {
+            "mark": {"type": "circle", "opacity": 0.75, "size": 70},
+            "encoding": {
+                "x": {"field": "predicted", "type": "quantitative",
+                      "title": x_title or f"predicted {out_label} (joint model)"},
+                "y": {"field": outcome_field, "type": "quantitative",
+                      "title": y_title or f"actual {out_label}"},
+                "tooltip": tooltip if tooltip is not None else [
+                    {"field": "country", "type": "nominal"},
+                    {"field": outcome_field, "type": "quantitative"},
+                    {"field": "predicted", "type": "quantitative"},
+                    {"field": "residual_z", "type": "quantitative"},
+                ],
+            },
+        }
+        rule_layer = {
+            "mark": {"type": "rule", "color": "#888", "strokeDash": [4, 4]},
+            "encoding": {
+                "x": {"field": "predicted", "type": "quantitative"},
+                "y": {"field": "predicted", "type": "quantitative"},
+            },
+        }
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "layer": [rule_layer, point_layer],
+        }
+        vid = self.add_visual(
+            new_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=stats,
+        )
+        self._last_residual_plot = {"visual_id": vid, "source_dataset_id": new_id}
+        return vid
+
+    def add_typology(self, feature_ids, k=None, year=None, on=None, caption=None,
+                     visual_id=None, callout=None, annotations=None, ds_id=None,
+                     min_n=4, x_title=None, y_title=None, tooltip=None):
+        """Ship a STRUCTURE-FIRST "the population falls into N distinct profiles" finding.
+
+        Joins the feature datasets into one cross-section, deterministically clusters the
+        entities (catalog.derive.cluster_entities — farthest-first init + Lloyd, no
+        randomness), and ships a DERIVED dataset whose ONLY numeric columns are the raw
+        feature values, plus a string `cluster` label. Because the cluster labels are
+        computed from the EXACT shipped feature values with the SAME per-feature transform
+        rule the integrity gate uses (log iff strictly positive AND right-skewed), the gate
+        recomputes the SAME partition and certifies it via same_partition by construction.
+
+        k: explicit cluster count (>= 2), or None = the deterministic silhouette pick
+        catalog/screen.py uses (over 2..6, ties -> smallest, fallback 3). The default
+        visual is a scatter on the first two features colored by `cluster` (nominal). No
+        stats badge — a typology ships as data, within contract. Caption describes each
+        profile from its per-cluster feature means. Returns the visual id; the dataset id
+        is stored on self._last_typology.
+        """
+        feature_ids = [f for f in (feature_ids or []) if f]
+        if len(feature_ids) < 2:
+            raise ValueError("add_typology needs >= 2 feature datasets.")
+        for fid in feature_ids:
+            self.add_catalog_dataset(fid)
+
+        # --- Build the cross-section join + pick k, mirroring screen_typology EXACTLY so
+        # the shipped clustering is the same deterministic partition the gate recomputes. ---
+        rows, feat_fields, ekey, chosen_year, label_lookup = self._typology_join(
+            feature_ids, year)
+        n = len(rows)
+        if n < max(min_n, 2):
+            raise ValueError(
+                f"typology cross-section has only n={n} entities (need >= {max(min_n, 2)}). "
+                "Loosen the year or pick features with wider overlap.")
+
+        # Per-feature transform: screen_typology's exact right-skew auto-log rule.
+        transforms = {}
+        for f in feat_fields:
+            col = [r[f] for r in rows]
+            positive = all(v > 0 for v in col)
+            transforms[f] = "log" if (positive and _is_right_skewed(col)) else "raw"
+        feature_specs = [(f, transforms[f]) for f in feat_fields]
+
+        resolved_k = self._typology_pick_k(rows, feature_specs, k, n)
+
+        cl = cluster_entities(rows, feature_specs, resolved_k)
+        if cl is None:
+            raise ValueError(
+                f"cannot cluster into k={resolved_k}: fewer than k distinct feature points, "
+                "or a log-of-nonpositive feature. Pick a smaller k or different features.")
+        labels = cl["labels"]
+
+        new_id = ds_id or ("typology-" + "-".join(feature_ids)
+                           + (f"-{chosen_year}" if chosen_year is not None else ""))
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        # --- Ship rows: entity key + year (string) + country (string) + raw feature values
+        # (number) + cluster (string). NO other numeric-declared column, so the gate's
+        # feature inference picks up EXACTLY the feature columns. ---
+        out_rows = []
+        for r, lab in zip(rows, labels):
+            nr = {ekey: r[ekey]}
+            if chosen_year is not None:
+                nr["year"] = str(chosen_year)
+            nr["country"] = label_lookup.get(r.get(ekey), r.get(ekey))
+            for f in feat_fields:
+                nr[f] = float(r[f])
+            nr["cluster"] = str(lab)
+            out_rows.append(nr)
+
+        columns = [{"name": ekey, "type": "string"}]
+        if chosen_year is not None:
+            columns.append({"name": "year", "type": "string"})
+        columns.append({"name": "country", "type": "string"})
+        for f in feat_fields:
+            columns.append({"name": f, "type": "number"})
+        columns.append({"name": "cluster", "type": "string"})
+
+        # Per-cluster feature means (RAW units) for the caption.
+        profiles = []
+        for c in range(resolved_k):
+            members = [r for r, lab in zip(rows, labels) if lab == c]
+            if not members:
+                continue
+            means = {f: sum(m[f] for m in members) / len(members) for f in feat_fields}
+            desc = ", ".join(f"{f.replace('_', ' ')}~{means[f]:.3g}" for f in feat_fields)
+            profiles.append(f"profile {c} (n={len(members)}): {desc}")
+
+        year_phrase = f" for {chosen_year}" if chosen_year is not None else ""
+        tf_desc = ", ".join(f"{f}:{transforms[f]}" for f in feat_fields)
+        note = (
+            f"Deterministic typology: inner-join of catalog datasets {list(feature_ids)!r} "
+            f"on {ekey}{year_phrase} (one row per entity), clustered into k={resolved_k} "
+            f"profiles by catalog.derive.cluster_entities (farthest-first init + Lloyd, "
+            f"population-sd standardization — fully deterministic, zero randomness). Features "
+            f"and transforms: {tf_desc} (a feature is log-transformed iff its raw column is "
+            f"strictly positive and right-skewed). The 'cluster' label NUMBERS are arbitrary "
+            f"(they reflect init order); only the PARTITION — which entities group together — "
+            f"is meaningful. Feature columns carry verbatim parent values."
+        )
+        meta_0 = _load_meta(feature_ids[0])
+        self._datasets.append({
+            "id": new_id,
+            "columns": columns,
+            "rows": out_rows,
+            "source_url": meta_0["source_url"],
+            "publisher": meta_0["publisher"],
+            "license": meta_0["license"],
+            "retrieved_at": _now_rfc3339(),
+            "derived_from": list(feature_ids),
+            "methodology_note": note,
+        })
+        self._dataset_ids.add(new_id)
+
+        if caption is None:
+            caption = (
+                f"The {n} entities fall into {resolved_k} distinct profiles by their "
+                f"{', '.join(f.replace('_', ' ') for f in feat_fields)}. "
+                + " ".join(profiles)
+                + " (cluster label numbers are arbitrary; the grouping is the finding.)"
+            )
+
+        fx, fy = feat_fields[0], feat_fields[1]
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "mark": {"type": "circle", "opacity": 0.8, "size": 80},
+            "encoding": {
+                "x": {"field": fx, "type": "quantitative", "title": x_title or fx.replace("_", " ")},
+                "y": {"field": fy, "type": "quantitative", "title": y_title or fy.replace("_", " ")},
+                "color": {"field": "cluster", "type": "nominal", "title": "profile"},
+                "tooltip": tooltip if tooltip is not None else [
+                    {"field": "country", "type": "nominal"},
+                    {"field": "cluster", "type": "nominal"},
+                    {"field": fx, "type": "quantitative"},
+                    {"field": fy, "type": "quantitative"},
+                ],
+            },
+        }
+        vid = self.add_visual(
+            new_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations,
+        )
+        self._last_typology = {"visual_id": vid, "source_dataset_id": new_id,
+                               "k": resolved_k, "features": list(feat_fields)}
+        return vid
+
+    @staticmethod
+    def _typology_join(feature_ids, year):
+        """Inner-join the feature datasets into a single cross-section, mirroring
+        catalog/screen.py::screen_typology's join+year-slice path EXACTLY (same
+        _entity_key / _best_year / year-slice + multi_join), so the rows clustered here are
+        the rows that path would produce. Returns (rows, feat_fields, ekey, chosen_year,
+        label_lookup)."""
+        import csv as _csv
+        import tempfile as _tempfile
+        from pathlib import Path as _Path
+        from catalog.join import _read_tidy as _rt, KEY_COLS as _KC
+        from catalog.screen import (
+            _entity_key as _ek, _best_year as _by, _write_year_slice as _wys,
+            _label_lookup as _ll,
+        )
+
+        data_dir = _Path(_DATA_DIR)
+        cache = {}
+        for fid in feature_ids:
+            cache[fid] = _rt(fid, data_dir)
+        h0 = cache[feature_ids[0]][0]
+        ekey = _ek(h0)
+        if ekey is None or any(_ek(cache[f][0]) != ekey for f in feature_ids):
+            raise ValueError("features do not share an entity key (not cross-sectionable).")
+
+        loaded = [cache[f] for f in feature_ids]
+        has_year = all("year" in h for h, _ in loaded)
+        chosen_year = None
+        if has_year:
+            if year is None or str(year) == "auto":
+                chosen_year, _cov = _by(loaded, ekey)
+                if chosen_year is None:
+                    raise ValueError("no common year across the typology features.")
+            else:
+                chosen_year = str(year)
+
+        with _tempfile.TemporaryDirectory() as td:
+            if has_year:
+                for fid in feature_ids:
+                    h, r = cache[fid]
+                    _wys(td, fid, h, r, ekey, chosen_year)
+            else:
+                for fid in feature_ids:
+                    h, r = cache[fid]
+                    value_cols = [c for c in h if c not in _KC]
+                    vcol = value_cols[0] if value_cols else None
+                    out_headers = [ekey] + ([vcol] if vcol else [])
+                    with open(__import__("os").path.join(td, f"{fid}.csv"), "w",
+                              newline="", encoding="utf-8") as f:
+                        w = _csv.writer(f)
+                        w.writerow(out_headers)
+                        for row in r:
+                            w.writerow([row.get(ekey, "")]
+                                       + ([row.get(vcol, "")] if vcol else []))
+            joined = multi_join(feature_ids, on=[ekey], data_dir=td)
+
+        rows = joined["rows"]
+        feat_fields = joined["value_fields"]
+        label_lookup = _ll(rows, ekey)
+        return rows, feat_fields, ekey, chosen_year, label_lookup
+
+    @staticmethod
+    def _typology_pick_k(rows, feature_specs, k, n):
+        """Resolve k: explicit (>= 2) or the deterministic silhouette pick over 2..6 that
+        catalog/screen.py::screen_typology uses (ties -> smallest k, fallback 3). Reuses
+        screen's _silhouette / _standardized_points + cluster_entities so the choice is
+        identical."""
+        if k is not None:
+            if k < 2:
+                raise ValueError("typology k must be >= 2.")
+            return k
+        from catalog.screen import (
+            TYPOLOGY_K_RANGE as _KR, _silhouette as _sil,
+            _standardized_points as _sp,
+        )
+        best_k, best_sil = None, None
+        for cand_k in _KR:
+            if cand_k > n:
+                break
+            cl = cluster_entities(rows, feature_specs, cand_k)
+            if cl is None:
+                continue
+            sil = _sil(_sp(rows, cl), cl["labels"], cand_k)
+            if sil is None:
+                continue
+            if best_sil is None or sil > best_sil:  # strict > -> smallest k on a tie
+                best_sil, best_k = sil, cand_k
+        return best_k if best_k is not None else 3
 
     def add_bubble(self, dataset_id, x, y, size, color=None, caption=None,
                    stats_from=None, x_title=None, y_title=None, size_title=None,
