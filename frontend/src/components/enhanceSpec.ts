@@ -699,7 +699,15 @@ function enhanceScatter(spec: AnyRec): AnyRec {
   const color = enc.color?.field ? undefined : seriesColor(spec, palette().accent);
   const tooltip = enc.tooltip ?? defaultTooltip(enc);
 
-  const pointEnc: AnyRec = { ...enc, tooltip };
+  // A bubble's size channel maps value→AREA by default, which over a huge range
+  // (e.g. population 1e5–1e9) crushes everything but the giants to identical dots —
+  // the legend's 100k/1M/10M circles look the same. A sqrt scale + a generous,
+  // non-zero range spreads the small end so sizes (and the legend) are decodable.
+  const sizeEnc: AnyRec | undefined =
+    enc.size?.field && enc.size.scale === undefined
+      ? { ...enc.size, scale: { type: 'sqrt', range: [25, 550] } }
+      : enc.size;
+  const pointEnc: AnyRec = { ...enc, ...(sizeEnc ? { size: sizeEnc } : {}), tooltip };
   const pointLayer: AnyRec = {
     mark: {
       ...markBase,
