@@ -216,15 +216,32 @@ news is about this theme — what does the catalog or seed data say about it tha
 reasonable prior?"* Generate **3–5 candidate angles** this way (each tied to a real headline
 theme, not invented from memory).
 
-**Early move — sweep for findings that SURVIVE the wealth confound (`catalog/screen.py`).**
-Don't hand-test pairs one at a time to find a relationship that *isn't* just GDP in disguise:
-```
-python3 catalog/screen.py --control gdp-per-capita [--year auto] [--top K]
-```
-It sweeps every catalog pair, holds the wealth/development control constant, and ranks the
-ones whose partial **survives** (raw |r|≥0.3, still meaningful after the control) above the
-confounds that collapse to ~0. Survivors are your niche candidates; the collapsers are the
-textbook traps to avoid.
+**The unit of curiosity is a SYSTEM, not a pair.** Don't stop at "X correlates with Y";
+interrogate one outcome against several plausible causes and let a certified model say which
+survives. `catalog/screen.py` discovers all three question-templates below — pick the one the
+theme fits:
+
+1. **Strongest independent driver** *(reach for this first)* — "among several plausible causes
+   of Y, which still predicts it once the others **and** wealth are held constant?"
+   ```
+   python3 catalog/screen.py --outcome <Y> --predictors auto [--year auto] [--top K]
+   ```
+   Headline the **survivor** (top |beta_std|); name the candidates that **collapse** once the
+   others are in. Heed **VIF** (a collinear predictor's beta is not separately interpretable —
+   VIF>10 is flagged) and the **pooled** warning. Ship it as a `model` badge (Stage 4/5).
+2. **Composition / ratio beyond level** — "does the MIX or SHARE of something predict Y beyond
+   its TOTAL?" Build the share/ratio with a `derive.py` primitive, then `multi_regress` with
+   BOTH the share and the level as predictors (e.g. renewable-**share** vs energy **level**).
+3. **Where it reverses (Simpson's)** — a pooled relationship that flips inside subgroups is a
+   top-tier surprise:
+   ```
+   python3 catalog/screen.py --reversals [--top K]
+   ```
+   It flags pairs whose pooled sign DISAGREES with the consistent within-group sign.
+
+The pair-sweep is still here when you only want "which single link survives wealth":
+`python3 catalog/screen.py --control gdp-per-capita [--year auto]` ranks survivors (raw |r|≥0.3,
+partial still meaningful) above GDP-confounds that collapse to ~0.
 
 For each candidate, write down — explicitly — the **surprise test**:
 the one-sentence **Expectation** and the one-sentence **Finding** that overturns it. Then
@@ -358,6 +375,15 @@ integrity gate recomputes identical numbers.
     caption-ready: "… after controlling for gdp-per-capita (log-control), partial r = +0.10
                     (the link is the control confound — it collapses …)"
   ```
+- **`multi_regress --outcome Y --predictors a,b,c [--year YYYY|auto]` — the MULTIVARIATE move
+  (template 1).** Regresses Y on several predictors at once and prints standardized betas
+  (`beta_std` = which matters most), `partial_r`, `vif` (collinearity; >5 warn, >10 severe —
+  a collinear predictor's beta is NOT separately interpretable), and `r2`/`adj_r2`. Right-skewed
+  positive predictors are auto-logged (per-predictor `transform`). **Use `--year` for a single-
+  year cross-section** — the pooled panel double-counts entities and inflates the fit (it emits
+  the same pooled warning). A multivariate finding ships as the certified **`model` badge** (see
+  Stage 5); `integrity.py` RECOMPUTES the whole model from the shipped rows, so every
+  beta/`r2`/`partial_r`/`vif` must come from `multi_regress`, never hand-typed.
 - **`multi-join <id_a> <id_b> <id_c> …`** — inner-join 3+ datasets on the shared key (e.g.
   oil × GDP × CO₂), preserving the dup-key guard on every input.
 - **`per-capita <X> <pop>`**, **`ratio`/`per-dollar <X> <Y>`** (e.g. CO₂ per $ GDP — an
@@ -443,6 +469,17 @@ the surprise land:
   unverifiable and **fails the bundle**. Add a `robustness` note from the drop-extreme /
   log checks (e.g. `"survives drop-top-outlier (r=0.51) and log-x"`). The badge renders as
   "curiosity, not causation" — that honesty is the voice, not an apology.
+- **`stats` with a `model` (the MULTIVARIATE badge).** For a `multi_regress` finding, set
+  `"relationship":"regression"`, `source_dataset_id` to the derived join carrying the RAW
+  joined rows, and a `model` block — copy the numbers `multi_regress` printed VERBATIM (each
+  `predictors[].name` MUST equal a shipped column name):
+  ```json
+  "stats": { "relationship":"regression", "source_dataset_id":"<derived-join-id>", "n":N,
+    "model": { "outcome":"<col>", "predictors":[ {"name":"<col>","beta_std":..,"partial_r":..,
+      "transform":"raw|log","vif":..} ], "r2":.., "adj_r2":.., "n":N, "pooled":false } }
+  ```
+  The integrity gate RECOMPUTES the whole model from the shipped rows — fabricated betas fail.
+  Use `--year` so `pooled` is `false`.
 
 **The narrative arc.** The reader scrolls title → dek → finding/expectation → each visual in
 order. A reliable shape — **at least 5 beats** (expand a function into two beats rather than

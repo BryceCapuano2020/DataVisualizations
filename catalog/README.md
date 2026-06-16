@@ -21,8 +21,10 @@ catalog/
   fetch.py             download raw bytes -> parse -> tidy long CSV + provenance meta
   join.py              inner_join(id_a, id_b) -> joined rows + Pearson r with robustness
                        (--year YYYY: single-year cross-section, badge-accurate stat)
-  derive.py            synthesis primitives: multi-join, per-capita/ratio/index, residualize
-  screen.py            sweep every pair, rank relationships that SURVIVE the wealth control
+  derive.py            synthesis primitives: multi-join, per-capita/ratio/index, residualize,
+                       multi_regress (multivariate OLS: betas / partial_r / VIF / r2)
+  screen.py            3 modes: pair-sweep (survive wealth), --outcome (strongest independent
+                       driver, multivariate), --reversals (Simpson's sign-flip scanner)
   mapcheck.py          check a dataset's region keys cover a map geometry (run before any map)
   README.md            this file
   data/                materialized outputs (created by fetch.py)
@@ -248,6 +250,26 @@ python3 catalog/screen.py --control gdp-per-capita[,<id>...] [--year auto] [--mi
   panel).
 - The survivors (raw |r|≥0.3 whose honest partial stays meaningful) are candidate findings;
   the collapsing pairs are the textbook wealth-confound traps to skip.
+
+`screen.py` also runs two **multivariate** modes (it reuses `derive.py`'s certified math — no
+OLS/Pearson reimplemented):
+
+```
+python3 catalog/screen.py --outcome <id> [--predictors a,b,c | auto] [--year auto|YYYY] [--top K] [--json]
+python3 catalog/screen.py --reversals [--min-n N] [--top K] [--json]
+```
+- **`--outcome` (multivariate driver screen)** runs `derive.py::multi_regress` to regress one
+  outcome on a candidate predictor set (`auto` = every other joining series, capped so n >> k) and
+  ranks the predictors by `|beta_std|`. The headline is the **strongest INDEPENDENT driver** —
+  which predictor still predicts the outcome once the others (incl. wealth) are held constant —
+  and it names the candidates that **collapse** (a real simple `r` but a ~0 independent beta).
+  It flags severe collinearity (VIF>10, whose beta is not separately interpretable) and the
+  pooled-panel warning; `--year` gives the single-year cross-section.
+- **`--reversals` (Simpson's scanner)** compares each pair's POOLED correlation sign to the sign
+  WITHIN each subgroup (grouped by year — region/income grouping is a Phase-5 follow-up once a
+  country→group lookup exists) and surfaces the genuine sign-reversals ("pooled says +, but within
+  every year it's −"), ranked by how stark the flip is. A well-formed empty result means no pair's
+  pooled and within-group signs disagree.
 
 ## Map coverage check (`mapcheck.py`) — run before any choropleth
 

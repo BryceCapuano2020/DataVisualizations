@@ -20,17 +20,33 @@ The control is double-log-safe by construction: residualize already log-transfor
 right-skewed positive control internally, so passing `gdp-per-capita` (NOT a pre-logged
 series) is correct — do not hand-log the control or you'll double-log it.
 
-CLI:
-    python3 catalog/screen.py --control gdp-per-capita[,<id>...] \
-        [--year YYYY|auto] [--min-n N] [--top K] [--json]
+Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplemented here):
 
-    --control  one or more catalog dataset ids to hold constant (comma-separated).
-               Aliases: 'loggdp'->gdp-per-capita (the log happens inside residualize),
-               'hdi'->the HDI series if present. Default: gdp-per-capita (then hdi).
-    --year     a fixed cross-section year, or 'auto' (default) = per pair+control, the
-               single year that maximizes joined coverage (n).
-    --min-n    drop pairs whose cross-section has fewer than N countries (default 20).
-    --top      how many ranked rows to print (default 15). --json emits ALL records.
+  1. PAIR SWEEP (default) — which links survive the wealth confound:
+       python3 catalog/screen.py --control gdp-per-capita[,<id>...] \
+           [--year YYYY|auto] [--min-n N] [--top K] [--json]
+
+  2. OUTCOME-CENTRIC MULTIVARIATE screen — the strongest INDEPENDENT driver of one
+     outcome, and which candidates COLLAPSE once the others (+ wealth) are held constant
+     (runs derive.multi_regress; ranks by |beta_std|, flags VIF/pooled):
+       python3 catalog/screen.py --outcome <id> [--predictors a,b,c | auto] \
+           [--year auto|YYYY] [--min-n N] [--top K] [--json]
+
+  3. REVERSAL / SIMPSON'S scanner — pairs whose POOLED correlation sign disagrees with
+     the consistent WITHIN-group sign (grouped by year; region/income = Phase-5 follow-up):
+       python3 catalog/screen.py --reversals [--min-n N] [--top K] [--json]
+
+    --control     one or more catalog dataset ids to hold constant (comma-separated).
+                  Aliases: 'loggdp'->gdp-per-capita (the log happens inside residualize),
+                  'hdi'->the HDI series if present. Default: gdp-per-capita (then hdi).
+    --outcome     the dependent series for the multivariate screen (mode 2).
+    --predictors  explicit predictor ids (comma) or 'auto' (mode 2 default) = every other
+                  joining catalog series, capped to keep n >> k.
+    --reversals   run the Simpson's sign-reversal scan (mode 3).
+    --year        a fixed cross-section year, or 'auto' (default) = the single year that
+                  maximizes joined coverage (n). (Modes 1-2.)
+    --min-n       drop cross-sections / groups with fewer than N entities (default 20).
+    --top         how many ranked rows to print (default 15). --json emits ALL records.
 
 Stdlib only.
 """
@@ -44,14 +60,18 @@ from pathlib import Path
 # Reuse the catalog's real I/O + the marquee partial-correlation primitive. Defensive
 # import mirrors derive.py so this runs whether invoked as a module or a script.
 try:
-    from catalog.derive import residualize
-    from catalog.join import _read_tidy, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR
+    from catalog.derive import residualize, multi_regress
+    from catalog.join import (
+        _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
+    )
 except Exception:  # pragma: no cover - path/layout fallback
     HERE = Path(__file__).resolve().parent
     if str(HERE.parent) not in sys.path:
         sys.path.insert(0, str(HERE.parent))
-    from catalog.derive import residualize
-    from catalog.join import _read_tidy, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR
+    from catalog.derive import residualize, multi_regress
+    from catalog.join import (
+        _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
+    )
 
 # The entity key of a cross-section is a key column that is neither 'year' nor a label
 # (country/state spellings, m49 alias). For the country panels that's 'iso3'; for the
@@ -306,6 +326,345 @@ def _screen_one(a, ha, ra, b, hb, rb, ctrl, hc, rc, year, min_n):
 
 
 # ---------------------------------------------------------------------------
+# Mode 2: outcome-centric MULTIVARIATE screen.
+# ---------------------------------------------------------------------------
+# Instead of "is THIS pair real net of wealth?", ask the multivariate question the
+# Phase-1 engine exists for: "among several plausible drivers of one OUTCOME, which one
+# STILL predicts it once the others (+ wealth) are held constant, and which COLLAPSE?"
+# We do NOT reimplement OLS — multi_regress() runs the certified pure-stdlib fit and
+# returns the standardized betas / partial_r / VIF / r2 we rank and explain.
+
+# A sane cap on the predictor count: k predictors need n >> k rows, and too-wide a model
+# overfits the cross-section. Warn (don't abort) past this; the user can pass an explicit
+# --predictors list to go wider deliberately.
+MAX_AUTO_PREDICTORS = 8
+SEVERE_VIF = 10.0   # mirrors derive.multi_regress: a predictor ~ a combo of the others.
+COLLAPSE_BETA = 0.15  # |beta_std| below this (with a real simple link) = "collapses".
+
+
+def _simple_r_to_outcome(outcome_id, pred_id, cache, year, data_dir):
+    """The UNCONTROLLED single-year cross-section Pearson r of one predictor vs the
+    outcome — the 'before' number against which a collapsing beta is judged. Reuses the
+    same year-slice cross-section machinery as the pair sweep (no pooled panel)."""
+    if outcome_id not in cache or pred_id not in cache:
+        return None, 0
+    ho, ro = cache[outcome_id]
+    hp, rp = cache[pred_id]
+    ekey = _entity_key(ho)
+    if ekey is None or _entity_key(hp) != ekey:
+        return None, 0
+    if year == "auto":
+        chosen, _ = _best_year([(ho, ro), (hp, rp)], ekey)
+        if chosen is None:
+            return None, 0
+    else:
+        chosen = str(year)
+    ov = {h for h in ho if h not in KEY_COLS}
+    pv = {h for h in hp if h not in KEY_COLS}
+    ocol = next(iter(_value_columns(ho)), None)
+    pcol = next(iter(_value_columns(hp)), None)
+    if ocol is None or pcol is None:
+        return None, 0
+    o_by = {}
+    for r in ro:
+        if r.get("year") == chosen and r.get(ekey):
+            try:
+                o_by[r[ekey]] = float(r[ocol])
+            except (ValueError, TypeError):
+                pass
+    xs, ys = [], []
+    for r in rp:
+        if r.get("year") == chosen and r.get(ekey) in o_by:
+            try:
+                xs.append(float(r[pcol]))
+                ys.append(o_by[r[ekey]])
+            except (ValueError, TypeError):
+                pass
+    return _pearson(xs, ys), len(xs)
+
+
+def screen_outcome(outcome_id, predictor_ids=None, year="auto", min_n=20,
+                   data_dir=None):
+    """Regress `outcome_id` on a candidate predictor set and rank the predictors by how
+    much each INDEPENDENTLY predicts the outcome (|beta_std|) once the others are held
+    constant. Returns a dict the CLI/JSON both render.
+
+    predictor_ids:
+        an explicit list, or None/"auto" = every OTHER catalog dataset that cross-section
+        joins with the outcome (capped to MAX_AUTO_PREDICTORS, warned if more candidates
+        exist). GDP is always included if present (it is THE confound to hold constant).
+    year: "auto" (max joined coverage) | YYYY — single-year cross-section, never pooled.
+
+    The model itself (betas, partial_r, VIF, r2/adj_r2, transforms, warnings) is computed
+    entirely by derive.multi_regress — we add only the ranking + the simple-r 'before'
+    context that tells the agent which candidate COLLAPSED once the others were in.
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    ids = discover_ids(data_dir)
+    if outcome_id not in ids:
+        return {"error": f"outcome {outcome_id!r} not in catalog", "outcome": outcome_id}
+
+    cache = {}
+    for eid in ids:
+        try:
+            cache[eid] = _read_tidy(eid, data_dir)
+        except Exception:  # pragma: no cover - unreadable file
+            continue
+    if outcome_id not in cache:
+        return {"error": f"outcome {outcome_id!r} unreadable", "outcome": outcome_id}
+
+    ho, _ = cache[outcome_id]
+    ekey = _entity_key(ho)
+    if ekey is None:
+        return {"error": f"outcome {outcome_id!r} has no entity key (not cross-section"
+                "able)", "outcome": outcome_id}
+
+    # --- Resolve the candidate predictor set. ---
+    auto = predictor_ids in (None, "auto", ["auto"])
+    capped = False
+    n_candidates = None
+    if auto:
+        # Every other dataset that shares the outcome's entity key + a common year.
+        cands = []
+        for eid in ids:
+            if eid == outcome_id or eid not in cache:
+                continue
+            he, _r = cache[eid]
+            if _entity_key(he) != ekey:
+                continue
+            _r0, cov = _simple_r_to_outcome(outcome_id, eid, cache, year, data_dir)
+            if cov >= 3:  # joins at all in the chosen cross-section
+                cands.append((eid, cov))
+        # Rank candidates by joined coverage so the cap keeps the widest-overlap ones,
+        # but always keep gdp-per-capita (the confound the question is built around).
+        cands.sort(key=lambda t: (t[0] != "gdp-per-capita", -t[1], t[0]))
+        n_candidates = len(cands)
+        chosen = [eid for eid, _ in cands[:MAX_AUTO_PREDICTORS]]
+        if "gdp-per-capita" in cache and "gdp-per-capita" not in chosen \
+                and "gdp-per-capita" != outcome_id \
+                and _entity_key(cache["gdp-per-capita"][0]) == ekey:
+            chosen = chosen[:MAX_AUTO_PREDICTORS - 1] + ["gdp-per-capita"]
+        capped = n_candidates > len(chosen)
+        predictor_ids = chosen
+    else:
+        predictor_ids = [p for p in predictor_ids if p and p != outcome_id]
+
+    if not predictor_ids:
+        return {"error": "no usable predictors join with the outcome",
+                "outcome": outcome_id}
+
+    # --- The certified fit (no math reimplemented here). ---
+    res = multi_regress(outcome_id, predictor_ids, year=year, data_dir=data_dir)
+    if res is None:
+        return {"error": f"underdetermined/singular: n <= k+1 for {len(predictor_ids)} "
+                "predictors — pass fewer --predictors or a year with more coverage",
+                "outcome": outcome_id, "predictors": predictor_ids}
+    s = res["stats"]
+    n = s["n"]
+    if n < min_n:
+        return {"error": f"n={n} < min_n={min_n}", "outcome": outcome_id,
+                "predictors": predictor_ids, "n": n}
+
+    # Map each predictor FIELD (multi_regress keys by column name) back to its dataset id.
+    field_to_id = {f: pid for f, pid in zip(res["predictor_fields"], predictor_ids)}
+
+    # --- Per-predictor ranking record (the model number + the 'before' simple r). ---
+    ranked = []
+    for f in res["predictor_fields"]:
+        p = s["predictors"][f]
+        pid = field_to_id[f]
+        simple_r, _cov = _simple_r_to_outcome(outcome_id, pid, cache, res["year"] or year,
+                                              data_dir)
+        beta = p["beta_std"]
+        vif = p["vif"]
+        severe_vif = vif is not None and vif > SEVERE_VIF
+        # "collapses" = it HAD a real simple link but its independent beta is ~0 (and it
+        # isn't merely a VIF artifact — a severe-VIF beta is unstable, flagged separately).
+        collapses = (simple_r is not None and abs(simple_r) >= MEANINGFUL_R
+                     and beta is not None and abs(beta) < COLLAPSE_BETA
+                     and not severe_vif)
+        ranked.append({
+            "predictor_id": pid, "field": f,
+            "beta_std": beta, "partial_r": p["partial_r"],
+            "transform": p["transform"], "vif": vif,
+            "simple_r": simple_r,
+            "severe_vif": severe_vif,
+            "collapses": collapses,
+        })
+    ranked.sort(key=lambda r: (abs(r["beta_std"]) if r["beta_std"] is not None
+                               else -1.0), reverse=True)
+
+    survivors = [r for r in ranked if not r["collapses"] and not r["severe_vif"]]
+    headline = survivors[0] if survivors else None
+    collapsed = [r for r in ranked if r["collapses"]]
+
+    warnings = list(s.get("warnings", []))
+    if capped:
+        warnings.append(
+            f"auto-predictor cap: {n_candidates} candidates join the outcome but only "
+            f"{len(predictor_ids)} were used (k>n risk). Pass an explicit --predictors "
+            "list to choose a different set.")
+
+    return {
+        "mode": "outcome", "outcome": outcome_id, "year": res["year"],
+        "on": res["on"], "n": n, "k": s["k"],
+        "r2": s["r2"], "adj_r2": s["adj_r2"],
+        "predictors_used": list(predictor_ids),
+        "ranked": ranked,
+        "headline": headline, "collapsed": collapsed,
+        "warnings": warnings,
+        "pooled": s.get("pooled", False),
+        "n_candidates": n_candidates,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Mode 3: Simpson's / sign-reversal scanner.
+# ---------------------------------------------------------------------------
+# A pooled correlation whose sign DISAGREES with the consistent within-subgroup sign is a
+# genuine Simpson's reversal — a premium surprise. We have no entity->region/income lookup
+# in the catalog yet, so the always-available grouping dimension is YEAR: compute the
+# pooled (all-years) r for a pair, then the within-year r for every year, and flag the
+# pairs whose pooled sign is opposite to a CONSISTENT within-year sign.
+# (Region/income grouping is a Phase-5 follow-up once such a lookup ships.)
+
+REVERSAL_MIN_GROUP_R = 0.15   # ignore near-zero within-group r's (no real sign to flip).
+
+
+def _pair_xy_by_group(a, ha, ra, b, hb, rb, ekey, group_key="year"):
+    """Inner-join two series on (entity, group) and bucket the (x, y) value pairs BY the
+    group value. Returns {group_value: [(xa, yb), ...]} plus the pooled [(xa, yb), ...].
+    Pure indexing — the correlations themselves use join.py's _pearson."""
+    acol = next(iter(_value_columns(ha)), None)
+    bcol = next(iter(_value_columns(hb)), None)
+    if acol is None or bcol is None:
+        return {}, []
+    # Index b by (entity, group).
+    b_idx = {}
+    for r in rb:
+        ent, grp = r.get(ekey), r.get(group_key)
+        if ent is None or grp is None:
+            continue
+        try:
+            b_idx[(ent, grp)] = float(r[bcol])
+        except (ValueError, TypeError):
+            continue
+    by_group = {}
+    pooled = []
+    for r in ra:
+        ent, grp = r.get(ekey), r.get(group_key)
+        key = (ent, grp)
+        if key not in b_idx:
+            continue
+        try:
+            xa = float(r[acol])
+        except (ValueError, TypeError):
+            continue
+        yb = b_idx[key]
+        by_group.setdefault(grp, []).append((xa, yb))
+        pooled.append((xa, yb))
+    return by_group, pooled
+
+
+def _sign(x):
+    return 0 if x is None or abs(x) < 1e-12 else (1 if x > 0 else -1)
+
+
+def screen_reversals(min_n=20, data_dir=None, group_key="year"):
+    """Scan every catalog pair for a Simpson's sign-reversal: pooled r sign vs the
+    within-`group_key` r sign. Surface pairs whose pooled sign disagrees with a CONSISTENT
+    within-group sign, ranked by how stark the flip is (pooled |r| + min within-group |r|).
+
+    Returns {"records": [...], "group_key": ..., "skipped": [...]} where each surviving
+    record is:
+      {pair, pooled_r, pooled_n, within: [{group, r, n}, ...], within_sign,
+       n_groups_checked, starkness}
+    A single bad pair never aborts the scan (caught + skipped).
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    ids = discover_ids(data_dir)
+    cache = {}
+    for eid in ids:
+        try:
+            cache[eid] = _read_tidy(eid, data_dir)
+        except Exception:  # pragma: no cover
+            continue
+
+    records = []
+    skipped = []
+    cand = [e for e in ids if e in cache]
+    for i in range(len(cand)):
+        for j in range(i + 1, len(cand)):
+            a, b = cand[i], cand[j]
+            ha, ra = cache[a]
+            hb, rb = cache[b]
+            ekey = _entity_key(ha)
+            if (ekey is None or _entity_key(hb) != ekey
+                    or group_key not in ha or group_key not in hb):
+                continue  # needs a shared entity key AND the grouping dimension
+            try:
+                by_group, pooled = _pair_xy_by_group(a, ha, ra, b, hb, rb, ekey,
+                                                      group_key)
+            except Exception as e:  # pragma: no cover - one bad pair never aborts
+                skipped.append(((a, b), f"{type(e).__name__}: {e}"))
+                continue
+            rec = _reversal_record(a, b, by_group, pooled, min_n)
+            if rec is not None:
+                records.append(rec)
+
+    # Rank by starkness (clearest flips first).
+    records.sort(key=lambda r: r["starkness"], reverse=True)
+    return {"mode": "reversals", "group_key": group_key,
+            "records": records, "skipped": skipped, "n_candidates": len(cand)}
+
+
+def _reversal_record(a, b, by_group, pooled, min_n):
+    """Build a reversal record for one pair, or None if there is no genuine flip. A flip
+    requires: a pooled r with a definite sign over >= min_n points, AND >= 2 within-group
+    r's that are (i) all the SAME sign as each other, (ii) the OPPOSITE sign to pooled,
+    each over >= min_n points and |r| >= REVERSAL_MIN_GROUP_R."""
+    pxs = [p[0] for p in pooled]
+    pys = [p[1] for p in pooled]
+    pooled_n = len(pxs)
+    if pooled_n < min_n:
+        return None
+    pooled_r = _pearson(pxs, pys)
+    psign = _sign(pooled_r)
+    if psign == 0:
+        return None
+
+    within = []
+    for grp, pairs in by_group.items():
+        if len(pairs) < min_n:
+            continue
+        gr = _pearson([p[0] for p in pairs], [p[1] for p in pairs])
+        if gr is None or abs(gr) < REVERSAL_MIN_GROUP_R:
+            continue
+        within.append({"group": grp, "r": gr, "n": len(pairs)})
+    if len(within) < 2:
+        return None
+
+    within_signs = {_sign(w["r"]) for w in within}
+    # All within-group signs must agree with each other and oppose the pooled sign.
+    if len(within_signs) != 1:
+        return None
+    wsign = next(iter(within_signs))
+    if wsign == psign:
+        return None  # same direction — no reversal
+
+    min_within_abs = min(abs(w["r"]) for w in within)
+    starkness = abs(pooled_r) + min_within_abs
+    within.sort(key=lambda w: w["group"])
+    return {
+        "pair": (a, b),
+        "pooled_r": pooled_r, "pooled_n": pooled_n,
+        "within": within, "within_sign": wsign,
+        "n_groups_checked": len(within),
+        "starkness": starkness,
+    }
+
+
+# ---------------------------------------------------------------------------
 # CLI.
 # ---------------------------------------------------------------------------
 
@@ -336,12 +695,104 @@ def _default_controls(ids):
     return defaults or (["gdp-per-capita"] if ids else [])
 
 
+def _print_outcome(result, top):
+    """Render the outcome-centric multivariate screen (mode 2)."""
+    if result.get("error"):
+        print(f"ERROR: {result['error']}", file=sys.stderr)
+        sys.exit(1)
+    print("=" * 78)
+    print(f"OUTCOME SCREEN — the strongest INDEPENDENT driver of "
+          f"{result['outcome']}")
+    yr = result["year"] if result["year"] is not None else "(pooled — see warning)"
+    print(f"  cross-section year:  {yr}    n: {result['n']}    k: {result['k']} "
+          "predictors")
+    r2 = result["r2"]; adj = result["adj_r2"]
+    print(f"  model R^2: {('None' if r2 is None else f'{r2:.3f}')}   adj R^2: "
+          f"{('None' if adj is None else f'{adj:.3f}')}")
+    print(f"  predictors: {', '.join(result['predictors_used'])}")
+    print("  HEADLINE: which predictor still predicts the outcome once the OTHERS "
+          "(incl. wealth) are held")
+    print("            constant (top |beta_std|); which had a real simple link but "
+          "COLLAPSE once they are.")
+    print("=" * 78)
+
+    pid_w = max([len("predictor")]
+                + [len(r["predictor_id"]) for r in result["ranked"]] + [16])
+    header = (f"{'#':>2}  {'predictor':<{pid_w}}  {'beta_std':>8}  {'partial':>7}  "
+              f"{'simple_r':>8}  {'tf':>3}  {'VIF':>6}  note")
+    print(header)
+    print("-" * len(header))
+    for rank, r in enumerate(result["ranked"][:top], 1):
+        vif_s = "  None" if r["vif"] is None else f"{r['vif']:6.2f}"
+        note = ("COLLAPSES" if r["collapses"]
+                else ("severe-VIF (beta unstable)" if r["severe_vif"] else ""))
+        print(f"{rank:>2}  {r['predictor_id']:<{pid_w}}  {_fmt(r['beta_std'])}  "
+              f"{_fmt(r['partial_r'])}  {_fmt(r['simple_r'])}  "
+              f"{r['transform'][:3]:>3}  {vif_s}  {note}")
+    print("-" * len(header))
+    if result["headline"]:
+        h = result["headline"]
+        print(f"strongest independent driver: {h['predictor_id']} "
+              f"(beta_std={_fmt(h['beta_std']).strip()}, partial_r="
+              f"{_fmt(h['partial_r']).strip()}).")
+    else:
+        print("no clean independent driver survived (all collapse or are collinear).")
+    if result["collapsed"]:
+        print("collapse once others held constant: "
+              + ", ".join(c["predictor_id"] for c in result["collapsed"])
+              + " (real simple link, ~0 independent beta).")
+    print("beta_std = standardized partial slope (which matters most); simple_r = the "
+          "uncontrolled link;")
+    print("VIF>10 = collinear (its beta is not separately interpretable). tf = raw|log "
+          "transform.")
+    for w in result["warnings"]:
+        print(f"\n  WARNING: {w}")
+
+
+def _print_reversals(result, top):
+    """Render the Simpson's / sign-reversal scanner (mode 3)."""
+    gk = result["group_key"]
+    print("=" * 78)
+    print(f"REVERSAL SCAN — pooled correlation sign vs WITHIN-{gk} sign (Simpson's)")
+    print(f"  grouping dimension: {gk}   (region/income grouping = Phase-5 follow-up)")
+    print(f"  pairs scanned: {result['n_candidates']} series -> "
+          f"{len(result['records'])} genuine reversals")
+    print("  a reversal: pooled says one sign, but WITHIN every group it is the OTHER "
+          "sign.")
+    print("=" * 78)
+    recs = result["records"]
+    if not recs:
+        print("  (no genuine sign-reversals found at this min-n — the catalog's pooled "
+              "and within-group")
+        print("   signs agree, or no pair has >=2 well-populated groups.)")
+        return
+    for rank, r in enumerate(recs[:top], 1):
+        a, b = r["pair"]
+        psign = "+" if r["pooled_r"] > 0 else "-"
+        wsign = "+" if r["within_sign"] > 0 else "-"
+        print(f"\n{rank:>2}. {a} x {b}")
+        print(f"     pooled r = {_fmt(r['pooled_r']).strip()} (n={r['pooled_n']}) "
+              f"says {psign}, but within EVERY {gk} it is {wsign}:")
+        shown = r["within"][:6]
+        cells = "  ".join(f"{w['group']}:{_fmt(w['r']).strip()}(n={w['n']})"
+                          for w in shown)
+        more = "" if len(r["within"]) <= 6 else f"  …+{len(r['within']) - 6} more"
+        print(f"     {cells}{more}")
+        print(f"     -> pooled says {psign}, but within every {gk} it's {wsign} "
+              f"(starkness {r['starkness']:.2f}).")
+    if result["skipped"]:
+        print(f"\n({len(result['skipped'])} pairs skipped: failed join.)")
+
+
 def main():
     args = sys.argv[1:]
     as_json = "--json" in args
     args = [a for a in args if a != "--json"]
 
     raw_controls = None
+    outcome = None
+    raw_predictors = None
+    reversals = False
     year = "auto"
     min_n = 20
     top = 15
@@ -354,6 +805,12 @@ def main():
             sys.exit(0)
         elif a == "--control":
             raw_controls = args[i + 1].split(","); i += 2
+        elif a == "--outcome":
+            outcome = args[i + 1]; i += 2
+        elif a == "--predictors":
+            raw_predictors = args[i + 1]; i += 2
+        elif a == "--reversals":
+            reversals = True; i += 1
         elif a == "--year":
             year = args[i + 1]; i += 2
         elif a == "--min-n":
@@ -371,6 +828,27 @@ def main():
     if not ids:
         print(f"ERROR: no datasets in {data_dir} — fetch some first.", file=sys.stderr)
         sys.exit(1)
+
+    # --- Mode dispatch (additive: --outcome and --reversals; else the pair sweep). ---
+    if outcome is not None:
+        predictors = None
+        if raw_predictors and raw_predictors != "auto":
+            predictors = [p for p in raw_predictors.split(",") if p]
+        result = screen_outcome(outcome, predictor_ids=predictors, year=year,
+                                min_n=min_n, data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_outcome(result, top)
+        return
+
+    if reversals:
+        result = screen_reversals(min_n=min_n, data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_reversals(result, top)
+        return
 
     controls = (_resolve_controls(raw_controls, ids) if raw_controls
                 else _default_controls(ids))
