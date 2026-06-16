@@ -149,7 +149,7 @@ integrity gate recomputes identical numbers. Stdlib only.
 
 Importable API:
 ```python
-from catalog.derive import multi_join, per_capita, ratio, index_to_base, residualize
+from catalog.derive import multi_join, per_capita, ratio, index_to_base, residualize, multi_regress
 ```
 
 CLI (each prints copy-paste-ready numbers; add `--json` for the full derived dataset):
@@ -160,6 +160,7 @@ python3 catalog/derive.py ratio        <id_x> <id_y>   [--label name]
 python3 catalog/derive.py per-dollar   <id_x> <id_dollars>          # X per $ of Y (intensity)
 python3 catalog/derive.py index-to-base <id_x> --base-year 1965 [--by iso3]
 python3 catalog/derive.py residualize  <id_outcome> <id_predictor> <id_control>
+python3 catalog/derive.py multi_regress --outcome <id> --predictors a,b,c [--year YYYY|auto]
 ```
 
 - **`multi_join`** — inner-join 3+ datasets on the shared key (e.g. oil × GDP × CO₂). Each
@@ -191,6 +192,37 @@ python3 catalog/derive.py residualize  <id_outcome> <id_predictor> <id_control>
   The returned dataset adds `resid_outcome` / `resid_predictor` columns; ship it as the
   `derived_from` Dataset for the relate beat and put `headline_partial_r` (and `raw_r`) in the
   caption.
+- **`multi_regress` (the multivariate primitive)** — a multiple-regression analogue of
+  `residualize`: instead of one predictor + one control, fit the outcome on a WHOLE SET of
+  predictors at once and ask **which one matters most, holding the others constant**. It
+  inner-joins the outcome + every predictor on the shared key, optionally restricts to a
+  single-year cross-section (`--year YYYY|auto`; `auto` picks the year maximizing joined n —
+  do this to dodge the same pooled-panel autocorrelation `residualize` warns about), then runs
+  a pure-stdlib OLS (normal equations via Gaussian elimination with partial pivoting). For each
+  predictor it reports the **standardized beta** (`beta_std`, the headline cross-comparable
+  "which matters most" number), the **partial r** (controlling for all OTHER predictors), the
+  **transform** (`raw`|`log` — right-skewed positive predictors are logged using residualize's
+  exact skew rule), and the **VIF** (variance inflation factor; >5 = caution, >10 = severe
+  collinearity, beta unstable). Model fit is `r2` / `adj_r2`. It **ships the RAW joined rows**
+  and records each predictor's transform, so a downstream integrity gate re-derives every stat
+  deterministically (standardization is just z-scoring the shipped columns; logs are
+  reproducible from the recorded `transform`). `warnings` carries the pooled-panel note, the
+  collinearity flags, and the log-transform note.
+  ```
+  python3 catalog/derive.py multi_regress --outcome <id> --predictors a,b,c [--year YYYY|auto] [--json]
+
+  $ python3 catalog/derive.py multi_regress --outcome obesity-adults \
+        --predictors meat-consumption,gdp-per-capita,alcohol-consumption --year auto
+    predictor              beta_std  partial_r  transform   VIF
+    meat_consumption        +0.7347    +0.5885       raw   1.99   <- the real driver
+    alcohol_consumption     -0.3100    -0.3421       raw   1.42
+    gdp_per_capita          +0.0755    +0.0708       log   2.21   <- wealth adds little
+    R^2: 0.4889   adj R^2: 0.4801   n: 178 (cross-section 2019)
+  ```
+  Returns the same `op`/`ids`/`columns`/`rows`/`n`/`stats` envelope as `residualize` with
+  `"op": "multi_regress"`; the per-predictor block lives at `stats["predictors"][<field>]`.
+  When VIF flags collinearity (e.g. GDP and HDI together, both >10), the betas of the collinear
+  pair are not separately interpretable — drop one or read the partials with caution.
 
 > The numbers `derive.py` prints are **exact** (copy them verbatim into captions / `stats`
 > badges); the integrity gate recomputes them from the rows you ship, so a typo fails the

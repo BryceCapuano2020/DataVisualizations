@@ -535,6 +535,337 @@ def residualize(id_outcome, id_predictor, id_control,
 
 
 # ---------------------------------------------------------------------------
+# Multiple regression (multivariate analogue of residualize).
+# ---------------------------------------------------------------------------
+
+def _solve_linear(A, b):
+    """Solve A x = b for x by Gaussian elimination with partial pivoting. A is a list
+    of rows (square, n x n); b is a length-n list. Returns the solution list, or None
+    if the system is singular (a zero pivot survives pivoting). Pure stdlib."""
+    n = len(A)
+    if n == 0 or any(len(row) != n for row in A) or len(b) != n:
+        return None
+    # Work on an augmented copy so we don't mutate the caller's matrices.
+    M = [list(A[i]) + [b[i]] for i in range(n)]
+    for col in range(n):
+        # Partial pivot: pick the row (at/below col) with the largest |value| in `col`.
+        pivot = max(range(col, n), key=lambda r: abs(M[r][col]))
+        if abs(M[pivot][col]) < 1e-12:
+            return None  # singular (no usable pivot)
+        M[col], M[pivot] = M[pivot], M[col]
+        piv = M[col][col]
+        # Eliminate `col` from every other row.
+        for r in range(n):
+            if r == col:
+                continue
+            factor = M[r][col] / piv
+            if factor == 0.0:
+                continue
+            for c in range(col, n + 1):
+                M[r][c] -= factor * M[col][c]
+    return [M[i][n] / M[i][i] for i in range(n)]
+
+
+def _ols_multi(X_rows, ys):
+    """Multiple OLS of ys on the predictor rows in X_rows (each a length-k list, NO
+    intercept column — an intercept is prepended here). Solves the normal equations
+    (X'X) b = X'y via Gaussian elimination with partial pivoting. Returns a dict with
+    `coef` (length k+1: [intercept, slope_1, ..., slope_k]), `sst`, `sse`, and `n`, or
+    None if singular / underdetermined (n <= k+1). Pure stdlib."""
+    n = len(ys)
+    if n == 0 or not X_rows:
+        return None
+    k = len(X_rows[0])
+    if any(len(row) != k for row in X_rows):
+        return None
+    if n <= k + 1:
+        return None  # underdetermined / no residual degrees of freedom
+    # Design matrix with leading intercept column of 1s.
+    design = [[1.0] + [float(v) for v in row] for row in X_rows]
+    p = k + 1  # number of coefficients (intercept + k slopes)
+    # Normal equations: XtX (p x p), Xty (p).
+    XtX = [[0.0] * p for _ in range(p)]
+    Xty = [0.0] * p
+    for i in range(n):
+        di = design[i]
+        yi = ys[i]
+        for a in range(p):
+            Xty[a] += di[a] * yi
+            dia = di[a]
+            row = XtX[a]
+            for b in range(a, p):
+                row[b] += dia * di[b]
+    # Mirror the symmetric lower triangle.
+    for a in range(p):
+        for b in range(a):
+            XtX[a][b] = XtX[b][a]
+    coef = _solve_linear(XtX, Xty)
+    if coef is None:
+        return None
+    my = sum(ys) / n
+    sst = sum((y - my) ** 2 for y in ys)
+    sse = 0.0
+    for i in range(n):
+        pred = sum(coef[a] * design[i][a] for a in range(p))
+        sse += (ys[i] - pred) ** 2
+    return {"coef": coef, "sst": sst, "sse": sse, "n": n}
+
+
+def _zscore(xs):
+    """Standardize to z-scores (mean 0, sample-population sd). Returns None if constant
+    (zero variance), else the standardized list. Uses population sd to match _pearson's
+    moment conventions so standardized betas relate cleanly to partial correlations."""
+    n = len(xs)
+    if n == 0:
+        return None
+    m = sum(xs) / n
+    var = sum((x - m) ** 2 for x in xs) / n
+    if var == 0:
+        return None
+    sd = math.sqrt(var)
+    return [(x - m) / sd for x in xs]
+
+
+def _r2_on_others(target_col, other_cols):
+    """R^2 of regressing one predictor (target_col) on all the OTHER predictors. Used
+    for the VIF. Returns None if singular / underdetermined. other_cols is a list of
+    columns (each a list parallel to target_col)."""
+    if not other_cols:
+        return 0.0  # a single predictor cannot be collinear with anything
+    X_rows = [list(vals) for vals in zip(*other_cols)]
+    fit = _ols_multi(X_rows, target_col)
+    if fit is None or fit["sst"] == 0:
+        return None
+    return 1.0 - fit["sse"] / fit["sst"]
+
+
+def multi_regress(id_outcome, predictor_ids, year=None, on=None, standardize=True,
+                  log_skewed=True, values=None, value_outcome=None, data_dir=None):
+    """Multiple regression: the multivariate analogue of residualize(). Inner-joins the
+    outcome dataset and ALL predictor datasets on their shared key, optionally filters
+    to a single-year cross-section, log-transforms right-skewed positive predictors
+    (reusing residualize's exact skew rule), and fits a pure-stdlib OLS.
+
+    Parameters mirror residualize/inner_join conventions:
+      id_outcome      : catalog id of the outcome (dependent) series.
+      predictor_ids   : list of catalog ids for the predictors (independent vars).
+      year            : None (POOLED panel — emits the same pooled-panel warning
+                        residualize does), a concrete YYYY (single-year cross-section,
+                        joined on the non-year key only — the panel-autocorrelation-free
+                        number), or "auto" (the year maximizing joined n).
+      standardize     : report standardized betas (z-scored predictors & outcome) as the
+                        headline "which matters most" coefficient. (Always computed; the
+                        flag is kept for parity / future raw-coef toggling.)
+      log_skewed      : log-transform right-skewed positive predictors (default True).
+
+    Returns the residualize-shaped envelope ("op": "multi_regress"): ids / columns /
+    rows / n / stats. CRITICAL: the shipped `rows` carry the RAW joined values; the
+    per-predictor `transform` ("raw"|"log") in stats tells a downstream program how to
+    re-derive every number deterministically (z-scoring shipped columns; logging the
+    recorded columns), so the integrity gate recomputes identical stats.
+    """
+    if not isinstance(predictor_ids, (list, tuple)) or len(predictor_ids) < 1:
+        raise ValueError("multi_regress needs at least 1 predictor id")
+    ids = [id_outcome] + list(predictor_ids)
+    if values is not None and len(values) != len(predictor_ids):
+        raise ValueError("--values must have one entry per predictor id")
+    join_values = None
+    if value_outcome or values:
+        join_values = [value_outcome] + list(values or [None] * len(predictor_ids))
+
+    res = multi_join(ids, on=on, values=join_values, data_dir=data_dir)
+    on_keys = res["on"]
+    f_out = res["value_fields"][0]
+    f_preds = res["value_fields"][1:]
+    rows = res["rows"]
+
+    # --- Optional single-year cross-section (avoids panel-autocorrelation inflation). ---
+    has_year = "year" in on_keys
+    resolved_year = None
+    if year is not None:
+        if not has_year:
+            raise ValueError(
+                f"--year requested but the join key {on_keys} has no 'year' column; "
+                "these datasets are not a year panel."
+            )
+        if str(year) == "auto":
+            # Pick the year maximizing joined n (string-typed years, like join.py).
+            counts = {}
+            for r in rows:
+                counts[r["year"]] = counts.get(r["year"], 0) + 1
+            if not counts:
+                raise ValueError("no rows to choose an --auto year from")
+            resolved_year = max(counts, key=lambda y: (counts[y], y))
+        else:
+            resolved_year = str(year)
+        rows = [r for r in rows if r.get("year") == resolved_year]
+
+    n = len(rows)
+    k = len(f_preds)
+    if n <= k + 1:
+        return None  # underdetermined — gracefully no model (mirrors _ols_multi guard)
+
+    outcome = [r[f_out] for r in rows]
+    pred_cols_raw = {f: [r[f] for r in rows] for f in f_preds}
+
+    # --- Per-predictor transform decision (residualize's exact skew rule, positive). ---
+    transforms = {}
+    pred_cols = {}  # the (possibly log) modelling column per predictor
+    logged = []
+    for f in f_preds:
+        col = pred_cols_raw[f]
+        positive = all(v > 0 for v in col)
+        if log_skewed and positive and _is_right_skewed(col):
+            transforms[f] = "log"
+            pred_cols[f] = [math.log(v) for v in col]
+            logged.append(f)
+        else:
+            transforms[f] = "raw"
+            pred_cols[f] = list(col)
+
+    # --- Fit the model on the (possibly log) predictors. ---
+    X_rows = [[pred_cols[f][i] for f in f_preds] for i in range(n)]
+    fit = _ols_multi(X_rows, outcome)
+    if fit is None:
+        return None  # singular design
+    sst, sse = fit["sst"], fit["sse"]
+    r2 = 1.0 - sse / sst if sst > 0 else None
+    adj_r2 = None
+    if r2 is not None and (n - k - 1) > 0:
+        adj_r2 = 1.0 - (1.0 - r2) * (n - 1) / (n - k - 1)
+
+    # --- Standardized betas via a z-scored fit (comparable across predictors). ---
+    zy = _zscore(outcome)
+    z_pred = {f: _zscore(pred_cols[f]) for f in f_preds}
+    beta_std = {f: None for f in f_preds}
+    if zy is not None and all(z_pred[f] is not None for f in f_preds):
+        zX = [[z_pred[f][i] for f in f_preds] for i in range(n)]
+        zfit = _ols_multi(zX, zy)
+        if zfit is not None:
+            # zfit["coef"][0] is the (≈0) intercept; slopes are the standardized betas.
+            for j, f in enumerate(f_preds):
+                beta_std[f] = zfit["coef"][j + 1]
+
+    # --- Per-predictor partial r (residual-of-x vs residual-of-y on the OTHERS) & VIF. ---
+    partial_r = {f: None for f in f_preds}
+    vif = {f: None for f in f_preds}
+    for j, f in enumerate(f_preds):
+        others = [pred_cols[g] for g in f_preds if g != f]
+        # Partial correlation: residualize BOTH this predictor and the outcome on the
+        # other predictors (multiple OLS), then Pearson the residuals.
+        if others:
+            other_rows = [list(v) for v in zip(*others)]
+            fit_x = _ols_multi(other_rows, pred_cols[f])
+            fit_y = _ols_multi(other_rows, outcome)
+            if fit_x is not None and fit_y is not None:
+                pX = len(others) + 1
+                rx = [pred_cols[f][i] - (fit_x["coef"][0]
+                      + sum(fit_x["coef"][a + 1] * other_rows[i][a]
+                            for a in range(len(others)))) for i in range(n)]
+                ry = [outcome[i] - (fit_y["coef"][0]
+                      + sum(fit_y["coef"][a + 1] * other_rows[i][a]
+                            for a in range(len(others)))) for i in range(n)]
+                partial_r[f] = _pearson(rx, ry)
+        else:
+            # Single predictor: partial r == simple Pearson with the outcome.
+            partial_r[f] = _pearson(pred_cols[f], outcome)
+        # VIF: regress this predictor on the others; VIF = 1/(1 - R^2_j).
+        r2_j = _r2_on_others(pred_cols[f], [pred_cols[g] for g in f_preds if g != f])
+        if r2_j is not None and r2_j < 1.0:
+            vif[f] = 1.0 / (1.0 - r2_j)
+
+    # --- Pooled-panel detection (identical to residualize). ---
+    pooled = False
+    n_years = None
+    n_entities = None
+    if has_year:
+        years = {r["year"] for r in rows}
+        n_years = len(years)
+        entity_keys = [kk for kk in on_keys if kk != "year"]
+        if entity_keys:
+            n_entities = len({tuple(r[kk] for kk in entity_keys) for r in rows})
+        pooled = n_years > 1
+
+    # --- Warnings (human-readable, residualize's voice). ---
+    warnings = []
+    if pooled:
+        warnings.append(
+            f"pooled panel: the join key {on_keys} includes 'year' and spans "
+            f"{n_years} years across {n_entities} entities; n={n} double-counts each "
+            "entity and within-entity autocorrelation inflates the fit. Restrict to a "
+            "single cross-section (--year YYYY|auto) before trusting these numbers."
+        )
+    high_vif = sorted((f for f in f_preds if vif[f] is not None and vif[f] > 10),
+                      key=lambda f: -vif[f])
+    mid_vif = sorted((f for f in f_preds
+                      if vif[f] is not None and 5 < vif[f] <= 10),
+                     key=lambda f: -vif[f])
+    if high_vif:
+        warnings.append(
+            "SEVERE collinearity: " + ", ".join(
+                f"{f} (VIF={vif[f]:.1f})" for f in high_vif)
+            + " — VIF>10 means this predictor is nearly a linear combination of the "
+            "others; its standardized beta is unstable and not separately interpretable."
+        )
+    if mid_vif:
+        warnings.append(
+            "moderate collinearity: " + ", ".join(
+                f"{f} (VIF={vif[f]:.1f})" for f in mid_vif)
+            + " — VIF>5; interpret these betas with caution."
+        )
+    if logged:
+        warnings.append(
+            "log-transformed (right-skewed positive predictors): "
+            + ", ".join(logged)
+            + " — model coefficients/betas for these are per unit of ln(value)."
+        )
+
+    # --- Per-predictor stats block, keyed by safe field name (matches `rows`). ---
+    predictors = {}
+    for f in f_preds:
+        predictors[f] = {
+            "beta_std": beta_std[f],
+            "partial_r": partial_r[f],
+            "transform": transforms[f],
+            "vif": vif[f],
+        }
+
+    # --- Ship RAW joined rows (self-describing year carried in cross-section mode). ---
+    out_rows = []
+    for r in rows:
+        nr = dict(r)
+        if resolved_year is not None and "year" not in nr:
+            nr["year"] = resolved_year
+        out_rows.append(nr)
+
+    return {
+        "op": "multi_regress",
+        "ids": list(ids),
+        "outcome_id": id_outcome,
+        "predictor_ids": list(predictor_ids),
+        "outcome_field": f_out,
+        "predictor_fields": list(f_preds),
+        "on": on_keys,
+        "year": resolved_year,
+        "columns": list(res["columns"]),
+        "rows": out_rows,
+        "n": n,
+        "stats": {
+            "r2": r2,
+            "adj_r2": adj_r2,
+            "n": n,
+            "k": k,
+            "predictors": predictors,
+            "pooled": pooled,
+            "n_years": n_years,
+            "n_entities": n_entities,
+            "logged": logged,
+            "warnings": warnings,
+        },
+    }
+
+
+# ---------------------------------------------------------------------------
 # CLI.
 # ---------------------------------------------------------------------------
 
@@ -721,8 +1052,58 @@ def _cmd_residualize(args, as_json):
     _emit(res, as_json)
 
 
+def _cmd_multi_regress(args, as_json):
+    outcome = _pop_opt(args, "--outcome")
+    preds = _pop_opt(args, "--predictors")
+    year = _pop_opt(args, "--year")
+    on = _pop_opt(args, "--on")
+    on = on.split(",") if on else None
+    if not outcome or not preds:
+        raise ValueError(
+            "multi_regress needs --outcome <id> --predictors a,b,c "
+            "[--year YYYY|auto]")
+    predictor_ids = [p for p in preds.split(",") if p]
+    res = multi_regress(outcome, predictor_ids, year=year, on=on)
+    if res is None:
+        print(f"multi_regress: {outcome} ~ {', '.join(predictor_ids)}")
+        print("  no model: underdetermined (n <= k+1) or singular design.")
+        if as_json:
+            print(json.dumps(None))
+        return
+    s = res["stats"]
+    print(f"multi_regress: {res['outcome_id']} ~ {', '.join(res['predictor_ids'])}")
+    print(f"  on keys:        {res['on']}")
+    if res["year"] is not None:
+        print(f"  mode:           single-year cross-section (year={res['year']})")
+    print(f"  n:              {s['n']}   (k={s['k']} predictors)")
+    print()
+    # Predictors ranked by |beta_std| (the headline "which matters most").
+    ranked = sorted(
+        res["predictor_fields"],
+        key=lambda f: (abs(s["predictors"][f]["beta_std"])
+                       if s["predictors"][f]["beta_std"] is not None else -1.0),
+        reverse=True)
+    print(f"  {'predictor':<28} {'beta_std':>9} {'partial_r':>10} "
+          f"{'transform':>10} {'VIF':>7}")
+    for f in ranked:
+        p = s["predictors"][f]
+        vif_s = "None" if p["vif"] is None else f"{p['vif']:.2f}"
+        print(f"  {f:<28} {_fmt(p['beta_std']):>9} {_fmt(p['partial_r']):>10} "
+              f"{p['transform']:>10} {vif_s:>7}")
+    print()
+    r2_s = "None" if s["r2"] is None else f"{s['r2']:.4f}"
+    adj_s = "None" if s["adj_r2"] is None else f"{s['adj_r2']:.4f}"
+    print(f"  R^2:            {r2_s}")
+    print(f"  adj R^2:        {adj_s}")
+    for w in s["warnings"]:
+        print(f"\n  WARNING: {w}")
+    _emit(res, as_json)
+
+
 _COMMANDS = {
     "multi-join": _cmd_multi_join,
+    "multi_regress": _cmd_multi_regress,
+    "multi-regress": _cmd_multi_regress,
     "per-capita": _cmd_per_capita,
     "ratio": lambda a, j: _cmd_ratio(a, j, per_dollar_mode=False),
     "per-dollar": lambda a, j: _cmd_ratio(a, j, per_dollar_mode=True),
