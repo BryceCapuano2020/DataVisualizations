@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""Tests for agent/critique.py — the red-team "hostile editor" critic.
+
+Run from the repo root with either:
+
+    python3 -m unittest discover -s agent
+    python3 -m unittest agent.tests.test_critique
+
+Covers the editorial failure modes the critic exists to catch:
+  - overclaim-on-a-weak-r (the real r=0.17 + "vanished" case) flagged;
+  - a clean strong-r honest story NOT flagged for overclaim;
+  - textbook meat×longevity flagged (ecological-fallacy chestnut);
+  - circularity candidate (producer / oil-intensive) flagged;
+  - single-series low-synthesis flagged;
+  - evergreen-without-peg flagged;
+  - severities + --strict exit-code discipline via the CLI;
+  - the four schema/examples do not false-alarm (no warn/fatal; advisories allowed).
+
+Stdlib only (mirrors the scheduled-agent env — no pip), no network.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_AGENT_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(_AGENT_DIR)
+for p in (_AGENT_DIR, _REPO_ROOT):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import critique  # noqa: E402
+
+EXAMPLES_DIR = os.path.join(_REPO_ROOT, "schema", "examples")
+EXAMPLE_FILES = [
+    "example-story.json",
+    "example-story-annotated.json",
+    "comparison-story.json",
+    "map-comparison-story.json",
+]
+
+
+# ---------------------------------------------------------------------------
+# Bundle fixture builders.
+# ---------------------------------------------------------------------------
+
+def _derived_ds():
+    return {
+        "id": "joined", "derived_from": ["a", "b"], "methodology_note": "inner join on iso3",
+        "columns": [{"name": "iso3", "type": "string"},
+                    {"name": "x", "type": "number"}, {"name": "y", "type": "number"}],
+        "rows": [{"iso3": "A", "x": 1, "y": 2}],
+        "source_url": "https://ourworldindata.org/x", "publisher": "OWID",
+        "license": "CC BY 4.0", "retrieved_at": "2026-06-14T00:00:00Z",
+    }
+
+
+def _bundle(finding="", dek="", title="A title", *, r=None, caption="A scatter of x vs y.",
+            n_datasets=2, derived=True, with_article=True, expectation="Readers expect nothing."):
+    """A relational bundle whose single visual optionally carries a pearson_r badge."""
+    datasets = []
+    if derived:
+        datasets.append(_derived_ds())
+    # Pad to n_datasets with plain raw datasets.
+    while len(datasets) < n_datasets:
+        i = len(datasets)
+        datasets.append({
+            "id": f"raw{i}",
+            "columns": [{"name": "iso3", "type": "string"}, {"name": "v", "type": "number"}],
+            "rows": [{"iso3": "A", "v": 1}],
+            "source_url": "https://ourworldindata.org/x", "publisher": "OWID",
+            "license": "CC BY 4.0", "retrieved_at": "2026-06-14T00:00:00Z",
+        })
+    stats = None
+    if r is not None:
+        stats = {"relationship": "correlation", "pearson_r": r, "n": 90,
+                 "source_dataset_id": "joined", "value_columns": ["x", "y"],
+                 "robustness": "drop-extreme ok"}
+    vis = {"id": "v1", "dataset_id": datasets[0]["id"], "caption": caption,
+           "vega_lite": {"mark": "point",
+                         "encoding": {"x": {"field": "x"}, "y": {"field": "y"}}}}
+    if stats:
+        vis["stats"] = stats
+    return {
+        "slug": "t", "title": title, "dek": dek, "finding": finding,
+        "expectation": expectation, "topic_tags": ["t"],
+        "status": "draft", "published_at": None,
+        "datasets": datasets, "visuals": [vis],
+        "articles": ([{"title": "Peg", "url": "https://example.org/a",
+                       "publisher": "Reuters", "published_at": "2026-06-10T00:00:00Z"}]
+                     if with_article else []),
+    }
+
+
+def _checks(findings):
+    return {f.check for f in findings}
+
+
+def _by_check(findings, check):
+    return [f for f in findings if f.check == check]
+
+
+# ---------------------------------------------------------------------------
+# Check 1: overclaim on a weak r.
+# ---------------------------------------------------------------------------
+
+class TestOverclaimWeakR(unittest.TestCase):
+    def test_real_vanished_r017_case_is_flagged(self):
+        # The exact live-run failure: a cross-section r=0.17 framed as "vanished".
+        b = _bundle(
+            finding="The expected tie between oil intensity and growth has vanished.",
+            dek="Across 90 economies the link has collapsed.",
+            r=0.17,
+            caption="Oil intensity vs growth across 90 economies (Pearson r = 0.17, n = 90).",
+        )
+        findings = critique.run_critique_checks(b)
+        oc = _by_check(findings, "overclaim-weak-r")
+        self.assertTrue(oc, msg="r=0.17 + 'vanished'/'collapsed' must flag overclaim")
+        wheres = {f.where for f in oc}
+        self.assertIn("finding", wheres)
+        self.assertIn("dek", wheres)
+        # It is a warning (promotable), not an advisory.
+        self.assertTrue(all(f.severity == "warn" for f in oc))
+
+    def test_strong_honest_story_not_flagged(self):
+        # r=0.87 + "tracks closely" is HONEST — must not flag overclaim.
+        b = _bundle(
+            finding="Heat days and home air conditioning track closely.",
+            dek="Across 51 states the two move together.",
+            r=0.87,
+            caption="Added 90F-plus days vs AC share (Pearson r = 0.87, n = 51).",
+        )
+        findings = critique.run_critique_checks(b)
+        self.assertNotIn("overclaim-weak-r", _checks(findings),
+                         msg=[repr(f) for f in findings])
+
+    def test_strong_language_with_no_r_anywhere_is_flagged(self):
+        b = _bundle(finding="Inequality and turnout move in lockstep.", r=None,
+                    caption="Two series shown together.")
+        self.assertIn("overclaim-weak-r", _checks(critique.run_critique_checks(b)))
+
+    def test_no_relationship_claim_honest_on_weak_r_not_flagged(self):
+        # "no link" is HONEST when r is weak — not an overclaim.
+        b = _bundle(finding="There is no link between the two.", r=0.05,
+                    caption="x vs y (r = 0.05, n = 90).")
+        self.assertNotIn("overclaim-weak-r", _checks(critique.run_critique_checks(b)))
+
+    def test_top_level_claim_backed_by_caption_r_not_flagged(self):
+        # dek says "tracks" with no stats badge, but a caption states r=0.9 -> honest.
+        b = _bundle(dek="The two metrics track each other.", r=None,
+                    caption="x vs y (Pearson r = 0.90, n = 40).")
+        self.assertNotIn("overclaim-weak-r", _checks(critique.run_critique_checks(b)))
+
+
+# ---------------------------------------------------------------------------
+# Check 2: textbook / known pattern.
+# ---------------------------------------------------------------------------
+
+class TestTextbookPattern(unittest.TestCase):
+    def test_meat_longevity_flagged(self):
+        b = _bundle(
+            title="Countries that eat more meat live longer",
+            finding="Higher meat consumption is associated with higher life expectancy.",
+            r=0.67,
+        )
+        findings = critique.run_critique_checks(b)
+        self.assertIn("textbook-pattern", _checks(findings))
+
+    def test_richer_emits_more_named_chestnut_flagged(self):
+        b = _bundle(finding="Richer countries emit more CO2 per year.", r=0.8)
+        self.assertIn("textbook-pattern", _checks(critique.run_critique_checks(b)))
+
+    def test_unrelated_pair_not_flagged_as_textbook(self):
+        b = _bundle(finding="Coffee imports and chess ratings move together.", r=0.5)
+        self.assertNotIn("textbook-pattern", _checks(critique.run_critique_checks(b)))
+
+
+# ---------------------------------------------------------------------------
+# Check 3: circularity / tautology.
+# ---------------------------------------------------------------------------
+
+class TestCircularity(unittest.TestCase):
+    def test_producer_intensive_tautology_flagged(self):
+        b = _bundle(
+            finding="The most oil-intensive economies are the big oil producers.",
+            r=0.5,
+        )
+        c = _by_check(critique.run_critique_checks(b), "circularity-candidate")
+        self.assertTrue(c)
+        self.assertEqual(c[0].severity, "advisory")  # candidate, not a hard block
+
+    def test_non_circular_finding_not_flagged(self):
+        b = _bundle(finding="Solar share and wholesale prices move together.", r=0.5)
+        self.assertNotIn("circularity-candidate", _checks(critique.run_critique_checks(b)))
+
+
+# ---------------------------------------------------------------------------
+# Check 4: low-synthesis single-series.
+# ---------------------------------------------------------------------------
+
+class TestLowSynthesis(unittest.TestCase):
+    def test_single_dataset_no_join_flagged(self):
+        b = _bundle(finding="The rate fell 62 percent.", n_datasets=1, derived=False, r=None)
+        findings = critique.run_critique_checks(b)
+        self.assertIn("low-synthesis", _checks(findings))
+        self.assertEqual(_by_check(findings, "low-synthesis")[0].severity, "advisory")
+
+    def test_derived_join_not_flagged(self):
+        b = _bundle(finding="x and y relate.", derived=True, n_datasets=3, r=0.5)
+        self.assertNotIn("low-synthesis", _checks(critique.run_critique_checks(b)))
+
+
+# ---------------------------------------------------------------------------
+# Check 5: evergreen without a peg.
+# ---------------------------------------------------------------------------
+
+class TestEvergreenNoPeg(unittest.TestCase):
+    def test_no_articles_flagged(self):
+        b = _bundle(finding="x and y relate.", r=0.5, with_article=False)
+        self.assertIn("evergreen-no-peg", _checks(critique.run_critique_checks(b)))
+
+    def test_with_article_not_flagged(self):
+        b = _bundle(finding="x and y relate.", r=0.5, with_article=True)
+        self.assertNotIn("evergreen-no-peg", _checks(critique.run_critique_checks(b)))
+
+
+# ---------------------------------------------------------------------------
+# CLI exit-code discipline.
+# ---------------------------------------------------------------------------
+
+class TestCLI(unittest.TestCase):
+    def _run(self, bundle, *flags):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump(bundle, f)
+            path = f.name
+        try:
+            return subprocess.run(
+                [sys.executable, os.path.join(_AGENT_DIR, "critique.py"), *flags, path],
+                capture_output=True, text=True,
+            )
+        finally:
+            os.unlink(path)
+
+    def test_warnings_exit_zero_without_strict(self):
+        # The oil case warns but must NOT block by default (the critic guides).
+        b = _bundle(finding="The link has vanished.", r=0.17,
+                    caption="x vs y (r = 0.17, n = 90).")
+        proc = self._run(b)
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout)
+
+    def test_warnings_exit_nonzero_under_strict(self):
+        b = _bundle(finding="The link has vanished.", r=0.17,
+                    caption="x vs y (r = 0.17, n = 90).")
+        proc = self._run(b, "--strict")
+        self.assertEqual(proc.returncode, 1, msg=proc.stdout)
+
+    def test_advisory_only_exits_zero_even_strict(self):
+        # A single-dataset story trips only the advisory low-synthesis -> never fatal.
+        b = _bundle(finding="The rate fell 62 percent.", n_datasets=1, derived=False,
+                    r=None, with_article=True)
+        # remove the strong-language so only advisory fires
+        proc = self._run(b, "--strict")
+        self.assertEqual(proc.returncode, 0, msg=proc.stdout)
+
+    def test_json_mode_emits_findings_array(self):
+        b = _bundle(finding="The link has vanished.", r=0.17)
+        proc = self._run(b, "--json")
+        payload = json.loads(proc.stdout)
+        self.assertIn("findings", payload)
+        self.assertTrue(any(f["check"] == "overclaim-weak-r" for f in payload["findings"]))
+
+
+# ---------------------------------------------------------------------------
+# The four shipped examples must not false-alarm (no warn/fatal; advisories OK).
+# ---------------------------------------------------------------------------
+
+class TestExamplesNoFalseAlarm(unittest.TestCase):
+    def test_examples_have_no_warn_or_fatal(self):
+        for name in EXAMPLE_FILES:
+            with self.subTest(example=name):
+                with open(os.path.join(EXAMPLES_DIR, name), encoding="utf-8") as fh:
+                    bundle = json.load(fh)
+                findings = critique.run_critique_checks(bundle)
+                bad = [f for f in findings if f.severity in ("warn", "fatal")]
+                self.assertEqual(
+                    bad, [],
+                    msg=f"{name} false-alarmed: {[repr(f) for f in bad]}",
+                )
+
+    def test_examples_cli_exit_zero_even_strict(self):
+        for name in EXAMPLE_FILES:
+            with self.subTest(example=name):
+                path = os.path.join(EXAMPLES_DIR, name)
+                proc = subprocess.run(
+                    [sys.executable, os.path.join(_AGENT_DIR, "critique.py"), "--strict", path],
+                    capture_output=True, text=True,
+                )
+                self.assertEqual(proc.returncode, 0, msg=f"{name}:\n{proc.stdout}")
+
+
+if __name__ == "__main__":
+    unittest.main()
