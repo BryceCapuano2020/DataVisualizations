@@ -217,16 +217,14 @@ reasonable prior?"* Generate **3–5 candidate angles** this way (each tied to a
 theme, not invented from memory).
 
 **Early move — sweep for findings that SURVIVE the wealth confound (`catalog/screen.py`).**
-The hardest part of this pipeline is finding a non-obvious relationship that *isn't* just GDP
-in disguise. Don't hand-test pairs one at a time: run
+Don't hand-test pairs one at a time to find a relationship that *isn't* just GDP in disguise:
 ```
 python3 catalog/screen.py --control gdp-per-capita [--year auto] [--top K]
 ```
-It sweeps EVERY pair of catalog series, holds the wealth/development control constant, and
-ranks the relationships whose honest partial **survives** (raw |r|≥0.3 that stays meaningful
-after the control) above the confounds that collapse to ~0. The survivors are your niche,
-non-confound candidates — use them to seed or sharpen the angles you tie to a Stage-1 theme.
-(The collapsing pairs are the textbook traps to avoid.)
+It sweeps every catalog pair, holds the wealth/development control constant, and ranks the
+ones whose partial **survives** (raw |r|≥0.3, still meaningful after the control) above the
+confounds that collapse to ~0. Survivors are your niche candidates; the collapsers are the
+textbook traps to avoid.
 
 For each candidate, write down — explicitly — the **surprise test**:
 the one-sentence **Expectation** and the one-sentence **Finding** that overturns it. Then
@@ -326,16 +324,13 @@ the surviving candidates by composite order rather than forcing a gate-failed on
 `stats` (r, n, drop-extreme, log) — you will put these in the `stats` badge and the caption.
 Carry each entry's provenance through unchanged.
 
-**For a single-year cross-section scatter, get the SHIPPED stat from `join.py --year YYYY`.**
-A plain `join.py` pools all years, so its r is computed over a panel — but a one-year scatter
-ships only that year's rows, and its badge MUST match what the integrity gate recomputes from
-those rows. Use the single-year cross-section mode:
+**For a single-year cross-section scatter, take the badge stat from `join.py --year YYYY`,
+not the pooled default.** Plain `join.py` pools all years; a one-year scatter ships only that
+year's rows, and its badge must equal the integrity recompute over them:
 ```
 python3 catalog/join.py <id_a> <id_b> --year 2018
 ```
-It joins on the non-year entity key for exactly that year and computes Pearson over exactly
-those rows, so the shipped scatter's `pearson_r`/`n` badge equals the Stage-6 recompute. Take
-the badge number from this `--year` run, not from the pooled default.
+joins on the entity key for that year alone, so `pearson_r`/`n` match the Stage-6 recompute.
 
 **Synthesis primitives (`catalog/derive.py`) — go beyond a single pairwise r.** `join.py`
 answers "do A and B move together?"; `derive.py` is the next analytic layer, and it is where
@@ -348,14 +343,12 @@ integrity gate recomputes identical numbers.
   BOTH series and prints `raw r` vs `partial r`. A high raw r that collapses to ~0 *is* the
   confound; a raw r that survives *is* a genuinely novel finding. This is how you turn the
   disqualified ecological-fallacy chestnut into a publishable result. **Trust
-  `headline_partial_r`, not the raw linear partial.** For a right-skewed positive control
-  (GDP, population) it ALSO computes a LOG-control partial and reports the honest
-  `headline_partial_r`; when the linear and log partials disagree, the log number is the
-  truth (the linear partial leaves wealth variance in the residuals). **And heed the
-  POOLED-panel warning:** if it warns that the `[iso3, year]` join double-counts entities
-  across years, that n/r is autocorrelation-inflated — do NOT believe a partial computed on a
-  pooled panel; restrict to a single cross-section (a Stage-4 `join.py --year`) before
-  trusting it. Example, real catalog data — note the honest number *collapses*:
+  `headline_partial_r`, not the raw linear partial:** for a right-skewed positive control (GDP,
+  population) it also computes a LOG-control partial, and when the two disagree the log number
+  is the truth (linear leaves wealth variance in the residuals). **Heed the POOLED-panel
+  warning** too — if it flags that a `[iso3, year]` join double-counts entities across years,
+  that n/r is autocorrelation-inflated; restrict to a single cross-section (`join.py --year`)
+  before trusting the partial. Example, real catalog data — the honest number *collapses*:
   ```
   $ python3 catalog/derive.py residualize life-expectancy meat-consumption gdp-per-capita
     raw   r(predictor, outcome):           +0.6872
@@ -393,17 +386,15 @@ integrity gate recomputes identical numbers.
 
 Construct the Story bundle conforming to `schema/story.schema.json`.
 
-**Prefer `agent/build_bundle.py` (`BundleBuilder`) over hand-writing the JSON.** Hand-typing
-the bundle is where the Stage-6 validators keep failing: a rounded value trips row-provenance,
-or a hand-typed `stats.value_columns`/`source_dataset_id`/`n`/`pearson_r` drifts from the rows
-actually shipped. `BundleBuilder` removes the transcription — `add_catalog_dataset(id, year=)`
-and `add_derived_join(...)` pull catalog rows VERBATIM (no rounding), and
-`add_scatter(..., stats_from=(a,b))` COMPUTES the stats and auto-fills provenance (n,
-pearson_r, value_columns, source_dataset_id) from those exact rows. A bundle it produces passes
-`submit.py --dry-run --strict` + integrity + `render_lint --strict` on the FIRST try, because no
-load-bearing number is typed by hand. **Read its module docstring for the exact API**
-(`python3 -c "import agent.build_bundle, inspect; print(agent.build_bundle.__doc__)"`); use
-`add_visual(...)` as the escape hatch for any mark it doesn't have a helper for.
+**Prefer `agent/build_bundle.py` (`BundleBuilder`) over hand-writing the JSON** — hand-typing
+is where the Stage-6 validators keep failing (a rounded value trips row-provenance; a typed
+`stats` field drifts from the shipped rows). `add_catalog_dataset(id, year=)` and
+`add_derived_join(...)` pull rows VERBATIM, and `add_scatter(..., stats_from=(a,b))` computes
+the stats and auto-fills provenance (n, pearson_r, value_columns, source_dataset_id) from those
+exact rows — so it passes `submit --dry-run --strict` + integrity + `render_lint --strict` on
+the first try. Read the module docstring for the API
+(`python3 -c "import agent.build_bundle; print(agent.build_bundle.__doc__)"`); `add_visual(...)`
+is the escape hatch for any mark without a helper.
 
 **Core fields**
 - `slug`: lowercase, hyphen-separated, URL-safe, new.
@@ -524,15 +515,14 @@ values are looked up onto it. Include a **join-key column that matches the geome
   `id`/`properties.name`, join your rows to it, and **log how many matched** in the
   `methodology_note`. Validation cannot catch a blank map — coverage is yours to verify. The
   `*-110m` world geometry legitimately omits micro-states; major countries dropping is a bug.
-- **Run `catalog/mapcheck.py` BEFORE committing to any choropleth.** It is the structural
-  guard against the classic ISO-alpha3-vs-M49 (and unpadded-FIPS) blank-map mismatch:
+- **Run `catalog/mapcheck.py` BEFORE committing to any choropleth** — the structural guard
+  against the classic ISO-alpha3-vs-M49 (and unpadded-FIPS) blank-map mismatch:
   ```
   python3 catalog/mapcheck.py <dataset_id> --geo world|us-states|us-counties [--year YYYY]
   ```
-  It checks your dataset's region keys against the actual map geometry (M49 for world, FIPS
-  for US), reports coverage, and flags the keys that won't match. If it shows a low/zero match
-  (e.g. you keyed on `iso3` for a world map instead of `m49`), fix the join key before you
-  build the beat — do not ship a map mapcheck can't cover.
+  It checks your region keys against the real map geometry (M49 for world, FIPS for US) and
+  reports coverage. A low/zero match (e.g. you keyed `iso3` for a world map instead of `m49`)
+  means fix the join key before building the beat — don't ship a map it can't cover.
 - In the visual, set top-level `data` to the geometry and `lookup` your values:
   ```json
   {
@@ -622,13 +612,11 @@ screenshot — so you don't author a spec that renders badly. It catches:
 Warnings (the strong tells) **block under `--strict`**; advisories are coaching. **Do not
 submit unless this exits 0** — fix the named visual and re-run.
 
-**Then look at the rendered charts — one at a time.** `submit.py` and `render_lint.py` are
-static; they don't prove a chart actually *draws*. `scripts/verify-ui.mjs` now writes a
-**per-visual screenshot (`verification/visual-*.png`) for EACH chart**, not just whole-page
-shots — so scrutinize each beat individually: Read every `verification/visual-*.png` and
-confirm the chart plots real data (not blank), the surprise is legible, annotations land on
-real coordinates, and any choropleth is filled (not the blank-map mismatch). Fix the named
-visual and re-render before proceeding.
+**Then look at the rendered charts — one at a time.** The static checks don't prove a chart
+*draws*. `scripts/verify-ui.mjs` now writes a per-visual screenshot
+(`verification/visual-*.png`) for EACH chart — Read every one and confirm it plots real data
+(not blank), the surprise is legible, annotations land on real coordinates, and any choropleth
+is filled. Fix the named visual and re-render before proceeding.
 
 ### Stage 6.5 — Red-team the surprise (be your own hostile editor)
 
