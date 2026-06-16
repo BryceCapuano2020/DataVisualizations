@@ -103,3 +103,14 @@ decision: note
 reason: On collinear observational data no single coefficient is separately interpretable, so picking one as THE driver is arbitrary and dishonest — the model literally cannot tell the predictors apart.
 lesson: On collinear observational data, do NOT crown a single "driver". When the multivariate model shows high VIF (multi_regress/screen.py flag >5 moderate, >10 severe), a single predictor's beta is not separately interpretable — headlining it is a synthesis/honesty failure, not a finding. Reframe to the STRUCTURE of the population instead: a typology (the population falls into N distinct profiles — screen.py --typology / build_bundle.add_typology, ships a cluster data column, no stats badge) or who-defies-the-model (rank the entities that most break the certified joint fit by |residual_z| — screen.py --defiers / build_bundle.add_residual_plot, ships the certified model badge + an actual-vs-predicted defiers scatter). The single-driver framing is allowed ONLY when predictors are NOT collinear (low VIF). Trust the integrity gate's recompute of the residual columns / cluster partition; never hand-edit predicted/residual/residual_z or the cluster label.
 ```
+
+### LESSON 2026-06-16-note-001
+
+```taste
+date: 2026-06-16
+slug: -
+topic: timeliness is a weighted bonus, not a gate (supersedes seed-001)
+decision: note
+reason: An 11/12-composite, novel, structure-first evergreen finding was forced to fake a news peg to satisfy the timeliness mandate. Timeliness should strengthen a pick, not gate it.
+lesson: Timeliness is a weighted BONUS, not a gate. A live news peg strengthens a pick but its absence never disqualifies a strong finding; what kills an evergreen story is low NOVELTY (a textbook/ecological-fallacy chestnut — the Novelty gate's job), not the lack of a peg. NEVER bolt a thin or fake timeliness peg onto an otherwise-strong, novel, deep finding — especially a structure-first one (defiers/typology, Synthesis 3): a pick that clears the evergreen floor (composite >= 9, Novelty >= 2, Synthesis >= 2) on structural depth is fully publishable with no headline. Keep starting every run from the Stage-1 news harvest for OBSERVATION / anti-confirmation (that is still binding) — only the SCORING weight of timeliness changes. Supersedes seed-001-news-cycle-relevance's 'timeliness is mandatory' framing; the real intent of that reject (kill evergreen TEXTBOOK patterns) is preserved by the Novelty gate.
+```

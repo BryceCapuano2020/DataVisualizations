@@ -259,6 +259,42 @@ class TestStructureStoriesCleanElsewhere(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# Check 5 refinement: a strong structure-first core is exempt from the
+# evergreen-no-peg advisory (timeliness is a weighted bonus, not a gate — the
+# structural depth IS the evergreen-floor justification).
+# ---------------------------------------------------------------------------
+
+class TestEvergreenStructureExempt(unittest.TestCase):
+    def test_defiers_bundle_without_peg_not_flagged(self):
+        # A defiers/residuals story with NO articles: the depth clears the floor; no peg needed.
+        b = _regression_bundle(
+            finding="These five countries defy the model that fits everyone else.",
+            predictors=[{"name": "fat", "beta_std": 0.8, "vif": 15.0},
+                        {"name": "carb", "beta_std": -0.5, "vif": 14.0}],
+            residual_dataset=True,
+            with_article=False,
+        )
+        self.assertNotIn("evergreen-no-peg", _checks(critique.run_critique_checks(b)),
+                         msg=[repr(f) for f in critique.run_critique_checks(b)])
+
+    def test_typology_bundle_without_peg_not_flagged(self):
+        b = _typology_bundle()
+        b["articles"] = []  # strip the peg — a typology stands on its structural depth.
+        self.assertNotIn("evergreen-no-peg", _checks(critique.run_critique_checks(b)),
+                         msg=[repr(f) for f in critique.run_critique_checks(b)])
+
+    def test_thin_single_series_without_peg_still_flagged(self):
+        # No structural core (no residual cols, no cluster column) + no peg -> still flagged.
+        b = _regression_bundle(
+            finding="Fat intake relates to life expectancy.",
+            predictors=[{"name": "fat", "beta_std": 0.4, "vif": 2.0}],
+            residual_dataset=False,
+            with_article=False,
+        )
+        self.assertIn("evergreen-no-peg", _checks(critique.run_critique_checks(b)))
+
+
+# ---------------------------------------------------------------------------
 # CLI exit-code discipline for the new check.
 # ---------------------------------------------------------------------------
 

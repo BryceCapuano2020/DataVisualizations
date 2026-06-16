@@ -45,9 +45,10 @@ regardless of `r`:
   kidney-stone treatments, batting-average reversals) presented as if novel.
 - Anything whose punchline you could have written from memory **before** fetching the data.
 
-### 2. Timeliness — weighted, not optional
+### 2. Timeliness — a weighted BONUS
 Is there a **live news peg in roughly the last 7 days** that makes a reader ask this question
-*now*? This axis carries real weight; it is no longer a demoted bonus.
+*now*? This axis adds composite weight when present — but it is a **bonus, not a gate**: its
+absence never disqualifies a strong finding.
 
 | Score | Meaning |
 |---|---|
@@ -56,8 +57,12 @@ Is there a **live news peg in roughly the last 7 days** that makes a reader ask 
 | 2 | A relevant story ran in the **last ~30 days**. |
 | 3 | A specific event/report/release in the **last ~7 days** makes the question live right now. |
 
-A score of 0 is not an automatic kill, but a 0-timeliness candidate must clear a higher composite
-bar (see Stage 3) — evergreen wins only when it is genuinely novel and deep.
+A score of 0 is **not** a kill and is **not** a license — or a demand — to invent a peg. What
+kills an evergreen story is low **Novelty** (the textbook / ecological-fallacy chestnut — that is
+the Novelty gate's job), not the mere lack of a headline. A genuinely novel, deep finding with
+Timeliness 0 is fully publishable; never bolt a thin or fake peg onto it to manufacture weight it
+does not need. The bonus rewards a peg that is honestly there; it never penalizes its honest
+absence.
 
 ### 3. Non-circularity / non-tautology — gated
 Is the finding **true by construction** or **confounded by definition** — i.e. the two variables
@@ -115,7 +120,10 @@ depth, then higher Timeliness.
 **Evergreen floor.** If the chosen candidate scored **Timeliness == 0**, it must reach **composite
 ≥ 9** with **Novelty ≥ 2** and **Synthesis-depth ≥ 2** — i.e. a no-news-peg story is only worth a
 run when it is strongly novel and genuinely synthetic. Otherwise prefer a timelier candidate or go
-back and generate more.
+back and generate more. The floor is about **depth, not news**: a **structure-first finding
+(defiers or a typology, Synthesis 3) that clears it needs NO peg — do not invent one.** Clearing
+the floor on structural depth is the whole justification; a manufactured headline adds nothing and
+violates the no-fake-peg rule above.
 
 `r` (and `n`, robustness) are **inputs to Stages 4/6 integrity**, not selection axes. A finding can
 have r=0.67 and still be disqualified here; a finding with a modest r can win if it is novel,
@@ -136,7 +144,9 @@ score you maximize in Stage 3.**
 | Synthesis depth | 1 | A single famous cross-section displayed; no confounder controlled. |
 | **Composite** | **3 / 12** | — |
 
-**Verdict: DISQUALIFIED.** Novelty == 0 trips the hard gate; high `r` does not rescue it. The fix is
+**Verdict: DISQUALIFIED.** It is **Novelty == 0 (textbook)** that trips the hard gate — *not* its
+Timeliness 0. Evergreen is not a reject; a novel, deep evergreen finding clears the floor with no
+peg. High `r` does not rescue this one because the pattern is a known chestnut. The fix is
 not a different chart of the same pair — it is a different *question*: either control for the
 confounder (does the meat↔longevity tie survive after partialling out GDP per capita? If it
 vanishes, *that* — "the link is entirely wealth" — is the novel, deep finding), or pick a pair where

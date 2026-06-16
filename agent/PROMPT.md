@@ -224,7 +224,9 @@ from past publishes, rejections, and corrections. It is the *compounding* layer 
 *general* rubric in `agent/scoring.md`: the rubric says what makes any candidate good; taste
 memory says what THIS owner has specifically said yes and no to, so you do not re-learn it from
 scratch every run. **Every lesson there is binding** — carry it into Stage 2 scoring and Stage 3
-selection (e.g. the seeded lessons demand a live news peg, ban searching-to-confirm, prefer
+selection (e.g. the seeded lessons prefer a live news peg when one is honestly there — but a
+strong structural evergreen finding stands on its own, so a peg is never to be invented (see the
+superseding taste lesson on timeliness as a bonus, not a gate) — ban searching-to-confirm, prefer
 synthesis over display, forbid overclaiming on a weak r, and reject true-by-construction
 findings). A `TODO: distill lesson` entry is a raw signal, not yet a rule. If a candidate shape
 matches a recorded *reject*, drop or reframe it before it ever reaches scoring.
@@ -335,10 +337,12 @@ sketch:
   still guess wrong? A **known/textbook pattern scores 0** and is disqualified — ecological-
   fallacy "X correlates with longevity because both track wealth", "richer countries emit
   more", stock Simpson's-paradox chestnuts. A high `r` does **not** rescue a 0 here.
-- **Timeliness** (0–3, **weighted, not optional**) — a live news peg in the last ~7 days
-  scores 3; pure evergreen scores 0. Score it off the **Stage 1 harvest**: a candidate whose
-  theme appears in today's `news.py` output with a publish date inside ~7 days is a 3. This
-  axis carries real weight now.
+- **Timeliness** (0–3, **a weighted bonus**) — a live news peg in the last ~7 days scores 3;
+  pure evergreen scores 0. Score it off the **Stage 1 harvest**: a candidate whose theme
+  appears in today's `news.py` output with a publish date inside ~7 days is a 3. A peg
+  *present* adds composite weight; its honest *absence* never subtracts — this axis is a bonus,
+  not a gate, so a 0 here never disqualifies a strong finding and is never a reason to invent a
+  peg.
 - **Non-circularity / non-tautology** (0–3, **gated**) — true-by-construction or confounded-
   by-definition findings ("oil-producing economies are oil-intensive") score 0 and are
   disqualified.
@@ -363,7 +367,7 @@ Novelty) in `agent/scoring.md` — recognize that trap and do not pick it.
 in `agent/TASTE.md` (read in Stage 1) are this owner's specific calls and override your default
 instinct where they apply. Concretely: a candidate that matches a recorded *reject* shape is
 discarded here, not scored up; a lesson that weights an axis for this owner (e.g. "Timeliness is
-mandatory", "prefer synthesis over display") tightens how you score that axis. If your top
+a weighted bonus, not a gate", "prefer synthesis over display") tightens how you score that axis. If your top
 candidate would violate a recorded lesson, generate another rather than rationalize past it.
 
 The Stage 1 harvest already gives you the timeliness pegs, so you should rarely need open
@@ -384,7 +388,10 @@ Selection is now **by the rubric scores from Stage 2**, not by a single feel or 
    higher Synthesis depth, then higher Timeliness.
 3. **Evergreen floor.** If your top survivor scored **Timeliness == 0**, it must reach
    **composite ≥ 9 with Novelty ≥ 2 and Synthesis-depth ≥ 2** to be worth a run; otherwise
-   prefer a timelier candidate or generate more (Stage 2).
+   prefer a timelier candidate or generate more (Stage 2). A **structure-first finding
+   (defiers / typology, Synthesis 3) that clears this floor needs no peg** — the structural
+   depth is the justification. **Never bolt on a thin or fake timeliness peg** to lift an
+   otherwise-strong, novel, deep finding; the floor is about depth, not news.
 4. **Then confirm it is buildable:**
    - **Fetchable today** — catalog entry materialises, or the seed URL responds.
    - **Sustains at least a 5-beat arc**, not a thin one.
@@ -858,7 +865,9 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
       composite** in Stage 3. It **passed both hard gates** — Novelty > 0 (not a textbook /
       ecological-fallacy / Simpson's chestnut) AND Non-circularity > 0 (not true-by-
       construction) — and a high `r` was not used to excuse a gate failure. If Timeliness == 0
-      it cleared the evergreen floor (composite ≥ 9, Novelty ≥ 2, Synthesis-depth ≥ 2).
+      it cleared the evergreen floor (composite ≥ 9, Novelty ≥ 2, Synthesis-depth ≥ 2) on depth
+      alone — **no thin or fake peg was bolted on**, and a structure-first pick (defiers /
+      typology) is exempt from needing a peg at all.
 - [ ] The finding **survived the Stage 6.5 red-team**: `python3 agent/critique.py --strict
       bundle.json` exited 0 (no overclaim-on-a-weak-r, no textbook pattern), AND you ran the
       hostile-editor pass on every `scoring.md` axis and revised until the finding could not be

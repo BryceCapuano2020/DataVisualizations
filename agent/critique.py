@@ -393,6 +393,22 @@ def _bundle_has_residual_dataset(bundle):
     )
 
 
+def _bundle_has_typology(bundle):
+    """True if any DERIVED dataset declares a `cluster` label column — the signature
+    add_typology ships for a structure-first typology story ('the population falls into N
+    profiles'). Mirrors _bundle_has_residual_dataset but keys on the cluster label that
+    distinguishes a typology from an ordinary join."""
+    for ds in _datasets(bundle):
+        if not isinstance(ds, dict) or not ds.get("derived_from"):
+            continue
+        cols = {col.get("name", "").lower() for col in
+                (ds.get("columns") if isinstance(ds.get("columns"), list) else [])
+                if isinstance(col, dict)}
+        if "cluster" in cols:
+            return True
+    return False
+
+
 def _matches_any(text, patterns):
     """First phrase whose word-boundary pattern matches `text`, or None."""
     if not isinstance(text, str):
@@ -662,6 +678,14 @@ def _check_low_synthesis(bundle, findings):
 # proxy for a timeliness peg (the prompt routes a harvested headline into an article).
 # No articles + no derived synthesis = an evergreen story with neither a peg nor depth,
 # which scoring.md's evergreen floor says is not worth a run.
+#
+# EXEMPT — the rebalanced evergreen floor (scoring.md axis 2 + Evergreen floor) makes
+# timeliness a weighted BONUS, not a gate: a structure-first finding that clears the floor on
+# DEPTH needs no peg, and bolting on a fake one is forbidden. So when the bundle ships a
+# strong structural core — a defiers/residuals story (residual dataset + defier language) OR a
+# typology (a derived `cluster` dataset) — the structural depth IS the evergreen-floor
+# justification; we return early without the advisory. The advisory still fires for the
+# genuinely thin no-peg case (a single famous series with no structural synthesis).
 # ---------------------------------------------------------------------------
 
 def _check_evergreen_no_peg(bundle, findings):
@@ -669,8 +693,14 @@ def _check_evergreen_no_peg(bundle, findings):
     real_articles = [a for a in articles if isinstance(a, dict) and _nonempty_str(a.get("url"))]
     if real_articles:
         return  # has at least one article peg — timeliness evidence present.
-    # No peg. scoring.md's evergreen floor requires high Novelty + Synthesis to justify a
-    # no-peg run; flag so the agent confirms the depth is really there.
+    # No peg — but a strong structure-first core clears the (depth-not-news) evergreen floor on
+    # its own, so it is exempt: a defiers/residuals story or a typology needs no headline.
+    if _bundle_has_typology(bundle):
+        return
+    if _finding_has_defier_language(bundle) and _bundle_has_residual_dataset(bundle):
+        return
+    # No peg and no structural depth. scoring.md's evergreen floor requires high Novelty +
+    # Synthesis to justify a no-peg run; flag so the agent confirms the depth is really there.
     findings.append(Finding(
         "evergreen-no-peg", SEVERITY["evergreen-no-peg"],
         "no `articles` entry, so the bundle carries no visible timeliness peg (Timeliness "
