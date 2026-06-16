@@ -757,6 +757,106 @@ def regress_from_rows(rows, outcome_field, predictor_specs):
     }
 
 
+def residuals_from_rows(rows, outcome_field, predictor_specs):
+    """RESIDUALS-AS-SUBJECT core: fit the SAME OLS regress_from_rows fits, then return
+    each row's model residual so a story can headline "which entities defy the joint
+    model" instead of one coefficient. The signed residual is the outcome an entity has
+    over (or under) what its predictors jointly explain; the largest |residual_z| rows
+    are the ones the model misses hardest — the real subject of a "who breaks the rule"
+    story.
+
+    `rows` is the list of already-joined dicts, `outcome_field` the dependent column, and
+    `predictor_specs` an ordered list of [(field, transform), ...] (transform "raw" or
+    "log"), IDENTICAL in meaning to regress_from_rows. The model itself is obtained by
+    calling regress_from_rows internally (the model sub-dict is its return verbatim) so
+    the betas the residuals are built on can never drift from the certified model.
+
+    Returns, aligned to the input `rows` order::
+
+        {
+          "model": <regress_from_rows(rows, outcome_field, predictor_specs) result>,
+          "residuals": [
+            {"predicted": float, "residual": float, "residual_z": float},
+            ...   # one entry per input row, same order
+          ],
+        }
+
+    or None under the SAME guards regress_from_rows uses (underdetermined n <= k+1,
+    singular design, or log of a non-positive value), so model and residuals appear or
+    vanish together.
+
+    DETERMINISM CONTRACT (the integrity gate recomputes these THIS exact way from the
+    shipped (rows, outcome_field, predictor_specs) — keep it byte-reproducible):
+      * the design is rebuilt from the per-predictor transform: "log" applies natural
+        log (math.log) to the RAW value in `rows`, "raw" uses the value as-is — the same
+        construction regress_from_rows uses to fit;
+      * predicted[i] = coef[0] + Σ_j coef[j+1] · (transformed predictor j at row i),
+        where coef comes from _ols_multi on that design (coef[0] = intercept, coef[j+1] =
+        slope on transformed predictor j, in predictor_specs order);
+      * residual[i] = actual_outcome[i] − predicted[i];
+      * residual_z[i] = residual[i] / population sd(residuals), where population sd
+        divides by n (matching _zscore / _pearson moment conventions); if the residual
+        sd is 0 (e.g. a perfect fit), residual_z is 0.0 for every row;
+      * nothing is rounded here — full float precision is kept so the recompute matches
+        bit-for-bit; callers round for display.
+    """
+    f_preds = [f for f, _t in predictor_specs]
+    transforms = {f: t for f, t in predictor_specs}
+
+    # Fit the certified model first; reuse its result verbatim as the "model" sub-dict so
+    # the residuals are built on the EXACT betas regress_from_rows reports (no drift).
+    model = regress_from_rows(rows, outcome_field, predictor_specs)
+    if model is None:
+        return None  # underdetermined / singular / log-of-nonpositive — same guards.
+
+    n = len(rows)
+
+    # Rebuild the SAME design regress_from_rows fit on. The model guard above already
+    # proved these conversions succeed (numeric columns, positive logs), so they cannot
+    # raise here; we mirror the construction rather than trust that as a shortcut.
+    try:
+        outcome = [float(r[outcome_field]) for r in rows]
+        pred_cols_raw = {f: [float(r[f]) for r in rows] for f in f_preds}
+    except (KeyError, TypeError, ValueError):  # pragma: no cover - guarded by model
+        return None
+    pred_cols = {}
+    for f in f_preds:
+        col = pred_cols_raw[f]
+        if transforms.get(f) == "log":
+            pred_cols[f] = [math.log(v) for v in col]
+        else:
+            pred_cols[f] = list(col)
+
+    X_rows = [[pred_cols[f][i] for f in f_preds] for i in range(n)]
+    fit = _ols_multi(X_rows, outcome)
+    if fit is None:  # pragma: no cover - regress_from_rows already proved it fits
+        return None
+    coef = fit["coef"]  # coef[0] = intercept, coef[j+1] = slope on transformed pred j.
+
+    # Per-row predicted + signed residual (full precision, no rounding).
+    predicted = [coef[0] + sum(coef[j + 1] * pred_cols[f][i]
+                               for j, f in enumerate(f_preds))
+                 for i in range(n)]
+    residual = [outcome[i] - predicted[i] for i in range(n)]
+
+    # Standardize by POPULATION sd (÷n) — matches _zscore's convention. Degenerate
+    # (perfect-fit / zero-variance) residuals standardize to all-zeros.
+    mr = sum(residual) / n
+    var = sum((e - mr) ** 2 for e in residual) / n
+    sd = math.sqrt(var)
+    if sd == 0:
+        residual_z = [0.0] * n
+    else:
+        residual_z = [e / sd for e in residual]
+
+    residuals = [
+        {"predicted": predicted[i], "residual": residual[i],
+         "residual_z": residual_z[i]}
+        for i in range(n)
+    ]
+    return {"model": model, "residuals": residuals}
+
+
 def multi_regress(id_outcome, predictor_ids, year=None, on=None, standardize=True,
                   log_skewed=True, values=None, value_outcome=None, data_dir=None):
     """Multiple regression: the multivariate analogue of residualize(). Inner-joins the
