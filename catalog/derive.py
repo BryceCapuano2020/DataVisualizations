@@ -857,6 +857,234 @@ def residuals_from_rows(rows, outcome_field, predictor_specs):
     return {"model": model, "residuals": residuals}
 
 
+# ---------------------------------------------------------------------------
+# Deterministic clustering / typology (the "N distinct profiles" primitive).
+# ---------------------------------------------------------------------------
+
+def same_partition(labels_a, labels_b):
+    """Do two labelings induce the SAME grouping of indices, ignoring the label NAMES?
+
+    Clustering label numbers are arbitrary (cluster "0" in one run can be cluster "2" in
+    another) — what is meaningful, and what the integrity gate certifies, is the
+    PARTITION: which indices fall together. Two labelings are the same partition iff
+    there is a bijection between their label sets that maps one to the other; equivalently
+    (and how this checks it) for every pair of indices (i, j), they share a label in `a`
+    iff they share a label in `b`. Implemented as a label->label consistency check in both
+    directions, which is O(n). Returns False if the lengths differ.
+    """
+    if len(labels_a) != len(labels_b):
+        return False
+    fwd = {}  # label in a -> label in b
+    bwd = {}  # label in b -> label in a
+    for la, lb in zip(labels_a, labels_b):
+        if la in fwd:
+            if fwd[la] != lb:
+                return False
+        else:
+            fwd[la] = lb
+        if lb in bwd:
+            if bwd[lb] != la:
+                return False
+        else:
+            bwd[lb] = la
+    return True
+
+
+def _sq_dist(p, q):
+    """Squared Euclidean distance between two equal-length coordinate lists. Squared (no
+    sqrt) because every comparison this module makes — nearest centroid, farthest point —
+    is monotonic in distance, so the sqrt is wasted work AND a needless rounding step that
+    could perturb a tie. Pure stdlib."""
+    return sum((a - b) ** 2 for a, b in zip(p, q))
+
+
+def cluster_entities(rows, feature_specs, k):
+    """FULLY DETERMINISTIC clustering: partition entities (one per row) into `k` profiles
+    by their standardized feature vectors, so a story can headline "the population falls
+    into k distinct types" instead of one coefficient.
+
+    `rows`          : list of joined dicts, one per entity (order is the canonical index).
+    `feature_specs` : ordered list of (field, transform) with transform "raw" or "log"
+                      (natural log of the RAW value — same convention as
+                      regress_from_rows / residuals_from_rows). These columns define an
+                      entity's profile.
+    `k`             : number of clusters, k >= 2.
+
+    Returns a dict (None under the guards below)::
+
+        {
+          "labels": [int per row, 0..k-1, aligned to `rows` order],
+          "k": k,
+          "features": [field, ...],                 # in feature_specs order
+          "transforms": {field: "raw"|"log"},
+          "centroids": [[coord, ...] per cluster],   # in STANDARDIZED feature space
+          "standardization": {field: {"mean": .., "sd": ..}},  # raw->z (per feature)
+          "iterations": int,                          # Lloyd iterations actually run
+        }
+
+    DETERMINISM CONTRACT (the certification contract — the integrity gate recomputes the
+    assignment from the shipped feature columns + these specs and requires
+    `same_partition(shipped_labels, recomputed_labels)` to be True; there is ZERO
+    randomness, so k-means++/random init would NOT certify):
+
+      1. Feature matrix. Each feature column is built by applying its transform ("log" =>
+         math.log of the RAW value; "raw" => value as-is), then STANDARDIZED to z-scores
+         by POPULATION sd (÷n) — the exact convention of `_zscore` / `_pearson` moments —
+         so features on different scales are comparable and no single big-scale feature
+         dominates the Euclidean distance. A zero-variance feature contributes 0 to every
+         distance (its standardized column is all zeros), handled gracefully rather than
+         dropped, so the feature list/centroid widths stay aligned to `feature_specs`.
+
+      2. Deterministic init — farthest-first traversal:
+         * The FIRST centroid is the standardized point CLOSEST to the global mean (the
+           most central point); ties -> LOWEST input row index.
+         * Each NEXT centroid is the point with the MAXIMUM distance to its nearest
+           already-chosen centroid; ties -> LOWEST input row index. Repeat until k chosen.
+
+      3. Lloyd iterations (max 100):
+         * Assign each point to its NEAREST centroid (squared Euclidean in standardized
+           space); ties -> LOWEST centroid index.
+         * Recompute each centroid as the mean of its assigned points. An EMPTY cluster
+           keeps its previous centroid (deterministic — no random reseed).
+         * Stop when assignments stop changing or max-iter is hit.
+
+    Note: the LABEL NUMBERS are arbitrary (they reflect init order, not anything intrinsic)
+    — only the PARTITION (which entities group together) is the deterministic, certified
+    object. Compare two runs with `same_partition`, never by equality of the label lists.
+
+    Guards (return None): n < k; fewer than k DISTINCT standardized points (cannot seed k
+    separate centroids); a "log" feature with a non-positive raw value (log undefined).
+    """
+    if k < 2:
+        raise ValueError("cluster_entities needs k >= 2")
+    fields = [f for f, _t in feature_specs]
+    transforms = {f: (t if t == "log" else "raw") for f, t in feature_specs}
+    n = len(rows)
+    if n < k:
+        return None  # cannot form k non-empty clusters from < k entities
+
+    # --- Build raw feature columns; bail on missing/non-numeric or log-of-nonpositive. ---
+    try:
+        raw_cols = {f: [float(r[f]) for r in rows] for f in fields}
+    except (KeyError, TypeError, ValueError):
+        return None
+    cols = {}
+    for f in fields:
+        col = raw_cols[f]
+        if transforms[f] == "log":
+            if not all(v > 0 for v in col):
+                return None  # log of a non-positive value is undefined
+            cols[f] = [math.log(v) for v in col]
+        else:
+            cols[f] = list(col)
+
+    # --- Standardize each column by POPULATION sd (÷n), matching _zscore conventions. A
+    # zero-variance column standardizes to all-zeros (contributes 0 distance). ---
+    standardization = {}
+    z_cols = {}
+    for f in fields:
+        col = cols[f]
+        m = sum(col) / n
+        var = sum((x - m) ** 2 for x in col) / n
+        sd = math.sqrt(var)
+        standardization[f] = {"mean": m, "sd": sd}
+        if sd == 0:
+            z_cols[f] = [0.0] * n
+        else:
+            z_cols[f] = [(x - m) / sd for x in col]
+
+    # Standardized points aligned to `rows` order (the canonical index space).
+    points = [[z_cols[f][i] for f in fields] for i in range(n)]
+
+    # Need at least k DISTINCT points to seed k separate centroids.
+    distinct = {tuple(p) for p in points}
+    if len(distinct) < k:
+        return None
+
+    # --- Deterministic init: farthest-first traversal. ---
+    dim = len(fields)
+    mean_point = [sum(z_cols[f]) / n for f in fields]
+    # First centroid: closest to the global mean; ties -> lowest index.
+    best_i = 0
+    best_d = _sq_dist(points[0], mean_point)
+    for i in range(1, n):
+        d = _sq_dist(points[i], mean_point)
+        if d < best_d:  # strict < keeps the LOWEST index on a tie
+            best_d = d
+            best_i = i
+    chosen = [best_i]
+    # nearest_d[i] = squared distance from point i to its nearest chosen centroid.
+    nearest_d = [_sq_dist(points[i], points[chosen[0]]) for i in range(n)]
+    while len(chosen) < k:
+        # Next centroid: the point farthest from its nearest chosen centroid; ties ->
+        # lowest index. (Already-chosen points have nearest_d == 0, so they never win.)
+        far_i = 0
+        far_d = nearest_d[0]
+        for i in range(1, n):
+            if nearest_d[i] > far_d:  # strict > keeps the LOWEST index on a tie
+                far_d = nearest_d[i]
+                far_i = i
+        chosen.append(far_i)
+        # Refresh nearest_d against the newly added centroid.
+        cpt = points[far_i]
+        for i in range(n):
+            d = _sq_dist(points[i], cpt)
+            if d < nearest_d[i]:
+                nearest_d[i] = d
+    centroids = [list(points[c]) for c in chosen]
+
+    # --- Lloyd iterations (deterministic assignment + mean update). ---
+    def _assign(cents):
+        labs = []
+        for p in points:
+            best_c = 0
+            best_cd = _sq_dist(p, cents[0])
+            for c in range(1, k):
+                d = _sq_dist(p, cents[c])
+                if d < best_cd:  # strict < keeps the LOWEST centroid index on a tie
+                    best_cd = d
+                    best_c = c
+            labs.append(best_c)
+        return labs
+
+    labels = _assign(centroids)
+    max_iter = 100
+    iterations = 0
+    for _ in range(max_iter):
+        iterations += 1
+        # Recompute centroids as the mean of assigned points; empty cluster keeps its
+        # previous centroid (deterministic — no random reseed).
+        sums = [[0.0] * dim for _ in range(k)]
+        counts = [0] * k
+        for lab, p in zip(labels, points):
+            counts[lab] += 1
+            srow = sums[lab]
+            for d in range(dim):
+                srow[d] += p[d]
+        new_centroids = []
+        for c in range(k):
+            if counts[c] == 0:
+                new_centroids.append(list(centroids[c]))  # keep previous
+            else:
+                new_centroids.append([sums[c][d] / counts[c] for d in range(dim)])
+        centroids = new_centroids
+        new_labels = _assign(centroids)
+        if new_labels == labels:
+            labels = new_labels
+            break
+        labels = new_labels
+
+    return {
+        "labels": labels,
+        "k": k,
+        "features": list(fields),
+        "transforms": transforms,
+        "centroids": centroids,
+        "standardization": standardization,
+        "iterations": iterations,
+    }
+
+
 def multi_regress(id_outcome, predictor_ids, year=None, on=None, standardize=True,
                   log_skewed=True, values=None, value_outcome=None, data_dir=None):
     """Multiple regression: the multivariate analogue of residualize(). Inner-joins the
