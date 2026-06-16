@@ -1085,6 +1085,189 @@ def cluster_entities(rows, feature_specs, k):
     }
 
 
+# ---------------------------------------------------------------------------
+# Deterministic change-point / segmentation (the "where did the trend break?" primitive).
+# ---------------------------------------------------------------------------
+
+# Fixed algorithm parameters. They are CONSTANTS (not arguments the caller tunes) so the
+# integrity gate recomputes the IDENTICAL segmentation from the shipped (year, value)
+# columns without needing to know any per-story knob — exactly like cluster_entities'
+# fixed init/Lloyd rules. Changing any of these changes the certified partition for every
+# change-point story, so they live in ONE place and are imported by the gate.
+CHANGE_POINT_MIN_SEG = 3            # min points per segment (>=3 so a line keeps residual df)
+CHANGE_POINT_MIN_DROP_FRAC = 0.05   # a split must cut SSE by >= 5% of the whole-series SST
+CHANGE_POINT_MAX_SEGMENTS = 5       # cap on segments (bounds the recursion)
+
+
+def _line_fit_sse(xs, ys):
+    """OLS line of y on x over the given points; return (slope, intercept, sse) or None if
+    undefined (n<2 or x constant). Reuses _ols_simple so the fit matches the rest of this
+    module's regression math. Pure stdlib."""
+    fit = _ols_simple(xs, ys)
+    if fit is None:
+        return None
+    slope, intercept = fit
+    sse = 0.0
+    for x, y in zip(xs, ys):
+        e = y - (slope * x + intercept)
+        sse += e * e
+    return slope, intercept, sse
+
+
+def segment_points(xs, ys):
+    """FULLY DETERMINISTIC piecewise-linear segmentation (binary segmentation) of a SINGLE
+    time series: given paired (xs, ys) in TIME ORDER (xs is the time axis, e.g. year as
+    float), partition the index range into contiguous segments — each an OLS line of y on x
+    — splitting only where a break cuts the sum of squared errors enough to be worth it. The
+    detected breakpoints are the trend's convergence/divergence inflection points.
+
+    Returns a dict, or None only if the whole series cannot be fit (n < 2, or x constant)::
+
+        {
+          "labels":      [int per point, 0..S-1, CONTIGUOUS in time order],
+          "breakpoints": [index, ...],     # start index of each segment AFTER the first
+          "segments":    [{"start","end","slope","intercept","sse","n"}, ...],
+          "n_segments":  S,
+          "fitted":      [float per point, its segment's OLS prediction at xs[i]],
+        }
+
+    DETERMINISM CONTRACT (the integrity gate recomputes this from the shipped year+value
+    columns, sorted by year, and requires same_partition(shipped_segment, recomputed) AND
+    element-wise fitted match — there is ZERO randomness anywhere):
+
+      * The acceptance reference SST is the total sum of squares of the WHOLE series about
+        its mean, computed ONCE. A candidate split at index s (lo < s < hi) is scored by
+        SSE_left([lo,s)) + SSE_right([s,hi)); the best (lowest combined SSE; ties -> LOWEST
+        s) is accepted iff (SSE_subrange - best_combined) >= CHANGE_POINT_MIN_DROP_FRAC * SST.
+      * Binary segmentation: accept the best split of a range, then recurse into the LEFT
+        sub-range, then the RIGHT (depth-first, left-first). A range is not split when it
+        has < 2*CHANGE_POINT_MIN_SEG points, when no candidate clears the threshold, or when
+        CHANGE_POINT_MAX_SEGMENTS segments already exist (the cap is applied in this DFS
+        order — documented because it makes the result reproducible, not arbitrary).
+      * Each FINAL segment's (slope, intercept) is refit by OLS over its own points and
+        fitted[i] = slope*xs[i] + intercept for i in that segment. Full float precision —
+        no rounding — so the recompute matches bit-for-bit; callers round for display.
+    """
+    n = len(xs)
+    if n != len(ys):
+        return None
+    whole = _line_fit_sse(xs, ys)
+    if whole is None:
+        return None
+    my = sum(ys) / n
+    sst = sum((y - my) ** 2 for y in ys)
+
+    breaks = []  # accepted split indices (kept sorted)
+
+    def recurse(lo, hi):
+        if (hi - lo) < 2 * CHANGE_POINT_MIN_SEG:
+            return
+        if (len(breaks) + 1) >= CHANGE_POINT_MAX_SEGMENTS:
+            return  # cap reached (in DFS order); leave this range whole
+        sub = _line_fit_sse(xs[lo:hi], ys[lo:hi])
+        if sub is None:
+            return
+        sub_sse = sub[2]
+        best = None  # (combined_sse, split_index)
+        for s in range(lo + CHANGE_POINT_MIN_SEG, hi - CHANGE_POINT_MIN_SEG + 1):
+            left = _line_fit_sse(xs[lo:s], ys[lo:s])
+            right = _line_fit_sse(xs[s:hi], ys[s:hi])
+            if left is None or right is None:
+                continue
+            comb = left[2] + right[2]
+            if best is None or comb < best[0]:  # strict < keeps the LOWEST s on a tie
+                best = (comb, s)
+        if best is None:
+            return
+        if (sub_sse - best[0]) < CHANGE_POINT_MIN_DROP_FRAC * sst:
+            return  # not enough SSE reduction to justify a break
+        s = best[1]
+        breaks.append(s)
+        breaks.sort()
+        recurse(lo, s)
+        recurse(s, hi)
+
+    recurse(0, n)
+    breaks.sort()
+
+    # Contiguous labels from the accepted breakpoints (a new label at each breakpoint).
+    labels = [0] * n
+    bset = set(breaks)
+    cur = 0
+    for i in range(n):
+        if i in bset:
+            cur += 1
+        labels[i] = cur
+
+    # Segment boundaries (start, end-exclusive) in time order; refit each + fitted values.
+    bounds = []
+    start = 0
+    for b in breaks:
+        bounds.append((start, b))
+        start = b
+    bounds.append((start, n))
+
+    segments = []
+    fitted = [0.0] * n
+    for (lo, hi) in bounds:
+        fit = _line_fit_sse(xs[lo:hi], ys[lo:hi])
+        if fit is None:
+            # Degenerate segment (constant x within it) — fitted = the segment's mean y.
+            # (Cannot arise for a series with strictly increasing time, but kept exact so
+            # the gate's recompute matches this branch too.)
+            m = sum(ys[lo:hi]) / (hi - lo)
+            slope = intercept = None
+            for i in range(lo, hi):
+                fitted[i] = m
+            sse = sum((ys[i] - m) ** 2 for i in range(lo, hi))
+        else:
+            slope, intercept, sse = fit
+            for i in range(lo, hi):
+                fitted[i] = slope * xs[i] + intercept
+        segments.append({"start": lo, "end": hi, "slope": slope,
+                         "intercept": intercept, "sse": sse, "n": hi - lo})
+
+    return {
+        "labels": labels,
+        "breakpoints": list(breaks),
+        "segments": segments,
+        "n_segments": len(bounds),
+        "fitted": fitted,
+    }
+
+
+def segment_series_from_rows(rows, time_field, value_field):
+    """Single-entity convenience wrapper over segment_points: sort `rows` by float(time_
+    field), pull float(value_field), and segment. Returns the segment_points dict PLUS
+    "order" (the input-row indices in time-sorted order, so a caller can map labels/fitted
+    back to original row order). None if any time/value is missing/non-numeric or the series
+    cannot be fit.
+
+    The integrity gate calls THIS to recompute a change-point dataset: it rebuilds the
+    (time, value) rows from the shipped columns and requires same_partition on the segment
+    labels plus an element-wise fitted match. Sorting here (ties -> lowest input index) makes
+    the certification independent of the order rows happen to be shipped in.
+    """
+    try:
+        keyed = []
+        for i, r in enumerate(rows):
+            t = float(r[time_field])
+            v = float(r[value_field])
+            keyed.append((t, i, v))
+    except (KeyError, TypeError, ValueError):
+        return None
+    keyed.sort(key=lambda tiv: (tiv[0], tiv[1]))  # ties -> lowest original index
+    order = [i for _t, i, _v in keyed]
+    xs = [t for t, _i, _v in keyed]
+    ys = [v for _t, _i, v in keyed]
+    res = segment_points(xs, ys)
+    if res is None:
+        return None
+    res = dict(res)
+    res["order"] = order
+    return res
+
+
 def multi_regress(id_outcome, predictor_ids, year=None, on=None, standardize=True,
                   log_skewed=True, values=None, value_outcome=None, data_dir=None):
     """Multiple regression: the multivariate analogue of residualize(). Inner-joins the

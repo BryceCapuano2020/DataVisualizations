@@ -161,13 +161,16 @@ try:
         residuals_from_rows as _residuals_from_rows,
         cluster_entities as _cluster_entities,
         same_partition as _same_partition,
+        segment_series_from_rows as _segment_series_from_rows,
         _is_right_skewed as _derive_is_right_skewed,
     )
-    _STRUCTURE_CORE_SOURCE = "catalog.derive (residuals_from_rows + cluster_entities)"
+    _STRUCTURE_CORE_SOURCE = ("catalog.derive (residuals_from_rows + cluster_entities + "
+                              "segment_series_from_rows)")
 except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _residuals_from_rows = None
     _cluster_entities = None
     _same_partition = None
+    _segment_series_from_rows = None
     _derive_is_right_skewed = None
     _STRUCTURE_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
@@ -1312,6 +1315,179 @@ def _verify_typology(bundle, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 8: change-point (deterministic segmentation) certification.
+#
+# A change-point dataset ships a per-row `segment` label and a `fitted` value computed by
+# the deterministic segmentation core (catalog.derive.segment_series_from_rows). Because the
+# segmentation is fully deterministic (fixed binary-segmentation rule, fixed penalty, zero
+# randomness), the gate recomputes it from the shipped (year, value) columns and requires
+# the shipped segments to be the SAME PARTITION as the recompute (label numbers are
+# arbitrary, so compare with same_partition, not equality) AND each shipped `fitted` to
+# match the recomputed piecewise-OLS prediction element-wise. A mismatch means the shipped
+# breakpoints/fit are not what the deterministic segmentation produces from these rows — a
+# fabricated/edited change-point — and is fatal.
+# ---------------------------------------------------------------------------
+
+# Minimum clean rows to attempt a change-point recompute: 2 * CHANGE_POINT_MIN_SEG, the
+# smallest series the core could even split. Below this the segmentation is trivially a
+# single segment and there is nothing to certify.
+_CHANGE_POINT_MIN_ROWS = 6
+
+
+def _verify_change_point(bundle, findings):
+    """Certify any CHANGE-POINT dataset's shipped `segment` labels + `fitted` column against
+    a fresh deterministic recompute from the shipped (year, value) columns.
+
+    DETECTION RULE (conservative, to avoid false positives): a dataset is treated as a
+    change-point series iff ALL of —
+      * it is DERIVED (non-empty `derived_from`), AND
+      * it declares a column literally named `segment`, AND
+      * it declares a `year` column, AND
+      * it has exactly ONE numeric value column OTHER than `fitted` (the series value).
+    A non-derived dataset, one without a `segment` column, one without `year`, or one whose
+    numeric value columns are ambiguous is ignored entirely (a clean no-op). `segment` and
+    `fitted` are reserved names; a typology (which declares `cluster`, not `segment`) is
+    never matched here.
+
+    For a detected change-point dataset:
+      * value_field = the lone numeric value column (excluding `fitted`);
+      * clean_rows = rows where `year` is numeric, the value is numeric, `segment` is
+        non-null, and (when declared) `fitted` is numeric; need >= _CHANGE_POINT_MIN_ROWS;
+      * recompute segment_series_from_rows on the shipped (year, value) ONLY; FAIL (fatal
+        stat-verification) unless same_partition(shipped_segments, recomputed_segments) over
+        the time-sorted rows, then compare each shipped `fitted` to the recomputed piecewise
+        prediction within the residual abs+rel band;
+      * if the core returns None / is unimportable, emit a stat-linkage finding (an
+        unverifiable segmentation is treated like a fabricated one).
+    """
+    datasets = bundle.get("datasets") if isinstance(bundle.get("datasets"), list) else []
+    for i, ds in enumerate(datasets):
+        if not isinstance(ds, dict):
+            continue
+        if not ds.get("derived_from"):
+            continue  # only DERIVED datasets can be change-point series
+        declared = [c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)]
+        if "segment" not in declared or "year" not in declared:
+            continue  # not a change-point dataset
+        numeric = _numeric_value_columns(ds)
+        value_cols = [c for c in numeric if c != "fitted"]
+        if len(value_cols) != 1:
+            continue  # ambiguous value axis -> conservatively not a change-point dataset
+        value_field = value_cols[0]
+        has_fitted = "fitted" in declared
+
+        ds_id = ds.get("id")
+        where = f"datasets[{i}]({ds_id})"
+
+        if _segment_series_from_rows is None or _same_partition is None:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"dataset {ds_id!r} is a change-point series (declares a 'segment' column "
+                f"over value {value_field!r}) but the shared segmentation core "
+                "(catalog.derive.segment_series_from_rows) could not be imported, so its "
+                "segments cannot be recomputed and certified.",
+                where,
+            ))
+            continue
+
+        # Build clean rows: year numeric (for sort), value numeric, segment present, and
+        # fitted numeric when declared. Keep the shipped segment label + fitted alongside.
+        clean = []  # [{"year": float, value_field: float, "segment": label, "fitted": float|None}]
+        for row in ds.get("rows", []):
+            if not isinstance(row, dict):
+                continue
+            label = row.get("segment")
+            if label is None:
+                continue
+            yv = _coerce_number(row.get("year"))
+            vv = _coerce_number(row.get(value_field))
+            if yv is None or vv is None:
+                continue
+            fv = _coerce_number(row.get("fitted")) if has_fitted else None
+            if has_fitted and fv is None:
+                # A declared fitted column that is missing/non-numeric on a kept row is a
+                # fabricated-residual-class problem — fail loudly rather than skip the row.
+                findings.append(Finding(
+                    "stat-verification", SEVERITY["stat-verification"],
+                    f"dataset {ds_id!r} ships a row (year={row.get('year')!r}) with a "
+                    "missing or non-numeric 'fitted' value; every segmented row must carry "
+                    "a numeric fitted. A fitted value you did not compute is prose.",
+                    where,
+                ))
+                return
+            clean.append({"year": yv, value_field: vv, "segment": label, "fitted": fv})
+
+        if len(clean) < _CHANGE_POINT_MIN_ROWS:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"dataset {ds_id!r} is a change-point series but yields only {len(clean)} "
+                f"complete (year+{value_field}+segment) row(s) — too few to recompute and "
+                f"certify the segmentation (need >= {_CHANGE_POINT_MIN_ROWS}).",
+                where,
+            ))
+            continue
+
+        # Recompute the segmentation from the shipped (year, value) ONLY.
+        recompute_rows = [{"year": c["year"], value_field: c[value_field]} for c in clean]
+        try:
+            rec = _segment_series_from_rows(recompute_rows, "year", value_field)
+        except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"dataset {ds_id!r} segments could not be recomputed: the shared "
+                f"segmentation core raised {type(e).__name__}: {e}.",
+                where,
+            ))
+            continue
+        if not isinstance(rec, dict) or not isinstance(rec.get("labels"), list):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"dataset {ds_id!r} declares a 'segment' change-point but the segmentation "
+                f"core could not recompute it over (year, {value_field!r}) — the series "
+                "could not be fit (constant time axis). The shipped segments are unverifiable.",
+                where,
+            ))
+            continue
+
+        order = rec["order"]            # clean-row indices in time-sorted order
+        rec_labels = rec["labels"]      # aligned to that sorted order
+        rec_fitted = rec["fitted"]
+        # Align the shipped segment labels to the SAME time-sorted order before comparing.
+        shipped_sorted = [clean[order[j]]["segment"] for j in range(len(order))]
+        if not _same_partition(shipped_sorted, rec_labels):
+            findings.append(Finding(
+                "stat-verification", SEVERITY["stat-verification"],
+                f"dataset {ds_id!r} 'segment' labels are NOT the deterministic segmentation "
+                f"of the shipped (year, {value_field!r}) series: recomputing the change-point "
+                "detection (segment_series_from_rows) breaks the series at different points. "
+                "A segmentation you did not compute is prose — the shipped breakpoints are "
+                "fabricated or edited, not what the deterministic core produces from these rows.",
+                where,
+            ))
+            continue
+
+        # Certify each shipped `fitted` against the recomputed piecewise-OLS prediction.
+        if has_fitted:
+            for j in range(len(order)):
+                s = clean[order[j]]["fitted"]
+                r = rec_fitted[j]
+                if s is None or r is None:  # pragma: no cover - guarded above
+                    continue
+                tol = RESIDUAL_ABS_TOL * (1.0 + abs(r))
+                if abs(s - r) > tol:
+                    findings.append(Finding(
+                        "stat-verification", SEVERITY["stat-verification"],
+                        f"dataset {ds_id!r} 'fitted' value {s:+.6g} (year-sorted position "
+                        f"{j}) does NOT match the segment's recomputed OLS prediction "
+                        f"{r:+.6g} (|Δ|={abs(s - r):.3g} > tol {tol:.3g}). The piecewise fit "
+                        "was edited away from the deterministic segmentation.",
+                        where,
+                    ))
+                    break  # one mismatch is enough to fail; don't spam
+        # else (clean): the shipped segmentation reproduces the deterministic one — pass.
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -1344,6 +1520,11 @@ def run_integrity_checks(bundle):
     # Check 7: typology datasets — shipped cluster labels must be the deterministic
     # partition of the shipped features (recomputed via the shared clustering core).
     _verify_typology(bundle, findings)
+
+    # Check 8: change-point datasets — shipped segment labels + fitted must be the
+    # deterministic segmentation of the shipped (year, value) series (recomputed via the
+    # shared segmentation core).
+    _verify_change_point(bundle, findings)
 
     return findings
 
