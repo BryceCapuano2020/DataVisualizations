@@ -561,6 +561,62 @@ func TestModelStillRejectsUnknownProperty(t *testing.T) {
 	}
 }
 
+// decompositionBadge returns a minimal well-formed association-decomposition badge.
+func decompositionBadge() map[string]any {
+	return map[string]any{
+		"relationship":      "decomposition",
+		"source_dataset_id": "a",
+		"n":                 100,
+		"decomposition": map[string]any{
+			"outcome":         "y",
+			"focal":           map[string]any{"name": "x", "transform": "raw"},
+			"adjustors":       []any{map[string]any{"name": "z", "transform": "log", "vif": 1.4}},
+			"total_r":         0.6,
+			"adjusted_r":      0.2,
+			"share_accounted": 0.667,
+			"n":               100,
+		},
+	}
+}
+
+// TestDecompositionBadgeValidates: the additive decomposition badge + enum value validate.
+func TestDecompositionBadgeValidates(t *testing.T) {
+	m := baseStory()
+	visuals := m["visuals"].([]any)
+	visuals[0].(map[string]any)["stats"] = decompositionBadge()
+	m["visuals"] = visuals
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected decomposition badge to validate, got: %v", err)
+	}
+}
+
+// TestDecompositionRejectsUnknownProperty: additionalProperties:false still bites — adding
+// `decomposition` did not loosen the badge.
+func TestDecompositionRejectsUnknownProperty(t *testing.T) {
+	m := baseStory()
+	badge := decompositionBadge()
+	badge["decomposition"].(map[string]any)["bogus"] = true
+	visuals := m["visuals"].([]any)
+	visuals[0].(map[string]any)["stats"] = badge
+	m["visuals"] = visuals
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected an unknown decomposition property to be rejected, got nil")
+	}
+}
+
+// TestDecompositionRequiresFields: a decomposition missing a required field is rejected.
+func TestDecompositionRequiresFields(t *testing.T) {
+	m := baseStory()
+	badge := decompositionBadge()
+	delete(badge["decomposition"].(map[string]any), "total_r")
+	visuals := m["visuals"].([]any)
+	visuals[0].(map[string]any)["stats"] = badge
+	m["visuals"] = visuals
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected a decomposition missing total_r to be rejected, got nil")
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 ||
 		func() bool {

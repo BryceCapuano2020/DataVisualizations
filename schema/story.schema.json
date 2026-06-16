@@ -278,8 +278,8 @@
       "properties": {
         "relationship": {
           "type": "string",
-          "enum": ["correlation", "regression"],
-          "description": "The kind of association reported. 'correlation' is a single bivariate Pearson r; 'regression' is a multi-predictor OLS reported in the 'model' badge (standardized betas / partial r / R^2). Both are descriptive (curiosity, not causation); the enum leaves room to grow without weakening the no-causation guardrail."
+          "enum": ["correlation", "regression", "decomposition"],
+          "description": "The kind of association reported. 'correlation' is a single bivariate Pearson r; 'regression' is a multi-predictor OLS reported in the 'model' badge (standardized betas / partial r / R^2); 'decomposition' is a DESCRIPTIVE variance-decomposition reported in the 'decomposition' badge — it splits an observed bivariate association into the part that remains after adjusting for an adjustor set and the share statistically accounted for by that set. ALL THREE are descriptive (curiosity, not causation): a decomposition reports how an association attenuates after adjustment, NOT that anything is mediated, transmitted, or causally channelled. The enum leaves room to grow without weakening the no-causation guardrail."
         },
         "model": {
           "type": "object",
@@ -353,6 +353,66 @@
               "type": "integer",
               "minimum": 2,
               "description": "OPTIONAL. For a within/fixed-effects badge (within=true): the number of distinct entities whose means were absorbed. Display/diagnostic only."
+            }
+          }
+        },
+        "decomposition": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["outcome", "focal", "adjustors", "total_r", "adjusted_r", "share_accounted", "n"],
+          "description": "OPTIONAL (additive, backward-compatible). A DESCRIPTIVE association-decomposition badge: it reports how the observed bivariate association between a focal variable and an outcome attenuates after statistically adjusting for an adjustor set, and the share of that association accounted for by the adjustors. STRICTLY DESCRIPTIVE — it does NOT establish mediation, a pathway, a channel, or any causal mechanism; it summarizes an observational association under adjustment. When present (or relationship=='decomposition') the integrity gate resolves source_dataset_id and recomputes, from the raw shipped rows: total_r = Pearson(focal, outcome) under the focal's transform; adjusted_r = the focal's partial r from catalog.derive.regress_from_rows of outcome ~ focal + adjustors; and share_accounted = (|total_r| - |adjusted_r|) / |total_r|. It FAILS on a mismatch (> tolerance), on a near-zero total association (no association to decompose), or when the focal/adjustors are severely collinear (the decomposition would be an unstable artifact).",
+          "properties": {
+            "outcome": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Column name in source_dataset_id holding the outcome series."
+            },
+            "focal": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["name", "transform"],
+              "description": "The focal variable whose association with the outcome is being decomposed.",
+              "properties": {
+                "name": { "type": "string", "minLength": 1, "description": "Column name in source_dataset_id for the focal's RAW values." },
+                "transform": { "type": "string", "enum": ["raw", "log"], "description": "Functional form applied to the focal's RAW column before measuring BOTH the unadjusted and adjusted association (so the attenuation is on a single scale). The gate re-applies it." },
+                "vif": { "type": ["number", "null"], "description": "OPTIONAL. The focal's variance inflation factor in the adjusted model; null when undefined." }
+              }
+            },
+            "adjustors": {
+              "type": "array",
+              "minItems": 1,
+              "description": "The adjustor set held constant when measuring the adjusted association (the covariates the focal–outcome association is adjusted for).",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "transform"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 1, "description": "Column name in source_dataset_id for this adjustor's RAW values." },
+                  "transform": { "type": "string", "enum": ["raw", "log"], "description": "Functional form applied to this adjustor's RAW column before fitting; the gate re-applies it." },
+                  "vif": { "type": ["number", "null"], "description": "OPTIONAL. Variance inflation factor (collinearity diagnostic); null when undefined." }
+                }
+              }
+            },
+            "total_r": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1,
+              "description": "The UNADJUSTED association: Pearson r between the (transformed) focal and the outcome over the shipped rows. The gate recomputes it."
+            },
+            "adjusted_r": {
+              "type": "number",
+              "minimum": -1,
+              "maximum": 1,
+              "description": "The ADJUSTED association: the focal's partial r with the outcome after adjusting for the adjustor set (from the shared regression core). The gate recomputes it."
+            },
+            "share_accounted": {
+              "type": "number",
+              "description": "(|total_r| - |adjusted_r|) / |total_r| — the share of the focal–outcome association statistically accounted for by the adjustor set. A descriptive attenuation proportion, NOT a 'proportion mediated'. The gate recomputes it."
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Number of observations the decomposition was computed on; must equal the recomputed row count."
             }
           }
         },
