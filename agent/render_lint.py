@@ -69,6 +69,15 @@ SEVERITY = {
     "point-label-crowding": "warn",      # the 57-point case — the strong tell
     "too-many-series": "warn",           # unreadable legend / indistinct colors
     "annotation-out-of-range": "warn",   # orphan marker / axis stretched into empty space
+    # An annotation whose own fields are malformed so the frontend (annotateSpec.ts) draws
+    # NOTHING for it: unknown/missing type, a missing required field, a non-numeric coord on
+    # a quantitative axis, or a zero/negative-width band. Shipped blind — the agent only sees
+    # the missing layer in a browser. Block under --strict like annotation-out-of-range.
+    "annotation-malformed": "warn",
+    # An annotation that targets an axis the base spec lacks (a point needs BOTH x and y; an
+    # x-* needs an x axis; a y-* needs a y axis) — annotateSpec.ts skips its layer entirely.
+    # Exempt for maps (geoshape has no planar x/y axes and the frontend skips annotations).
+    "annotation-no-axis": "warn",
     "scatter-overplot": "advisory",      # dense but not labeled — coaching only
     "bar-too-many-categories": "advisory",
 }
@@ -813,6 +822,43 @@ def _axis_field(vis, axis):
     return f if isinstance(f, str) and f else None
 
 
+def _axis_type(vis, axis):
+    """The Vega-Lite type of the positional axis ('x'/'y') encoding — 'quantitative',
+    'temporal', 'ordinal', 'nominal' — or None if that axis is unencoded. Mirrors how
+    annotateSpec.ts reads the base encoding's `type` to decide coerce() behaviour
+    (numbers on quantitative, strings elsewhere). Defaults a typeless-but-present
+    channel to 'quantitative', matching readAxes()' `enc.x.type ?? 'quantitative'`."""
+    enc = _top_encoding(vis.get("vega_lite", {}))
+    ch = _channel(enc, axis)
+    if not isinstance(ch.get("field"), str) or not ch.get("field"):
+        return None
+    t = ch.get("type")
+    return t if isinstance(t, str) and t else "quantitative"
+
+
+def _is_geoshape(vega_lite):
+    """A map visual: a geoshape mark, or a spec carrying a latitude/longitude/geoshape
+    encoding. Such a chart has no planar x/y axes, so annotateSpec.ts skips annotations
+    on it — the well-formedness check must NOT fire axis-presence warnings for maps."""
+    if not isinstance(vega_lite, dict):
+        return False
+    if _mark_type(vega_lite) == "geoshape":
+        return True
+    enc = _top_encoding(vega_lite)
+    if any(k in enc for k in ("latitude", "longitude", "geoshape")):
+        return True
+    for key in ("layer", "concat", "hconcat", "vconcat"):
+        children = vega_lite.get(key)
+        if isinstance(children, list) and any(
+            isinstance(c, dict) and _is_geoshape(c) for c in children
+        ):
+            return True
+    spec = vega_lite.get("spec")
+    if isinstance(spec, dict) and _is_geoshape(spec):
+        return True
+    return False
+
+
 def _check_annotation_range(bundle, vis, where, findings):
     annotations = vis.get("annotations")
     if not isinstance(annotations, list) or not annotations:
@@ -914,6 +960,168 @@ def _flag_coord_if_oob(rows, field, coord, axis, atype, where, findings, band_ed
 
 
 # ---------------------------------------------------------------------------
+# Check 3b: annotation WELL-FORMEDNESS — does each annotation carry the fields it
+# needs to actually DRAW? This mirrors the frontend contract in annotateSpec.ts:
+# buildAnnotationLayers switches on `type` and only emits a layer when the required
+# coordinate fields are present AND the targeted base axis exists; coerce() further
+# requires a finite number when that axis is quantitative (a non-coercible string
+# stays a string and Vega plots nothing). The agent ships annotations blind, so this
+# static check catches a silently-non-drawing annotation BEFORE a browser verify.
+#
+# Kept SEPARATE from the range check (above) so a missing-field/no-axis finding never
+# conflates with an out-of-range finding. Two codes:
+#   annotation-malformed : unknown/missing type, missing required field, non-numeric
+#                          coord on a quantitative axis, zero/negative-width band.
+#   annotation-no-axis   : annotation targets an axis the base spec lacks (exempt for
+#                          maps, which annotateSpec.ts skips wholesale).
+# ---------------------------------------------------------------------------
+
+# Required coordinate fields per annotation type (mirrors annotateSpec.ts). `text` is
+# listed for point separately because it carries the extra non-empty-string rule.
+_ANN_TYPES = ("point", "x-threshold", "y-threshold", "x-band", "y-band")
+
+
+def _ann_field_missing(ann, key):
+    """A required field is missing when absent OR null (annotateSpec.ts treats both the
+    same — `a.x`/`a.value`/`a.start` being null produces no usable coordinate)."""
+    return ann.get(key) is None
+
+
+def _check_annotation_wellformed(bundle, vis, where, findings):
+    annotations = vis.get("annotations")
+    if not isinstance(annotations, list) or not annotations:
+        return
+    vl = vis.get("vega_lite")
+    # Axis presence/type come from the SAME base encoding annotateSpec.ts reads. A map
+    # (geoshape) has no planar x/y axes and the frontend skips its annotations entirely,
+    # so axis-presence/numeric checks are exempt there (unknown-type / missing-field are
+    # still meaningful and stay on).
+    is_map = _is_geoshape(vl)
+    x_type = None if is_map else _axis_type(vis, "x")
+    y_type = None if is_map else _axis_type(vis, "y")
+    has_x = x_type is not None
+    has_y = y_type is not None
+
+    for i, ann in enumerate(annotations):
+        if not isinstance(ann, dict):
+            continue
+        loc = f"{where}.annotations[{i}]"
+        atype = ann.get("type")
+
+        # (1) Unknown / missing type -> annotateSpec.ts' switch has no case -> no layer.
+        if atype not in _ANN_TYPES:
+            findings.append(Finding(
+                "annotation-malformed", SEVERITY["annotation-malformed"],
+                f"annotation has type {atype!r}, which is not one of {list(_ANN_TYPES)} — "
+                f"the frontend has no case for it and draws nothing. Use a supported type.",
+                loc,
+            ))
+            continue
+
+        # (2) Missing required field(s). (3) Numeric-where-quantitative for each coord.
+        if atype == "point":
+            for key, ax_type in (("x", x_type), ("y", y_type)):
+                if _ann_field_missing(ann, key):
+                    findings.append(Finding(
+                        "annotation-malformed", SEVERITY["annotation-malformed"],
+                        f"point annotation is missing required field {key!r} (null/absent) "
+                        f"— without both x and y the frontend draws no marker.",
+                        loc,
+                    ))
+                else:
+                    _flag_non_numeric_on_quant(ann.get(key), ax_type, atype, key, loc, findings)
+            text = ann.get("text")
+            if not isinstance(text, str) or not text.strip():
+                findings.append(Finding(
+                    "annotation-malformed", SEVERITY["annotation-malformed"],
+                    f"point annotation is missing a non-empty {('text')!r} string "
+                    f"(got {text!r}) — the label layer renders blank.",
+                    loc,
+                ))
+        elif atype in ("x-threshold", "y-threshold"):
+            axis = atype[0]
+            ax_type = x_type if axis == "x" else y_type
+            if _ann_field_missing(ann, "value"):
+                findings.append(Finding(
+                    "annotation-malformed", SEVERITY["annotation-malformed"],
+                    f"{atype} is missing required field 'value' (null/absent) — the "
+                    f"reference line has no position and does not draw.",
+                    loc,
+                ))
+            else:
+                _flag_non_numeric_on_quant(ann.get("value"), ax_type, atype, "value", loc, findings)
+        else:  # x-band / y-band
+            axis = atype[0]
+            ax_type = x_type if axis == "x" else y_type
+            for key in ("start", "end"):
+                if _ann_field_missing(ann, key):
+                    findings.append(Finding(
+                        "annotation-malformed", SEVERITY["annotation-malformed"],
+                        f"{atype} is missing required field {key!r} (null/absent) — a band "
+                        f"needs both start and end to define its extent.",
+                        loc,
+                    ))
+                else:
+                    _flag_non_numeric_on_quant(ann.get(key), ax_type, atype, key, loc, findings)
+            # (5) Zero/negative-width band on a quantitative axis -> invisible rect.
+            if ax_type == "quantitative" and not _ann_field_missing(ann, "start") \
+                    and not _ann_field_missing(ann, "end"):
+                s, e = _coerce_number(ann.get("start")), _coerce_number(ann.get("end"))
+                if s is not None and e is not None and s >= e:
+                    findings.append(Finding(
+                        "annotation-malformed", SEVERITY["annotation-malformed"],
+                        f"{atype} has start={ann.get('start')} >= end={ann.get('end')} — a "
+                        f"zero/negative-width band draws an invisible rect. Make start < end.",
+                        loc,
+                    ))
+
+        # (4) Axis presence. A point needs BOTH axes; x-* needs x; y-* needs y. Exempt for
+        # maps (handled above: has_x/has_y are False there but we skip the warning).
+        if is_map:
+            continue
+        if atype == "point":
+            if not (has_x and has_y):
+                missing = "x and y axes" if not (has_x or has_y) else (
+                    "an x axis" if not has_x else "a y axis")
+                findings.append(Finding(
+                    "annotation-no-axis", SEVERITY["annotation-no-axis"],
+                    f"point annotation needs both x and y axes but the base spec lacks "
+                    f"{missing} — the frontend draws no marker. Encode both positional axes "
+                    f"or drop the annotation.",
+                    loc,
+                ))
+        else:
+            axis = atype[0]
+            present = has_x if axis == "x" else has_y
+            if not present:
+                findings.append(Finding(
+                    "annotation-no-axis", SEVERITY["annotation-no-axis"],
+                    f"{atype} targets the {axis}-axis but the base spec has no {axis} "
+                    f"encoding — the frontend skips this annotation. Add an {axis} channel "
+                    f"or change the annotation axis.",
+                    loc,
+                ))
+
+
+def _flag_non_numeric_on_quant(coord, ax_type, atype, key, where, findings):
+    """When the target axis is QUANTITATIVE, the coordinate must be coercible to a finite
+    number — annotateSpec.ts' coerce() leaves a non-numeric string as a string, which Vega
+    cannot place on a quantitative scale (plots nothing). On temporal/ordinal/nominal axes
+    the value is stringified (structurally fine; in-domain is the range check's concern), so
+    we skip those. A None coord is the missing-field check's job — skip it here."""
+    if coord is None or ax_type != "quantitative":
+        return
+    if _coerce_number(coord) is None:
+        findings.append(Finding(
+            "annotation-malformed", SEVERITY["annotation-malformed"],
+            f"{atype} {key}={coord!r} is not numeric but its axis is quantitative — Vega "
+            f"can't place a non-number on a quantitative scale, so it won't plot. Use a "
+            f"numeric coordinate.",
+            where,
+        ))
+
+
+# ---------------------------------------------------------------------------
 # Check 4: scatter overplot (advisory) + bar category count (advisory).
 # ---------------------------------------------------------------------------
 
@@ -985,6 +1193,7 @@ def run_render_checks(bundle):
         _check_point_label_crowding(bundle, vis, where, findings)
         _check_too_many_series(bundle, vis, where, findings)
         _check_annotation_range(bundle, vis, where, findings)
+        _check_annotation_wellformed(bundle, vis, where, findings)
         _check_scatter_overplot(bundle, vis, where, findings)
         _check_bar_categories(bundle, vis, where, findings)
     return findings

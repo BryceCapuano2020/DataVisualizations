@@ -11,6 +11,10 @@ Covers the legibility tells the lint exists to catch BEFORE a browser verify:
   - too-many-series: a >8-category color legend flagged; <=8 is not;
   - annotation-out-of-range: a literal point/band coordinate outside the data flagged;
     an in-range annotation is not;
+  - annotation-malformed / annotation-no-axis: an annotation that won't DRAW (unknown/
+    missing type, missing required field, non-numeric coord on a quantitative axis,
+    zero-width band, or a target axis the base spec lacks) flagged; a well-formed one is
+    not, and a map/geoshape is exempt from the axis-presence warning;
   - a clean small chart raises NOTHING;
   - severities + --strict exit-code discipline via the CLI;
   - the four schema/examples do not false-alarm (no warn/fatal; advisories allowed).
@@ -757,6 +761,204 @@ class TestFilterSimulatorUnit(unittest.TestCase):
         # an unknown identifier and is rejected, not executed.
         with self.assertRaises(render_lint._FilterUnsupported):
             self._filter([{"x": 1}], "__import__('os').system('echo hi')")
+
+
+# ---------------------------------------------------------------------------
+# Check 3b: annotation WELL-FORMEDNESS — does each annotation carry the fields it
+# needs to DRAW? Mirrors the frontend contract in annotateSpec.ts.
+# ---------------------------------------------------------------------------
+
+class TestAnnotationWellformed(unittest.TestCase):
+
+    def _xy_ds(self):
+        """A quantitative x/y dataset (x in [2000,2009], y in [10,19])."""
+        rows = [{"year": 2000 + i, "v": 10 + i} for i in range(10)]
+        return _ds("series", [
+            {"name": "year", "type": "number"}, {"name": "v", "type": "number"},
+        ], rows)
+
+    def _xy_visual(self, annotations, x_type="quantitative", y_type="quantitative"):
+        enc = {}
+        if x_type is not None:
+            enc["x"] = {"field": "year", "type": x_type}
+        if y_type is not None:
+            enc["y"] = {"field": "v", "type": y_type}
+        return {
+            "id": "v1", "dataset_id": "series", "caption": "A short series chart.",
+            "annotations": annotations,
+            "vega_lite": {"mark": "line", "encoding": enc},
+        }
+
+    def _run(self, annotations, **kw):
+        ds = self._xy_ds()
+        vis = self._xy_visual(annotations, **kw)
+        return render_lint.run_render_checks(_bundle([ds], [vis]))
+
+    # --- clean annotated chart: no well-formedness warning -------------------
+
+    def test_clean_annotated_chart_no_wellformed_warning(self):
+        findings = self._run([
+            {"type": "point", "x": 2005, "y": 15, "text": "midpoint"},
+            {"type": "y-threshold", "value": 12, "label": "target"},
+            {"type": "x-band", "start": 2002, "end": 2006, "label": "era"},
+        ])
+        checks = _checks(findings)
+        self.assertNotIn("annotation-malformed", checks)
+        self.assertNotIn("annotation-no-axis", checks)
+
+    def test_example_annotated_story_no_wellformed_warning(self):
+        with open(os.path.join(EXAMPLES_DIR, "example-story-annotated.json"),
+                  "r", encoding="utf-8") as f:
+            bundle = json.load(f)
+        findings = render_lint.run_render_checks(bundle)
+        checks = _checks(findings)
+        self.assertNotIn("annotation-malformed", checks)
+        self.assertNotIn("annotation-no-axis", checks)
+
+    # --- missing required fields (point) ------------------------------------
+
+    def test_point_missing_text_flagged(self):
+        findings = self._run([{"type": "point", "x": 2005, "y": 15}])
+        self.assertIn("annotation-malformed", _checks(findings))
+        self.assertEqual(_by_check(findings, "annotation-malformed")[0].severity, "warn")
+
+    def test_point_empty_text_flagged(self):
+        findings = self._run([{"type": "point", "x": 2005, "y": 15, "text": "   "}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    def test_point_missing_x_flagged(self):
+        findings = self._run([{"type": "point", "y": 15, "text": "no x"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    def test_point_missing_y_flagged(self):
+        findings = self._run([{"type": "point", "x": 2005, "text": "no y"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    def test_point_null_field_treated_as_missing(self):
+        findings = self._run([{"type": "point", "x": 2005, "y": None, "text": "null y"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    # --- missing required fields (thresholds / bands) -----------------------
+
+    def test_x_threshold_missing_value_flagged(self):
+        findings = self._run([{"type": "x-threshold", "label": "no value"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    def test_y_threshold_missing_value_flagged(self):
+        findings = self._run([{"type": "y-threshold", "label": "no value"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    def test_x_band_missing_start_flagged(self):
+        findings = self._run([{"type": "x-band", "end": 2006, "label": "no start"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    def test_y_band_missing_end_flagged(self):
+        findings = self._run([{"type": "y-band", "start": 12, "label": "no end"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    def test_band_start_ge_end_flagged(self):
+        findings = self._run([{"type": "x-band", "start": 2006, "end": 2002, "label": "rev"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+        msgs = " ".join(f.message for f in _by_check(findings, "annotation-malformed"))
+        self.assertIn(">=", msgs)
+
+    def test_band_zero_width_flagged(self):
+        findings = self._run([{"type": "x-band", "start": 2004, "end": 2004, "label": "z"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    # --- unknown type -------------------------------------------------------
+
+    def test_unknown_type_flagged(self):
+        findings = self._run([{"type": "diagonal", "x": 2005, "y": 15}])
+        self.assertIn("annotation-malformed", _checks(findings))
+        f = _by_check(findings, "annotation-malformed")[0]
+        self.assertIn("diagonal", f.message)
+
+    def test_missing_type_flagged(self):
+        findings = self._run([{"x": 2005, "y": 15, "text": "typeless"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+
+    # --- numeric-where-quantitative -----------------------------------------
+
+    def test_non_numeric_value_on_quant_axis_flagged(self):
+        findings = self._run([{"type": "y-threshold", "value": "high"}])
+        self.assertIn("annotation-malformed", _checks(findings))
+        msgs = " ".join(f.message for f in _by_check(findings, "annotation-malformed"))
+        self.assertIn("quantitative", msgs)
+
+    def test_non_numeric_coord_on_temporal_axis_not_flagged(self):
+        # x axis is temporal: a string coord is stringified, structurally fine. No
+        # numeric/malformed warning (range check, not well-formedness, owns in-domain).
+        ds = _ds("series", [
+            {"name": "year", "type": "date"}, {"name": "v", "type": "number"},
+        ], [{"year": str(2000 + i), "v": 10 + i} for i in range(10)])
+        vis = {
+            "id": "v1", "dataset_id": "series", "caption": "Temporal-x series chart.",
+            "annotations": [{"type": "x-threshold", "value": "2005"}],
+            "vega_lite": {"mark": "line", "encoding": {
+                "x": {"field": "year", "type": "temporal"},
+                "y": {"field": "v", "type": "quantitative"}}},
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("annotation-malformed", _checks(findings))
+
+    def test_non_numeric_coord_on_ordinal_axis_not_flagged(self):
+        ds = _ds("bars", [
+            {"name": "cat", "type": "string"}, {"name": "v", "type": "number"},
+        ], [{"cat": c, "v": i} for i, c in enumerate(["A", "B", "C"])])
+        vis = {
+            "id": "v1", "dataset_id": "bars", "caption": "Three ordinal bars.",
+            "annotations": [{"type": "x-threshold", "value": "B"}],
+            "vega_lite": {"mark": "bar", "encoding": {
+                "x": {"field": "cat", "type": "ordinal"},
+                "y": {"field": "v", "type": "quantitative"}}},
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("annotation-malformed", _checks(findings))
+
+    # --- axis presence ------------------------------------------------------
+
+    def test_y_threshold_on_x_only_spec_flagged_no_axis(self):
+        # Base encoding has only an x channel -> a y-threshold has no y axis to land on.
+        findings = self._run([{"type": "y-threshold", "value": 15}], y_type=None)
+        self.assertIn("annotation-no-axis", _checks(findings))
+        self.assertEqual(_by_check(findings, "annotation-no-axis")[0].severity, "warn")
+
+    def test_x_threshold_on_y_only_spec_flagged_no_axis(self):
+        findings = self._run([{"type": "x-threshold", "value": 2005}], x_type=None)
+        self.assertIn("annotation-no-axis", _checks(findings))
+
+    def test_point_on_x_only_spec_flagged_no_axis(self):
+        findings = self._run(
+            [{"type": "point", "x": 2005, "y": 15, "text": "p"}], y_type=None)
+        self.assertIn("annotation-no-axis", _checks(findings))
+
+    def test_map_geoshape_annotation_not_flagged_no_axis(self):
+        # A geoshape has no planar x/y axes; the frontend skips its annotations, so the
+        # axis-presence check must NOT fire (missing-field/unknown-type still could).
+        ds = _ds("regions", [
+            {"name": "state", "type": "string"}, {"name": "v", "type": "number"},
+        ], [{"state": "CA", "v": 1}, {"state": "TX", "v": 2}])
+        vis = {
+            "id": "v1", "dataset_id": "regions", "caption": "A choropleth map.",
+            "annotations": [{"type": "y-threshold", "value": 1.5, "label": "mean"}],
+            "vega_lite": {"mark": {"type": "geoshape"}, "encoding": {
+                "color": {"field": "v", "type": "quantitative"}}},
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("annotation-no-axis", _checks(findings))
+
+    # --- severity / strict discipline ---------------------------------------
+
+    def test_malformed_blocks_under_strict(self):
+        ds = self._xy_ds()
+        vis = self._xy_visual([{"type": "y-threshold", "label": "no value"}])
+        bundle = _bundle([ds], [vis])
+        findings = render_lint.run_render_checks(bundle)
+        self.assertTrue(any(f.is_fatal(strict=True) for f in findings
+                            if f.check == "annotation-malformed"))
+        self.assertFalse(any(f.is_fatal(strict=False) for f in findings
+                             if f.check == "annotation-malformed"))
 
 
 if __name__ == "__main__":
