@@ -374,6 +374,40 @@ describe('enhanceSpec — bump chart (multi-series line on a rank field)', () =>
   });
 });
 
+// ── Multi-series line: shared tooltip rows keyed for color swatches ─────────
+
+describe('enhanceSpec — multi-series line shared tooltip', () => {
+  it('pins each series tooltip row title to the RAW series value (so swatch keying matches the color domain)', () => {
+    const rows = [
+      { year: 2010, region: 'Sub-Saharan Africa', rate: 110 },
+      { year: 2010, region: 'East Asia', rate: 55 },
+      { year: 2011, region: 'Sub-Saharan Africa', rate: 100 },
+      { year: 2011, region: 'East Asia', rate: 50 },
+    ];
+    const spec = {
+      mark: { type: 'line' },
+      encoding: {
+        x: { field: 'year', type: 'quantitative' },
+        y: { field: 'rate', type: 'quantitative' },
+        color: { field: 'region', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows) as Record<string, unknown>;
+    const layers = enhanced.layer as Record<string, unknown>[];
+    // the rule layer carries the pivot transform + the shared tooltip array
+    const ruleLayer = layers.find(
+      l => JSON.stringify((l as Record<string, unknown>).transform ?? '').includes('pivot'),
+    ) as Record<string, unknown>;
+    expect(ruleLayer).toBeTruthy();
+    const tip = (ruleLayer.encoding as Record<string, Record<string, unknown>[]>).tooltip;
+    // a row exists whose title is the EXACT series value — a hyphen must survive
+    // (Vega would otherwise humanize "Sub-Saharan Africa" -> "Sub Saharan Africa")
+    const africa = tip.find(t => t.field === 'Sub-Saharan Africa');
+    expect(africa).toBeTruthy();
+    expect((africa as Record<string, unknown>).title).toBe('Sub-Saharan Africa');
+  });
+});
+
 // ── Strip / beeswarm gets jitter ───────────────────────────────────────────
 
 describe('enhanceSpec — strip/beeswarm (point + one categorical axis)', () => {

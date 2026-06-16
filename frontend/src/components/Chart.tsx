@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { VegaEmbed } from 'react-vega';
-import type { VisualizationSpec } from 'vega-embed';
+import type { Result, VisualizationSpec } from 'vega-embed';
+import { formatValue } from 'vega-tooltip';
 import type { Dataset, VegaLiteSpec, VisualAnnotation } from '../types/story';
 import { buildTheme } from './chartTheme';
 import { enhanceSpec, usesGeoshape } from './enhanceSpec';
@@ -13,9 +14,81 @@ interface ChartProps {
   annotations?: VisualAnnotation[];
 }
 
+// A multi-series tooltip lists one row per line; matching a row to its line by
+// name alone is hard. We prepend each row with a color swatch sampled from the
+// LIVE chart's `color` scale, so the swatch is always exactly the line's color.
+const swatchHtml = (color: string) =>
+  `<span style="display:inline-block;width:9px;height:9px;border-radius:2px;` +
+  `margin-right:7px;background:${color};vertical-align:middle"></span>`;
+
 export const Chart: React.FC<ChartProps> = ({ dataset, spec, annotations }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [visible, setVisible] = useState(false);
+
+  // series value -> rendered color, sampled from the chart's ordinal `color`
+  // scale after embed. Mutable ref so the (stable-identity) tooltip formatter
+  // reads the latest mapping at hover time without forcing a re-embed.
+  const colorMapRef = useRef<Map<string, string>>(new Map());
+
+  const handleEmbed = useCallback((result: Result) => {
+    const map = new Map<string, string>();
+    try {
+      // Only categorical (ordinal) color scales map a series NAME to a color;
+      // a continuous/choropleth color scale has no per-series swatch to show.
+      const scale = result.view.scale('color') as
+        | (((v: unknown) => unknown) & { type?: string; domain?: () => unknown[] })
+        | undefined;
+      if (scale && scale.type === 'ordinal' && typeof scale.domain === 'function') {
+        for (const d of scale.domain()) {
+          const c = scale(d);
+          if (typeof c === 'string') map.set(String(d), c);
+        }
+      }
+    } catch {
+      /* chart has no color scale — leave the map empty (no swatches) */
+    }
+    colorMapRef.current = map;
+  }, []);
+
+  // Custom tooltip renderer: same table vega-tooltip builds, but each row whose
+  // key is a known series gets a leading color swatch. Falls back to the stock
+  // formatter for non-object values or charts with no ordinal color scale.
+  const formatTooltip = useCallback(
+    (value: unknown, valueToHtml: (v: unknown) => string, maxDepth: number, baseURL: string) => {
+      const colorMap = colorMapRef.current;
+      if (colorMap.size === 0 || value === null || typeof value !== 'object' || Array.isArray(value)) {
+        return formatValue(value, valueToHtml, maxDepth, baseURL);
+      }
+      const { title, ...rest } = value as Record<string, unknown>;
+      let content = '';
+      if (title) content += `<h2>${valueToHtml(title)}</h2>`;
+      const keys = Object.keys(rest);
+      if (keys.length === 0) return content || '{}';
+      content += '<table>';
+      for (const key of keys) {
+        let val = rest[key];
+        if (val === undefined) continue;
+        if (val !== null && typeof val === 'object') val = JSON.stringify(val);
+        const color = colorMap.get(key);
+        content +=
+          `<tr><td class="key">${color ? swatchHtml(color) : ''}${valueToHtml(key)}</td>` +
+          `<td class="value">${valueToHtml(val)}</td></tr>`;
+      }
+      content += '</table>';
+      return content;
+    },
+    [],
+  );
+
+  const embedOptions = useMemo(
+    () => ({
+      actions: false,
+      renderer: 'svg' as const,
+      tooltip: { theme: 'custom', offsetX: 8, offsetY: 8, formatTooltip },
+      loader: restrictedLoader,
+    }),
+    [formatTooltip],
+  );
 
   // Reveal + run the SVG entrance animations once the chart scrolls into view.
   // A timeout safety net guarantees the chart is never left hidden if it sits
@@ -87,12 +160,8 @@ export const Chart: React.FC<ChartProps> = ({ dataset, spec, annotations }) => {
     >
       <VegaEmbed
         spec={hydratedSpec}
-        options={{
-          actions: false,
-          renderer: 'svg',
-          tooltip: { theme: 'custom', offsetX: 8, offsetY: 8 },
-          loader: restrictedLoader,
-        }}
+        options={embedOptions}
+        onEmbed={handleEmbed}
         style={{ display: 'block', width: '100%' }}
       />
     </div>

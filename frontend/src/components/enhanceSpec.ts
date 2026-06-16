@@ -683,6 +683,11 @@ function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
       ...seriesVals.map(v => ({
         field: String(v),
         type: 'quantitative',
+        // Pin the row label to the RAW series value. Without this Vega derives a
+        // humanized title (e.g. "Sub-Saharan Africa" -> "Sub Saharan Africa"),
+        // which would no longer match the color-scale domain value the tooltip
+        // swatch is keyed on, leaving that row swatch-less.
+        title: String(v),
         ...(yFmt ? { format: yFmt } : {}),
       })),
     ];
