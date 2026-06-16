@@ -15,6 +15,7 @@ hypothesis — the agent never picks an angle from memory and then searches to c
 | `PROMPT.md` | The operating prompt given to the scheduled Claude agent on each run. Encodes the 8 pipeline stages, source constraints, billing hygiene, and hard validation checklist. |
 | `scoring.md` | The candidate **scoring rubric** (value function) the agent applies in Stage 2/3: four 0–3 axes (Novelty-to-informed-reader, Timeliness, Non-circularity, Synthesis depth) with bands, hard gates, and worked examples. A durable artifact a later automated critic stage can attack. |
 | `submit.py` | Helper script: validates a Story bundle JSON file against `schema/story.schema.json`, then POSTs it to the API. Supports `--dry-run` to validate without POSTing. **A bad bundle never reaches the API** — the script exits nonzero on any validation failure. |
+| `build_bundle.py` | **Programmatic bundle builder** (`BundleBuilder`) — the agent calls this in Stage 5 instead of hand-writing the story JSON. `add_catalog_dataset(id, year=)` and `add_derived_join(...)` pull catalog rows **verbatim** (no rounding → row-provenance passes), and `add_scatter(..., stats_from=(a,b))` **computes** the stats and auto-fills `n`/`pearson_r`/`value_columns`/`source_dataset_id` from those exact rows. Because no load-bearing number is typed by hand, its output passes `submit.py --dry-run --strict` + integrity + `render_lint --strict` on the first try. `add_visual(...)` is the escape hatch for any mark; read the module docstring for the full API. Stdlib only (may import `catalog.join`/`catalog.derive`). |
 | `news.py` | Discovery script (the news analog of the data catalog): harvests **current headlines** from a curated set of agent-fetchable RSS/Atom feeds (Al Jazeera, Google News, BBC, Guardian, NPR, PBS, CNBC) and prints them structured (headline / source / url / date), with a `--json` mode. The agent runs it FIRST (Stage 1) to **observe what is actually in the news** and extract candidate themes — instead of guessing an angle from memory and searching to confirm it. Stdlib-only; fails gracefully per source; exits nonzero only if every source fails. |
 | `critique.py` | Helper script (the **editorial sibling** of the statistical-integrity gate): a deterministic "hostile editor" that runs over a finished `bundle.json` and attacks the `scoring.md` rubric axes — flags **overclaim-on-a-weak-r** (strong/reversal wording over `\|r\| < 0.3`), **textbook patterns** (ecological-fallacy "both track wealth" chestnuts), **circularity candidates** (true-by-construction findings), **low-synthesis** (single famous series, no join), and **evergreen-without-peg**. Severity-tagged + actionable. `--strict` promotes warnings to fatal (advisories never block). Used in Stage 6.5. Stdlib-only; clean exit codes. |
 | `render_lint.py` | Helper script (the **render sibling** of the integrity gate): statically inspects each visual's `vega_lite` spec **together with its dataset rows** and flags chart-legibility tells BEFORE a browser render — **point-label crowding** (the 57-point connected-scatter case the frontend auto-labels into a mess), **too-many-series** (>8 nominal color/detail categories), **annotation-out-of-range** (a literal point/band/threshold coordinate outside the plotted data), plus advisories (scatter overplot, many-category bars). Mirrors `enhanceSpec.ts` so it predicts the rendered mark, not just the literal JSON. `--strict` promotes warnings to fatal; `--json` for a findings array. Used in Stage 6. Stdlib-only; clean exit codes. |
@@ -171,6 +172,15 @@ Expected: `Clean — no render-legibility tells`, exit 0. Run it on your own `bu
 Stage 6; it flags point-label crowding (the 57-point connected-scatter mess), >8-series
 legends, and out-of-range annotations before they ever reach a browser. Warnings block under
 `--strict`; advisories are coaching. Add `--json` for a findings array.
+
+### 5c. Look at the rendered charts — one per visual (browser, Stage 6)
+
+`render_lint.py` is static; to confirm each chart actually *draws*, render it. `scripts/verify-ui.mjs`
+now writes a **per-visual screenshot (`verification/visual-*.png`) for EACH chart**, not just
+whole-page shots — so the self-review scrutinizes one beat at a time. Boot the backend + Vite
+dev server, seed/publish the story, then run the harness; **Read every `verification/visual-*.png`**
+and confirm each chart plots real data (not blank), the surprise is legible, and any choropleth
+is filled (not the blank-map mismatch).
 
 ### 6. Check dedupe against a running server
 

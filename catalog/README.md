@@ -20,7 +20,10 @@ catalog/
   manifest.json        registry of datasets (id, domain, join_keys, source_url, license, ...)
   fetch.py             download raw bytes -> parse -> tidy long CSV + provenance meta
   join.py              inner_join(id_a, id_b) -> joined rows + Pearson r with robustness
+                       (--year YYYY: single-year cross-section, badge-accurate stat)
   derive.py            synthesis primitives: multi-join, per-capita/ratio/index, residualize
+  screen.py            sweep every pair, rank relationships that SURVIVE the wealth control
+  mapcheck.py          check a dataset's region keys cover a map geometry (run before any map)
   README.md            this file
   data/                materialized outputs (created by fetch.py)
     <id>.raw           the exact bytes fetched (OWID CSV; FRED entries store a marker)
@@ -92,8 +95,15 @@ with robustness checks — never estimated by eye.
 
 CLI:
 ```
-python3 catalog/join.py <id_a> <id_b> [--on iso3,year] [--value-a col] [--value-b col]
+python3 catalog/join.py <id_a> <id_b> [--on iso3,year] [--value-a col] [--value-b col] [--year YYYY]
 ```
+
+**`--year YYYY` (single-year cross-section mode).** The default pools all years, so its
+Pearson r is computed over a panel. A one-year scatter, though, ships only that year's rows —
+and its `stats` badge must equal what the integrity gate recomputes from those exact rows.
+`--year YYYY` (and `inner_join(year=)`) joins on the **non-year** entity key for that one year
+and computes Pearson over exactly those rows, so the shipped badge matches. **For any
+single-year scatter, take the badge number from `--year`, not from the pooled default.**
 
 Importable API (other agents reuse this):
 ```python
@@ -162,22 +172,65 @@ python3 catalog/derive.py residualize  <id_outcome> <id_predictor> <id_control>
   residuals. It prints **`raw r` vs `partial r`**: a high raw r that collapses to ~0 is the
   confound (the link was the control all along); a raw r that survives is a genuinely novel
   finding. This is the honest "does the relationship survive the wealth confound?" test that
-  powers the Synthesis axis of `agent/scoring.md`. Real catalog example:
+  powers the Synthesis axis of `agent/scoring.md`. **For a right-skewed positive control (GDP,
+  population) it ALSO computes a LOG-control partial and reports `headline_partial_r` — the
+  honest number.** When the linear and log partials disagree, trust the log one (the linear
+  partial leaves wealth variance in the residuals). It also **warns when the panel is POOLED**
+  across years (the `[iso3, year]` join double-counts entities → autocorrelation-inflated
+  n/r); don't trust a partial on a pooled panel — restrict to a single cross-section first.
+  Real catalog example — note the honest number collapses where the linear partial misleads:
   ```
   $ python3 catalog/derive.py residualize life-expectancy meat-consumption gdp-per-capita
     raw   r(predictor, outcome):           +0.6872
-    partial r (control removed from both): +0.4296
-    r(control, outcome):                   +0.6577
-    caption-ready: "raw r(meat-consumption, life-expectancy) = +0.69; after controlling for
-                    gdp-per-capita, partial r = +0.43 (the link weakens but survives …)"
+    partial r (linear control, both):      +0.4296
+    partial r (LOG control, both):         +0.0985   <- headline_partial_r (the honest one)
+    WARNING: pooled panel … restrict to a single cross-section (one --year).
+    caption-ready: "… after controlling for gdp-per-capita (log-control), partial r = +0.10
+                    (the link is the control confound — it collapses …)"
   ```
   The returned dataset adds `resid_outcome` / `resid_predictor` columns; ship it as the
-  `derived_from` Dataset for the relate beat and put `partial_r` (and `raw_r`) in the caption.
+  `derived_from` Dataset for the relate beat and put `headline_partial_r` (and `raw_r`) in the
+  caption.
 
 > The numbers `derive.py` prints are **exact** (copy them verbatim into captions / `stats`
 > badges); the integrity gate recomputes them from the rows you ship, so a typo fails the
 > bundle. `partial_r` equals `Pearson(resid_predictor, resid_outcome)` over the residual
 > columns the dataset carries.
+
+## Screening for non-confound findings (`screen.py`)
+
+`screen.py` is the high-leverage "find a niche, non-obvious finding" move (Stage 2–3 of
+`agent/PROMPT.md`). Instead of hand-testing pairs one at a time, it sweeps **every** pair of
+catalog series, holds a wealth/development control constant via `derive.py::residualize` (so
+it uses the same honest `headline_partial_r` math), and ranks the relationships that **survive**
+the control above the confounds that collapse.
+
+```
+python3 catalog/screen.py --control gdp-per-capita[,<id>...] [--year auto] [--min-n N] [--top K] [--json]
+```
+- `--control` — one or more catalog ids to hold constant (default `gdp-per-capita`, then HDI).
+  Pass the raw GDP series, not a pre-logged one — `residualize` log-transforms a right-skewed
+  control internally (double-logging is wrong).
+- `--year` — a fixed cross-section year, or `auto` (default): per pair, the year that maximizes
+  joined coverage (so each ranked r is a true one-row-per-country cross-section, not a pooled
+  panel).
+- The survivors (raw |r|≥0.3 whose honest partial stays meaningful) are candidate findings;
+  the collapsing pairs are the textbook wealth-confound traps to skip.
+
+## Map coverage check (`mapcheck.py`) — run before any choropleth
+
+`mapcheck.py` is the structural guard against the classic blank-map mismatch (ISO-alpha3 keys
+on a world map that expects M49; unpadded FIPS on a US map). **Validation cannot catch a blank
+map — run this before committing to any choropleth.**
+
+```
+python3 catalog/mapcheck.py <dataset_id> --geo world|us-states|us-counties [--year YYYY]
+```
+It loads `data/<id>.csv`, auto-detects the region-key column (`m49` for world, `fips` for US;
+override with `--key`), and reports how many of the geometry's features your keys cover plus the
+unmatched ids. A low/zero match means you keyed on the wrong column (e.g. `iso3` instead of
+`m49` for a world map) — fix the join key before building the beat. The low-res world geometry
+legitimately omits micro-states; major countries dropping is a bug.
 
 ## Adding a dataset
 
