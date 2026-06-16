@@ -57,6 +57,13 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
            [--value <col>] [--min-n N] [--json]
        python3 catalog/screen.py --scan-change-points [--min-n N] [--top K] [--json]
 
+  7. WITHIN — fixed-effects panel regression: "WITHIN an entity over time, does the
+     predictor still move the outcome?" Inner-join on [entity, year], demean by entity,
+     refit, and report each predictor's WITHIN beta against its POOLED beta (the within-
+     vs-between contrast). Optionally restrict to a subset of entities:
+       python3 catalog/screen.py --within <outcome_id> --predictors a,b,c \
+           [--entities X,Y,Z] [--min-n N] [--json]
+
     --control     one or more catalog dataset ids to hold constant (comma-separated).
                   Aliases: 'loggdp'->gdp-per-capita (the log happens inside residualize),
                   'hdi'->the HDI series if present. Default: gdp-per-capita (then hdi).
@@ -90,7 +97,7 @@ try:
     from catalog.derive import (
         residualize, multi_regress, residuals_from_rows, cluster_entities,
         multi_join, _is_right_skewed, _sq_dist,
-        segment_series_from_rows,
+        segment_series_from_rows, within_regress,
     )
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
@@ -103,7 +110,7 @@ except Exception:  # pragma: no cover - path/layout fallback
     from catalog.derive import (
         residualize, multi_regress, residuals_from_rows, cluster_entities,
         multi_join, _is_right_skewed, _sq_dist,
-        segment_series_from_rows,
+        segment_series_from_rows, within_regress,
     )
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
@@ -1168,6 +1175,94 @@ def _whole_line_sse(rows, value_field):
 
 
 # ---------------------------------------------------------------------------
+# Mode 7: WITHIN — fixed-effects panel regression (within vs between).
+# ---------------------------------------------------------------------------
+# multi_regress's pooled fit answers "across entities"; this asks the honest panel
+# question "WITHIN an entity over time, does the predictor still move the outcome?". It
+# runs derive.within_regress (inner-join on [entity, year], demean each variable by its
+# entity mean, refit) and reports the within betas alongside the POOLED betas for the
+# within-vs-between contrast — they routinely disagree, and that gap is the finding. No
+# math is reimplemented here; within_regress runs the certified within/pooled fits.
+
+def screen_within(outcome_id, predictor_ids, entities=None, min_n=20, data_dir=None):
+    """Fit the within-entity (fixed-effects) panel model of `outcome_id` on `predictor_ids`
+    and report each predictor's WITHIN beta against its POOLED beta — the within-vs-between
+    contrast. Optionally restrict to a subset of `entities` (entity keys or labels).
+
+    Runs catalog.derive.within_regress (inner-join on [entity, year], demean by entity, refit;
+    no math reimplemented here). Returns a dict the CLI/JSON both render, or an {"error": ...}
+    record when the join is not an estimable within panel.
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    predictor_ids = list(predictor_ids)
+    res = within_regress(outcome_id, predictor_ids, entities=entities, data_dir=data_dir)
+    if res is None:
+        return {"error": f"{outcome_id} ~ {','.join(predictor_ids)} is not an estimable "
+                "within panel (no [entity,year] key, <2 entities, or insufficient within "
+                "df)", "outcome": outcome_id}
+    s = res["stats"]
+    pooled_betas = s.get("pooled_betas") or {}
+    predictors_stats = {}
+    for f in res["predictor_fields"]:
+        p = s["predictors"][f]
+        pb = pooled_betas.get(f) or {}
+        predictors_stats[f] = {
+            "within_beta": p["beta_std"],
+            "within_partial_r": p["partial_r"],
+            "pooled_beta": pb.get("beta_std"),
+            "transform": p["transform"],
+            "vif": p["vif"],
+        }
+    return {
+        "mode": "within",
+        "outcome": outcome_id,
+        "predictors": predictor_ids,
+        "entity_field": res["entity_field"],
+        "n": res["n"],
+        "n_entities": s["n_entities"],
+        "n_years": res["n_years"],
+        "r2": s["r2"],
+        "predictors_stats": predictors_stats,
+        "warnings": list(s.get("warnings", [])),
+    }
+
+
+def _print_within(res):
+    """Render the within-entity (fixed-effects) panel screen (mode 7)."""
+    if res.get("error"):
+        print(f"ERROR: {res['error']}", file=sys.stderr)
+        sys.exit(1)
+    print("=" * 78)
+    print(f"WITHIN SCREEN — fixed-effects panel of {res['outcome']} (within an entity "
+          "over time)")
+    print(f"  entity key: {res['entity_field']}    n: {res['n']}    "
+          f"n_entities: {res['n_entities']}    n_years: {res['n_years']}")
+    r2 = res["r2"]
+    print(f"  within R^2: {('None' if r2 is None else f'{r2:.3f}')}")
+    print(f"  predictors: {', '.join(res['predictors'])}")
+    print("  within_beta = standardized slope after demeaning by entity (each entity its "
+          "own control);")
+    print("  pooled_beta = the cross-entity slope. They routinely DISAGREE — that gap is "
+          "the finding.")
+    print("=" * 78)
+
+    pid_w = max([len("predictor")]
+                + [len(f) for f in res["predictors_stats"]] + [16])
+    header = (f"{'predictor':<{pid_w}}  {'within_beta':>11}  {'pooled_beta':>11}  "
+              f"{'tf':>3}  {'VIF':>6}")
+    print(header)
+    print("-" * len(header))
+    for f, p in res["predictors_stats"].items():
+        vif = p["vif"]
+        vif_s = "  None" if vif is None else f"{vif:6.2f}"
+        print(f"{f:<{pid_w}}  {_fmt(p['within_beta'])}  {_fmt(p['pooled_beta'])}  "
+              f"{p['transform'][:3]:>3}  {vif_s}")
+    print("-" * len(header))
+    for w in res["warnings"]:
+        print(f"\n  WARNING: {w}")
+
+
+# ---------------------------------------------------------------------------
 # Mode 3: Simpson's / sign-reversal scanner.
 # ---------------------------------------------------------------------------
 # A pooled correlation whose sign DISAGREES with the consistent within-subgroup sign is a
@@ -1675,6 +1770,8 @@ def main():
 
     raw_controls = None
     outcome = None
+    within = None
+    raw_entities = None
     raw_predictors = None
     reversals = False
     defiers = None
@@ -1699,6 +1796,10 @@ def main():
             raw_controls = args[i + 1].split(","); i += 2
         elif a == "--outcome":
             outcome = args[i + 1]; i += 2
+        elif a == "--within":
+            within = args[i + 1]; i += 2
+        elif a == "--entities":
+            raw_entities = args[i + 1]; i += 2
         elif a == "--predictors":
             raw_predictors = args[i + 1]; i += 2
         elif a == "--reversals":
@@ -1749,6 +1850,17 @@ def main():
             print(json.dumps(result, indent=2))
             return
         _print_outcome(result, top)
+        return
+
+    if within is not None:
+        predictors = [p for p in (raw_predictors.split(",") if raw_predictors else []) if p]
+        entities = ([e for e in raw_entities.split(",") if e] if raw_entities else None)
+        result = screen_within(within, predictors, entities=entities, min_n=min_n,
+                               data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_within(result)
         return
 
     if defiers is not None:

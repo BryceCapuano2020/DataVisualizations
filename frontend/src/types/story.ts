@@ -75,6 +75,14 @@ export interface RegressionModel {
   n: number;
   /** True when the rows pool a multi-year panel (n double-counts entities). */
   pooled?: boolean;
+  /**
+   * True for a within-entity (fixed-effects) panel fit: every variable demeaned
+   * by its entity mean, so the betas are the within (over-time, per-entity)
+   * estimates rather than the pooled cross-entity ones.
+   */
+  within?: boolean;
+  /** Number of entities whose means were absorbed (within fits only). */
+  n_entities?: number;
 }
 
 /**

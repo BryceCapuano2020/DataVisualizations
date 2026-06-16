@@ -40,7 +40,7 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-          Multivariate model
+          {model.within ? 'Within-entity model' : 'Multivariate model'}
         </span>
         {hasR2 && (
           <span className="font-serif text-[15px] text-ink">
@@ -59,7 +59,15 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
             n&nbsp;=&nbsp;<span className="tabular-nums">{n}</span>
           </span>
         )}
-        {model.pooled && (
+        {model.within && (
+          <span className="text-[12px] text-ink-muted">
+            fixed effects
+            {typeof model.n_entities === 'number'
+              ? ` · ${model.n_entities} entities`
+              : ''}
+          </span>
+        )}
+        {model.pooled && !model.within && (
           <span className="text-[12px] text-ink-muted">pooled panel</span>
         )}
       </div>
@@ -101,6 +109,13 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
             );
           })}
         </ul>
+      )}
+      {model.within && (
+        <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">
+          <span className="font-semibold text-ink-light">Within-entity:</span> each variable is
+          demeaned by its entity, so this is the over-time relationship inside entities (stable
+          entity differences are held out) — it can differ from the cross-entity pattern.
+        </p>
       )}
       {stats.robustness && (
         <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">

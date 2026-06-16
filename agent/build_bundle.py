@@ -74,6 +74,7 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     multi_regress,
     regress_from_rows,
     residuals_from_rows,
+    within_regress,
     cluster_entities,
     segment_series_from_rows,
     _ols_multi,
@@ -318,6 +319,7 @@ class BundleBuilder:
         self._robustness = {}        # dataset_id -> auto robustness sentence (from join diagnostics)
         self._last_regression = None  # metadata from the most recent add_regression call
         self._last_change_point = None  # metadata from the most recent add_change_point call
+        self._last_within = None  # metadata from the most recent add_within_regression call
 
     # --- story-level setters (chainable) ---
 
@@ -872,6 +874,13 @@ class BundleBuilder:
         }
         if stats_block.get("adj_r2") is not None:
             model["adj_r2"] = _round_or_none(stats_block["adj_r2"])
+        # A within (fixed-effects) fit carries within=True + n_entities so the gate
+        # demeans by the entity key and recomputes the within model (a pooled fit sets
+        # neither). within fits do not set `pooled`, so it stays False above.
+        if stats_block.get("within"):
+            model["within"] = True
+            if stats_block.get("n_entities") is not None:
+                model["n_entities"] = stats_block["n_entities"]
         return {
             "relationship": "regression",
             "source_dataset_id": source_dataset_id,
@@ -1072,6 +1081,186 @@ class BundleBuilder:
             callout=callout, annotations=annotations, stats=stats,
         )
         self._last_residual_plot = {"visual_id": vid, "source_dataset_id": new_id}
+        return vid
+
+    def add_within_regression(self, outcome_id, predictor_ids, entities=None, on=None,
+                              log_skewed=True, caption=None, visual_id=None, callout=None,
+                              annotations=None, ds_id=None, x_title=None, y_title=None,
+                              tooltip=None):
+        """Ship a WITHIN-ENTITY (fixed-effects) panel finding: a certified within `model`
+        badge + the classic within/FE trajectory visual.
+
+        Runs catalog.derive.within_regress(outcome_id, predictor_ids, entities=) to inner-
+        join the outcome + predictors on their shared [entity, year] key and fit the within
+        model (every variable demeaned by its entity mean, so time-invariant entity levels
+        are absorbed). Ships the RAW joined panel rows VERBATIM (no residual columns) and a
+        within `model` badge (within=True, n_entities); because the badge columns are the raw
+        shipped columns and the within fit comes from the same engine the integrity gate
+        recomputes with (demean by the entity key, refit), the badge recompute-PASSES
+        integrity by construction. within fits never set `pooled`.
+
+        `entities` restricts the panel to a subset of entity keys/labels BEFORE the fit (for
+        a focused within story). The default visual is a connected scatter — x = the first
+        predictor, y = the outcome, one connected path per entity — the canonical within/FE
+        trajectory plot. The caption summarizes the headline within-vs-pooled (between)
+        contrast for the top predictor. Returns the visual id; the derived dataset id is
+        stored on self._last_within.
+
+        Unlike the cross-section helpers, the outcome + predictor catalog parents are auto-
+        added FULL (no year trim) — the within fit needs the whole time range, not a single
+        cross-section.
+        """
+        res = within_regress(outcome_id, list(predictor_ids), entities=entities, on=on,
+                             log_skewed=log_skewed, data_dir=_DATA_DIR)
+        if res is None:
+            raise ValueError(
+                f"within_regress({outcome_id!r}, {list(predictor_ids)!r}) returned no model "
+                "(not an estimable within panel — no [entity,year] key, <2 entities, or "
+                "insufficient within df). Loosen the entities/predictors."
+            )
+        entity_field = res["entity_field"]
+        outcome_field = res["outcome_field"]
+        pred_fields = list(res["predictor_fields"])
+        stats_block = res["stats"]
+        pred_stats = stats_block["predictors"]
+        rows = res["rows"]  # RAW joined panel rows the within badge was fit on (ship verbatim).
+
+        # Ship the parents verbatim so derived_from resolves (each passes row-provenance).
+        # The within fit needs the FULL panel (the whole time range), so add the parents
+        # full — never year-trimmed.
+        for pid in [outcome_id] + list(predictor_ids):
+            self.add_catalog_dataset(pid)
+
+        new_id = ds_id or f"{outcome_id}-within-" + "-".join(predictor_ids)
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        # The key columns present in the join (the entity key + year); the join also carries
+        # a 'label' column shipped as 'country'.
+        key_cols = [c for c in res["columns"] if c in _KEY_COLS]
+        has_year = "year" in res["columns"]
+
+        # --- Assemble shipped rows: entity key (string) + year (string) + country (string)
+        # + the RAW outcome and predictor values (float, verbatim). NO residual columns. ---
+        out_rows = []
+        for r in rows:
+            nr = {entity_field: r[entity_field]}
+            if has_year and "year" in r:
+                nr["year"] = r["year"]
+            nr["country"] = r.get("label", "")
+            nr[outcome_field] = float(r[outcome_field])
+            for f in pred_fields:
+                nr[f] = float(r[f])
+            out_rows.append(nr)
+
+        columns = [{"name": entity_field, "type": "string"}]
+        if has_year:
+            columns.append({"name": "year", "type": "string"})
+        columns.append({"name": "country", "type": "string"})
+        columns.append({"name": outcome_field, "type": "number"})
+        for f in pred_fields:
+            columns.append({"name": f, "type": "number"})
+
+        # --- Within-vs-pooled (between) contrast per predictor, for the note + caption. ---
+        pooled_betas = stats_block.get("pooled_betas") or {}
+        contrast = []
+        for f in pred_fields:
+            wb = pred_stats[f].get("beta_std")
+            pb = (pooled_betas.get(f) or {}).get("beta_std")
+            wb_s = f"{wb:+.2f}" if isinstance(wb, (int, float)) else "n/a"
+            pb_s = f"{pb:+.2f}" if isinstance(pb, (int, float)) else "n/a"
+            contrast.append(f"{f}: within β={wb_s} vs pooled β={pb_s}")
+
+        ents_phrase = (f" restricted to {len(entities)} entities ({', '.join(entities)})"
+                       if entities else " across all joined entities")
+        note = (
+            f"Within-entity (fixed-effects) join of catalog datasets {outcome_id!r} "
+            f"(outcome) on predictors {list(predictor_ids)!r}: inner-joined on "
+            f"{'+'.join(res['on'])}{ents_phrase}, then every variable demeaned by its "
+            f"{entity_field} mean and refit via catalog.derive.within_regress_from_rows "
+            f"(deterministic, pure-stdlib OLS; the integrity gate recomputes the within model "
+            f"by demeaning the shipped columns by {entity_field} and refitting). The outcome "
+            f"and predictor columns carry verbatim parent values (the FULL panel, no year "
+            f"trim — the within fit spans the whole time range). Within vs pooled (between) "
+            f"betas: " + "; ".join(contrast) + "."
+        )
+        meta_o = _load_meta(outcome_id)
+        self._datasets.append({
+            "id": new_id,
+            "columns": columns,
+            "rows": out_rows,
+            "source_url": meta_o["source_url"],
+            "publisher": meta_o["publisher"],
+            "license": meta_o["license"],
+            "retrieved_at": _now_rfc3339(),
+            "derived_from": [outcome_id] + list(predictor_ids),
+            "methodology_note": note,
+        })
+        self._dataset_ids.add(new_id)
+
+        # --- The certified within model badge (within=True + n_entities via the shared
+        # builder, which reads stats_block["within"]/["n_entities"]). ---
+        badge = self._build_model_badge(new_id, outcome_field, pred_fields,
+                                        stats_block, pred_stats)
+
+        # --- Default caption: the headline within-vs-between contrast for the top predictor
+        # (largest |within beta|). ---
+        if caption is None:
+            def _awb(f):
+                b = pred_stats[f].get("beta_std")
+                return abs(b) if isinstance(b, (int, float)) else -1.0
+            top_pred = max(pred_fields, key=_awb)
+            wb = pred_stats[top_pred].get("beta_std")
+            pb = (pooled_betas.get(top_pred) or {}).get("beta_std")
+            pred_label = top_pred.replace("_", " ")
+            out_label = outcome_field.replace("_", " ")
+            if isinstance(wb, (int, float)) and isinstance(pb, (int, float)):
+                if (wb * pb) < 0:
+                    cmp_word = "opposite to"
+                elif abs(wb) < abs(pb):
+                    cmp_word = "weaker than"
+                else:
+                    cmp_word = "stronger than"
+                caption = (
+                    f"Within entities over time, {pred_label} tracks {out_label} at "
+                    f"standardized β={wb:+.2f} — {cmp_word} the pooled cross-entity "
+                    f"β={pb:+.2f}. Fixed effects hold each entity's stable level constant."
+                )
+            else:
+                caption = (
+                    f"Within entities over time, {pred_label} tracks {out_label} after "
+                    f"holding each entity's stable level constant (fixed effects)."
+                )
+
+        # --- The within/FE trajectory visual: a connected scatter, one path per entity. ---
+        tooltip_default = [
+            {"field": "country", "type": "nominal"},
+            {"field": "year", "type": "ordinal"},
+            {"field": pred_fields[0], "type": "quantitative"},
+            {"field": outcome_field, "type": "quantitative"},
+        ]
+        if not has_year:
+            # Drop the year tooltip entry when year is not a shipped column.
+            tooltip_default = [t for t in tooltip_default if t["field"] != "year"]
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "mark": {"type": "line", "point": True, "opacity": 0.7, "strokeWidth": 1.5},
+            "encoding": {
+                "x": {"field": pred_fields[0], "type": "quantitative",
+                      "title": x_title or pred_fields[0].replace("_", " ")},
+                "y": {"field": outcome_field, "type": "quantitative",
+                      "title": y_title or outcome_field.replace("_", " ")},
+                "color": {"field": "country", "type": "nominal", "title": entity_field},
+                "detail": {"field": "country", "type": "nominal"},
+                "tooltip": tooltip if tooltip is not None else tooltip_default,
+            },
+        }
+        vid = self.add_visual(
+            new_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=badge,
+        )
+        self._last_within = {"visual_id": vid, "source_dataset_id": new_id,
+                             "n_entities": stats_block.get("n_entities")}
         return vid
 
     def add_typology(self, feature_ids, k=None, year=None, on=None, caption=None,

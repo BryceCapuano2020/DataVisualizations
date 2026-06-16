@@ -1556,7 +1556,7 @@ def multi_regress(id_outcome, predictor_ids, year=None, on=None, standardize=Tru
     }
 
 
-def within_regress(id_outcome, predictor_ids, on=None, log_skewed=True,
+def within_regress(id_outcome, predictor_ids, entities=None, on=None, log_skewed=True,
                    values=None, value_outcome=None, data_dir=None):
     """Fixed-effects (within-entity) multiple regression over a PANEL — the honest answer to
     multi_regress's pooled-panel warning. Inner-joins the outcome + predictor datasets on
@@ -1565,6 +1565,12 @@ def within_regress(id_outcome, predictor_ids, on=None, log_skewed=True,
     within_regress_from_rows. Also reports the POOLED betas (regress_from_rows on the same raw
     rows) for contrast: pooled answers "across entities", within answers "within an entity
     over time", and they routinely disagree — that gap is the story.
+
+    entities: optional list/set of entity keys (e.g. iso3) OR human labels (country/state)
+              to restrict the panel to, applied to the joined rows BEFORE the within/pooled
+              fit (a row is kept if its entity-key value OR its 'label' value is in the set).
+              None (the default) keeps every joined entity; a focused subset lets a caller
+              fit the within model on just the entities a story features.
 
     Returns a multi_regress-shaped envelope ("op":"within_regress") whose `stats` carry the
     WITHIN model (within=True, n_entities) plus a `pooled_betas` sub-block for the contrast,
@@ -1594,6 +1600,13 @@ def within_regress(id_outcome, predictor_ids, on=None, log_skewed=True,
     f_out = res["value_fields"][0]
     f_preds = res["value_fields"][1:]
     rows = res["rows"]
+
+    # Optional entity subset: keep only the rows whose entity-key value OR human label is in
+    # `entities`, applied BEFORE the within/pooled fit so a story can focus on its own set.
+    if entities:
+        wanted = set(entities)
+        rows = [r for r in rows
+                if r.get(entity_field) in wanted or r.get("label") in wanted]
 
     # Per-predictor transform decision: multi_regress's exact right-skew auto-log rule.
     predictor_specs = []

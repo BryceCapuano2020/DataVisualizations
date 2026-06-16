@@ -59,6 +59,29 @@ describe('StatsBadge', () => {
     expect(screen.getByText(/a model fit, not proof of cause/i)).toBeInTheDocument();
   });
 
+  it('labels a within-entity (fixed-effects) badge and shows the entity count', () => {
+    const stats: VisualStats = {
+      relationship: 'regression',
+      model: {
+        outcome: 'happiness',
+        r2: 0.12,
+        n: 104,
+        within: true,
+        n_entities: 8,
+        predictors: [{ name: 'gdp_per_capita', beta_std: 0.11, transform: 'log' }],
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText('Within-entity model')).toBeInTheDocument();
+    const spanText = (substr: string) => (_c: string, el: Element | null) =>
+      el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
+    expect(screen.getByText(spanText('fixed effects · 8 entities'))).toBeInTheDocument();
+    expect(screen.getByText(/each variable is.*demeaned by its entity/i)).toBeInTheDocument();
+    // Not labeled the ordinary multivariate way, and not flagged as a pooled panel.
+    expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
+    expect(screen.queryByText('pooled panel')).not.toBeInTheDocument();
+  });
+
   it('renders a regression badge without crashing when predictors are missing fields', () => {
     const stats = {
       relationship: 'regression',
