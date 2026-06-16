@@ -326,6 +326,28 @@ describe('annotateSpec — x-band draws a single rect, not one per data row', ()
   });
 });
 
+// ── Box plot is themed + drops the zero baseline ───────────────────────────
+
+describe('enhanceSpec — box plot (distribution view)', () => {
+  it('themes the boxplot sub-marks and removes the forced zero baseline', () => {
+    const spec = {
+      mark: 'boxplot',
+      encoding: {
+        x: { field: 'region', type: 'nominal' },
+        y: { field: 'value', type: 'quantitative' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const mark = enhanced.mark as Record<string, unknown>;
+    expect(mark.type).toBe('boxplot');
+    expect(mark.median).toBeDefined();
+    expect(mark.box).toBeDefined();
+    // value axis loses the zero baseline so the boxes aren't crushed
+    const enc = enhanced.encoding as Record<string, Record<string, Record<string, unknown>>>;
+    expect(enc.y.scale.zero).toBe(false);
+  });
+});
+
 // ── Loader allowlist ───────────────────────────────────────────────────────
 
 describe('isAllowedUrl — loader allowlist', () => {

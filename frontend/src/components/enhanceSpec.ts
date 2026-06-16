@@ -745,6 +745,42 @@ function enhanceScatter(spec: AnyRec): AnyRec {
   return { ...rest, layer: layers };
 }
 
+// BOX PLOT (mark:"boxplot"): a native Vega-Lite composite mark that computes the
+// quartiles from raw rows — the platform's first true DISTRIBUTION view ("the mean
+// is a lie"). We only theme its sub-marks for the dark scheme: a soft accent box,
+// a bright median, muted whiskers/ticks, and small muted outliers. When the agent
+// encodes `color` (grouped boxes), the box fill is left to the color scale.
+function enhanceBoxplot(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const markBase = typeof spec.mark === 'object' ? spec.mark : {};
+  const p = palette();
+  const hasColor = !!enc.color?.field;
+
+  const mark: AnyRec = {
+    ...markBase,
+    type: 'boxplot',
+    size: markBase.size ?? 28,
+    median: { color: p.ink, strokeWidth: 2, ...(markBase.median ?? {}) },
+    rule: { color: p.inkMuted, ...(markBase.rule ?? {}) },
+    ticks: { color: p.inkMuted, ...(markBase.ticks ?? {}) },
+    outliers: { color: p.inkMuted, size: 16, opacity: 0.6, ...(markBase.outliers ?? {}) },
+    box: hasColor
+      ? { stroke: p.inkMuted, strokeWidth: 0.5, ...(markBase.box ?? {}) }
+      : { fill: p.accent, fillOpacity: 0.5, stroke: p.accent, strokeWidth: 1, ...(markBase.box ?? {}) },
+  };
+
+  // A box plot shows SPREAD, not magnitude-from-zero — a forced zero baseline
+  // crushes the boxes into a sliver. Drop it on the value (quantitative) axis when
+  // the agent didn't set a scale.
+  const valueCh = enc.y?.type === 'quantitative' ? 'y' : enc.x?.type === 'quantitative' ? 'x' : null;
+  let encoding = enc;
+  if (valueCh && enc[valueCh].scale === undefined) {
+    encoding = { ...enc, [valueCh]: { ...enc[valueCh], scale: { zero: false } } };
+  }
+
+  return { ...spec, mark, encoding };
+}
+
 // HEATMAP (rect): give a quantitative color channel a perceptual sequential
 // scheme if the agent didn't specify one, and add a hover stroke for the cell.
 function enhanceHeatmap(spec: AnyRec): AnyRec {
@@ -985,6 +1021,9 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
   }
   if (mt === 'point' || mt === 'circle' || mt === 'square') {
     return makeResponsive(enhanceScatter(responsive));
+  }
+  if (mt === 'boxplot') {
+    return makeResponsive(enhanceBoxplot(responsive));
   }
   if (mt === 'rect') {
     return makeResponsive(enhanceHeatmap(responsive));
