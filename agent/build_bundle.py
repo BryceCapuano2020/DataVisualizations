@@ -838,6 +838,10 @@ class BundleBuilder:
         multi_regress `stats` dict; `pred_stats` its `predictors` sub-dict keyed by field.
         """
         predictors_badge = []
+        # On a within (fixed-effects) fit the engine also ships the POOLED (cross-entity)
+        # beta per predictor for the within-vs-pooled contrast; attach it additively below.
+        is_within = bool(stats_block.get("within"))
+        pooled_betas = stats_block.get("pooled_betas") or {}
         for f in pred_fields:
             p = pred_stats[f]
             entry = {
@@ -851,6 +855,10 @@ class BundleBuilder:
                 entry["vif"] = _round_or_none(p["vif"])
             else:
                 entry["vif"] = None
+            if is_within:
+                pb = (pooled_betas.get(f) or {}).get("beta_std")
+                if isinstance(pb, (int, float)):
+                    entry["pooled_beta_std"] = _round_or_none(pb)
             predictors_badge.append(entry)
 
         model = {

@@ -30,6 +30,7 @@ import build_bundle  # noqa: E402
 from build_bundle import BundleBuilder  # noqa: E402
 import integrity  # noqa: E402
 import render_lint  # noqa: E402
+from catalog.derive import within_regress  # noqa: E402
 
 _OUTCOME = "happiness"
 _PRED = "gdp-per-capita"
@@ -78,6 +79,29 @@ def test_within_badge_carries_within_and_n_entities():
     assert model["outcome"] == "happiness"
     assert b._last_within["source_dataset_id"] == stats["source_dataset_id"]
     assert b._last_within["n_entities"] == 8
+
+
+@pytest.mark.skipif(not _HAS_WITHIN, reason="catalog data not materialised")
+def test_within_badge_carries_pooled_beta_std_contrast():
+    # The within badge must additively certify the POOLED (cross-entity) standardized beta
+    # per predictor — the within-vs-pooled contrast — equal to within_regress's own
+    # stats["pooled_betas"][field]["beta_std"] on the same outcome/predictors/entities, and
+    # the built bundle must still round-trip integrity clean with the new field present.
+    b = _within_bundle()
+    bundle = b.build()
+    preds = bundle["visuals"][0]["stats"]["model"]["predictors"]
+    res = within_regress(_OUTCOME, [_PRED], entities=_ENTITIES)
+    pooled_betas = res["stats"]["pooled_betas"]
+    assert pooled_betas, "within_regress must emit pooled_betas for the contrast"
+    pred_field = next(iter(pooled_betas))  # the single derived predictor field
+    entry = next(p for p in preds if p["name"] == pred_field)
+    assert isinstance(entry.get("pooled_beta_std"), (int, float)), (
+        "within badge predictor must carry a numeric pooled_beta_std")
+    assert entry["pooled_beta_std"] == pytest.approx(
+        pooled_betas[pred_field]["beta_std"], abs=1e-6), (
+        "pooled_beta_std on the badge must equal within_regress's pooled beta")
+    assert _fatal(bundle) == [], (
+        "the within bundle must still pass integrity clean with pooled_beta_std present")
 
 
 @pytest.mark.skipif(not _HAS_WITHIN, reason="catalog data not materialised")

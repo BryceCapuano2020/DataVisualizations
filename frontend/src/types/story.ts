@@ -60,6 +60,8 @@ export interface ModelPredictor {
   partial_r?: number;
   /** Variance inflation factor (collinearity diagnostic); null when undefined. */
   vif?: number | null;
+  /** Within-model only: the pooled (cross-entity/between) standardized beta on the same rows — the within-vs-pooled contrast. Certified by the integrity gate. */
+  pooled_beta_std?: number;
 }
 
 /**

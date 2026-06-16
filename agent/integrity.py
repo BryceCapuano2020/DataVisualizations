@@ -597,6 +597,7 @@ def _verify_model(bundle, stats, where, findings):
     specs = []           # [(name, transform), ...]
     claimed_beta = {}    # name -> claimed beta_std
     claimed_partial = {} # name -> claimed partial_r (only when present)
+    claimed_pooled = {}  # name -> claimed pooled_beta_std (within-only contrast; when present)
     for idx, p in enumerate(predictors):
         if not isinstance(p, dict):
             findings.append(Finding(
@@ -635,6 +636,9 @@ def _verify_model(bundle, stats, where, findings):
         partial = p.get("partial_r")
         if isinstance(partial, (int, float)) and not isinstance(partial, bool):
             claimed_partial[name] = float(partial)
+        pooled_beta = p.get("pooled_beta_std")
+        if isinstance(pooled_beta, (int, float)) and not isinstance(pooled_beta, bool):
+            claimed_pooled[name] = float(pooled_beta)
 
     pred_names = [n for n, _t in specs]
     if len(set(pred_names)) != len(pred_names):
@@ -864,6 +868,72 @@ def _verify_model(bundle, stats, where, findings):
                     f"{MODEL_TOLERANCE}).",
                     where,
                 ))
+
+    # --- WITHIN-vs-POOLED contrast certification (pooled_beta_std). ---
+    # A within badge MAY carry, per predictor, the POOLED (cross-entity / between) standardized
+    # beta on the SAME rows — the Easterlin within-vs-pooled contrast. It is only meaningful on
+    # a within (fixed-effects) model: an ordinary model's beta_std already IS the pooled beta.
+    # When present, recompute the pooled OLS via the SHARED regress_from_rows core on the same
+    # clean_rows/specs/outcome (the exact fit within_regress runs for its pooled betas) and
+    # certify each claimed value matches by construction.
+    if claimed_pooled and not within:
+        offenders = sorted(claimed_pooled)
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.model predictor(s) {offenders!r} carry pooled_beta_std but "
+            "stats.model.within is not true; the pooled contrast field is only meaningful on "
+            "a within (fixed-effects) model — an ordinary model's beta_std already IS the "
+            "pooled beta. Drop pooled_beta_std or set within=true.",
+            where,
+        ))
+    elif claimed_pooled and within:
+        try:
+            pooled_rec = _regress_from_rows(clean_rows, outcome, specs)
+        except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+            pooled_rec = None
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.model carries pooled_beta_std but the pooled contrast could not be "
+                f"recomputed from dataset {src_id!r}: the shared regression core raised "
+                f"{type(e).__name__}: {e}.",
+                where,
+            ))
+        else:
+            if not isinstance(pooled_rec, dict) or pooled_rec.get("r2") is None:
+                findings.append(Finding(
+                    "stat-linkage", SEVERITY["stat-linkage"],
+                    f"stats.model carries pooled_beta_std but the pooled fit on dataset "
+                    f"{src_id!r} is underdetermined (n <= predictors+1), singular, or "
+                    "otherwise undefined, so pooled_beta_std cannot be certified.",
+                    where,
+                ))
+                pooled_rec = None
+        if isinstance(pooled_rec, dict):
+            pooled_preds = pooled_rec.get("predictors", {})
+            for name in pred_names:
+                if name not in claimed_pooled:
+                    continue
+                pp = pooled_preds.get(name, {}) if isinstance(pooled_preds, dict) else {}
+                rec_pooled = pp.get("beta_std")
+                if rec_pooled is None:
+                    findings.append(Finding(
+                        "stat-linkage", SEVERITY["stat-linkage"],
+                        f"stats.model predictor {name!r} pooled_beta_std could not be "
+                        "recomputed (its pooled standardized beta is undefined — likely a "
+                        "constant column).",
+                        where,
+                    ))
+                elif abs(rec_pooled - claimed_pooled[name]) > MODEL_TOLERANCE:
+                    findings.append(Finding(
+                        "stat-verification", SEVERITY["stat-verification"],
+                        f"stats.model predictor {name!r} pooled_beta_std="
+                        f"{claimed_pooled[name]:+.4f} does NOT match the pooled value "
+                        f"recomputed from the shipped rows of {src_id!r}: actual pooled "
+                        f"beta_std={rec_pooled:+.4f} "
+                        f"(|Δ|={abs(rec_pooled - claimed_pooled[name]):.4f} > tol "
+                        f"{MODEL_TOLERANCE}).",
+                        where,
+                    ))
 
     # --- Residuals-as-subject certification (folded in here because the model just fit). ---
     # When the source dataset D ALSO declares predicted/residual/residual_z, those columns

@@ -92,7 +92,14 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
                 )}
                 {beta !== null && (
                   <span className="font-serif tabular-nums text-ink">
-                    β&nbsp;=&nbsp;<span className="font-semibold">{fmtBeta(beta)}</span>
+                    {model.within ? 'within β' : 'β'}&nbsp;=&nbsp;
+                    <span className="font-semibold">{fmtBeta(beta)}</span>
+                  </span>
+                )}
+                {model.within && typeof p.pooled_beta_std === 'number' && (
+                  <span className="text-[12px] text-ink-muted">
+                    pooled&nbsp;β&nbsp;
+                    <span className="font-serif tabular-nums">{fmtBeta(p.pooled_beta_std)}</span>
                   </span>
                 )}
                 {typeof p.partial_r === 'number' && (

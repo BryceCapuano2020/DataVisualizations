@@ -324,6 +324,10 @@
                   "vif": {
                     "type": ["number", "null"],
                     "description": "OPTIONAL. Variance inflation factor (collinearity diagnostic); null when undefined (single predictor / singular)."
+                  },
+                  "pooled_beta_std": {
+                    "type": "number",
+                    "description": "OPTIONAL (additive, backward-compatible). WITHIN-MODEL ONLY (model.within==true): the POOLED (cross-entity / between) standardized beta for this predictor on the SAME rows — the within-vs-pooled (Easterlin) contrast. The integrity gate recomputes the pooled OLS from the shipped rows via catalog.derive.regress_from_rows (the same fit within_regress runs for its pooled betas) and FAILS on a mismatch (> tolerance). Present only on within models; on an ordinary model beta_std already IS the pooled beta."
                   }
                 }
               }

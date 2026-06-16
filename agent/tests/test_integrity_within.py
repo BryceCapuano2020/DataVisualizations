@@ -49,7 +49,8 @@ def _panel_rows():
     return rows
 
 
-def _build_within_bundle(tamper=None, drop_entity_col=False, use_pooled_betas=False):
+def _build_within_bundle(tamper=None, drop_entity_col=False, use_pooled_betas=False,
+                         carry_pooled_contrast=False, force_within=True):
     rows = _panel_rows()
     w = within_regress_from_rows(rows, "iso3", "yv", [("xv", "raw")])
     assert w is not None
@@ -62,9 +63,14 @@ def _build_within_bundle(tamper=None, drop_entity_col=False, use_pooled_betas=Fa
         "transform": "raw",
         "partial_r": round(src["predictors"]["xv"]["partial_r"], 6),
     }]
+    # The within-vs-pooled contrast: the POOLED standardized beta on the SAME rows.
+    if carry_pooled_contrast:
+        predictors[0]["pooled_beta_std"] = round(p["predictors"]["xv"]["beta_std"], 6)
     model = {"outcome": "yv", "predictors": predictors,
              "r2": round(src["r2"], 6), "n": len(rows),
-             "within": True, "n_entities": w["n_entities"]}
+             "n_entities": w["n_entities"]}
+    if force_within:
+        model["within"] = True
     if tamper:
         tamper(model)
 
@@ -129,6 +135,34 @@ class TestWithinBadge(unittest.TestCase):
 
     def test_model_core_source_reports_within(self):
         self.assertIn("within_regress_from_rows", integrity.model_core_source())
+
+    # --- within-vs-pooled contrast (pooled_beta_std) ---
+
+    def test_clean_pooled_contrast_passes(self):
+        # A within badge that ALSO carries the (correctly recomputed) pooled beta per
+        # predictor must pass: the gate refits the pooled OLS via regress_from_rows and
+        # the shipped value matches by construction.
+        b = _build_within_bundle(carry_pooled_contrast=True)
+        findings = integrity.run_integrity_checks(b)
+        self.assertEqual(_fatals(findings), [], msg=f"unexpected fatals: {findings}")
+
+    def test_tampered_pooled_contrast_fails(self):
+        # Corrupting pooled_beta_std beyond MODEL_TOLERANCE is a fatal stat-verification.
+        def t(m):
+            base = m["predictors"][0]["pooled_beta_std"]
+            m["predictors"][0]["pooled_beta_std"] = base + 0.5
+        b = _build_within_bundle(carry_pooled_contrast=True, tamper=t)
+        fatals = _fatals(integrity.run_integrity_checks(b))
+        self.assertIn("stat-verification", _checks(fatals))
+
+    def test_pooled_contrast_on_non_within_model_is_linkage_failure(self):
+        # pooled_beta_std is only meaningful on a within model. Carrying it on an ordinary
+        # (within absent/false) model must be a fatal stat-linkage finding. Source the
+        # ordinary badge's beta_std from the pooled fit so only the contrast field is at issue.
+        b = _build_within_bundle(carry_pooled_contrast=True, use_pooled_betas=True,
+                                 force_within=False)
+        fatals = _fatals(integrity.run_integrity_checks(b))
+        self.assertIn("stat-linkage", _checks(fatals))
 
 
 if __name__ == "__main__":
