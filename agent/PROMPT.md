@@ -175,9 +175,21 @@ news right now — not by recalling a topic and then searching to back it up (Pr
 2). The news catalog is your front page:
 
 ```
+python3 agent/taste.py           # this owner's accumulated taste lessons — read FIRST
 python3 agent/news.py            # or --json for a machine-readable list
 python3 agent/check_dedupe.py
 ```
+
+**Read the owner's taste memory first (`agent/taste.py`).** `agent/TASTE.md` is the
+durable, accumulating record of THIS owner's concrete editorial calls — the lessons distilled
+from past publishes, rejections, and corrections. It is the *compounding* layer on top of the
+*general* rubric in `agent/scoring.md`: the rubric says what makes any candidate good; taste
+memory says what THIS owner has specifically said yes and no to, so you do not re-learn it from
+scratch every run. **Every lesson there is binding** — carry it into Stage 2 scoring and Stage 3
+selection (e.g. the seeded lessons demand a live news peg, ban searching-to-confirm, prefer
+synthesis over display, forbid overclaiming on a weak r, and reject true-by-construction
+findings). A `TODO: distill lesson` entry is a raw signal, not yet a rule. If a candidate shape
+matches a recorded *reject*, drop or reframe it before it ever reaches scoring.
 
 `news.py` harvests current headlines from a curated set of agent-fetchable RSS/Atom feeds
 (Al Jazeera, Google News, BBC, Guardian, NPR, PBS, CNBC) and prints each with its source,
@@ -249,6 +261,13 @@ Candidate: <name>  | Expectation: <…>  | Finding: <…>
 
 See the worked **negative example** (meat × life-expectancy, composite 3/12, gate-failed on
 Novelty) in `agent/scoring.md` — recognize that trap and do not pick it.
+
+**Honor taste memory while you score.** The rubric is the general value function; the lessons
+in `agent/TASTE.md` (read in Stage 1) are this owner's specific calls and override your default
+instinct where they apply. Concretely: a candidate that matches a recorded *reject* shape is
+discarded here, not scored up; a lesson that weights an axis for this owner (e.g. "Timeliness is
+mandatory", "prefer synthesis over display") tightens how you score that axis. If your top
+candidate would violate a recorded lesson, generate another rather than rationalize past it.
 
 The Stage 1 harvest already gives you the timeliness pegs, so you should rarely need open
 search here. If you do run a query, it must be **neutral and exploratory** ("what else has
@@ -573,6 +592,15 @@ each `agent/scoring.md` axis. Make the attack concrete and try hard to win it:
 - **Synthesis:** "This is one famous series displayed — where is the join or the confounder
   you controlled for?"
 
+**(c) Check the pick against taste memory — "have we been told no to this shape before?"**
+Re-read `agent/taste.py` (the Stage 1 lessons) with your *chosen* finding in hand and ask, for
+each recorded lesson: does this pick repeat a shape the owner already rejected, or violate a
+standing preference? A finding that matches a recorded *reject* (an evergreen textbook pattern
+with no peg, a search-to-confirm angle, a single famous series displayed, a weak-r overclaim, a
+true-by-construction tie) is a **failed run even if `critique.py` passed** — taste memory is
+this owner's case law, and the deterministic critic only catches the patterns it was coded for.
+Reframe the finding to satisfy the lesson, or return to Stage 3 and pick another candidate.
+
 **Then REVISE until the finding survives every attack** (reword the claim to match the r,
 add the confounder-controlled beat, swap to a question whose informed prior is genuinely
 wrong, or — if it cannot survive — go back to Stage 3 and pick another candidate). Re-run
@@ -617,6 +645,9 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
       hostile-editor pass on every `scoring.md` axis and revised until the finding could not be
       defeated. The claim's wording matches the r magnitude — a weak r is reported as *no
       relationship*, never as a link that "vanished"/"collapsed"/"reversed".
+- [ ] The pick **does not violate a recorded taste-memory lesson** (`agent/TASTE.md`, read via
+      `agent/taste.py` in Stage 1 and re-checked in Stage 6.5): it doesn't repeat a shape this
+      owner already rejected and it honors every standing preference there.
 - [ ] Every number in every row came from a fetch/catalog-materialisation in THIS run.
 - [ ] Every statistic (r, slope, ratio, extreme) was **computed in code from the shipped
       rows**, not hand-written; `stats.pearson_r` matches the data and `stats.n` equals the
