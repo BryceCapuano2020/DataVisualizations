@@ -355,6 +355,55 @@ def _ols_simple(xs, ys):
     return slope, intercept
 
 
+def _residual_partial(xs, predictor, outcome):
+    """Partial correlation of (predictor, outcome) controlling for the series `xs`:
+    residualize BOTH against xs via simple OLS, then Pearson the residuals. Returns
+    None if xs is constant (cannot residualize). Pure stdlib."""
+    fit_p = _ols_simple(xs, predictor)
+    fit_o = _ols_simple(xs, outcome)
+    if fit_p is None or fit_o is None:
+        return None
+    sp, ip = fit_p
+    so, io = fit_o
+    rp = [x - (sp * c + ip) for x, c in zip(predictor, xs)]
+    ro = [y - (so * c + io) for y, c in zip(outcome, xs)]
+    return _pearson(rp, ro), rp, ro
+
+
+def _sample_skewness(xs):
+    """Fisher-Pearson sample skewness (third standardized moment). Returns None for
+    n<3 or zero variance. Positive => right-skewed (a long upper tail, the signature
+    of wealth/income-like quantities that behave LOG-linearly)."""
+    n = len(xs)
+    if n < 3:
+        return None
+    m = sum(xs) / n
+    var = sum((x - m) ** 2 for x in xs) / n
+    if var == 0:
+        return None
+    sd = math.sqrt(var)
+    return (sum((x - m) ** 3 for x in xs) / n) / (sd ** 3)
+
+
+def _is_right_skewed(xs):
+    """Defensible, simple right-skew rule for a control series: flag it as right-skewed
+    when sample skewness > 1 (a common 'substantial skew' threshold) OR, as a robust
+    backstop insensitive to outliers, when mean/median > 1.2 (the mean dragged well
+    above the median by an upper tail). Either trips the log-control treatment."""
+    skew = _sample_skewness(xs)
+    if skew is not None and skew > 1.0:
+        return True
+    srt = sorted(xs)
+    n = len(srt)
+    if n == 0:
+        return False
+    median = srt[n // 2] if n % 2 else 0.5 * (srt[n // 2 - 1] + srt[n // 2])
+    if median <= 0:
+        return False
+    mean = sum(xs) / n
+    return (mean / median) > 1.2
+
+
 def residualize(id_outcome, id_predictor, id_control,
                 value_outcome=None, value_predictor=None, value_control=None,
                 on=None, data_dir=None):
@@ -375,6 +424,18 @@ def residualize(id_outcome, id_predictor, id_control,
     A high raw r that collapses to a partial r near 0 is the confound — the link was
     the control all along. Returns the joined rows with both residual columns plus a
     `stats` dict carrying raw_r, partial_r, n, and the control's grip on each series.
+
+    Two honesty guards beyond the textbook math (both real bugs found in production):
+      * LOG-CONTROL. Right-skewed positive controls (wealth, income, GDP) relate to
+        nearly everything LOG-linearly. Residualizing on the RAW control underfits the
+        log effect and leaves wealth variance in the residuals -> partial_r too high
+        ("survives" when the honest answer is "collapses"). When the control is
+        right-skewed AND strictly positive we ALSO partial out ln(control) and report
+        it as `partial_r_logcontrol`; the headline verdict uses THAT (the correct form).
+      * POOLED PANELS. If the join key includes 'year' and the rows span >1 year, the
+        inner-join POOLS every year: n is inflated and within-entity autocorrelation
+        inflates r. We flag `pooled`/`n_years`/`n_entities` so the caller can restrict
+        to a single cross-section before trusting the number.
     """
     res = multi_join([id_outcome, id_predictor, id_control], on=on,
                      values=([value_outcome, value_predictor, value_control]
@@ -396,31 +457,60 @@ def residualize(id_outcome, id_predictor, id_control,
 
     raw_r = _pearson(predictor, outcome)
 
-    fit_out = _ols_simple(control, outcome)
-    fit_pred = _ols_simple(control, predictor)
-    if fit_out is None or fit_pred is None:
+    # --- Linear partial (existing behaviour; residualize both on the RAW control). ---
+    lin = _residual_partial(control, predictor, outcome)
+    if lin is None:
         raise ValueError(
             "control column is constant (zero variance) — cannot residualize on it."
         )
-    so, io = fit_out
-    sp, ip = fit_pred
-    resid_out = [y - (so * c + io) for y, c in zip(outcome, control)]
-    resid_pred = [x - (sp * c + ip) for x, c in zip(predictor, control)]
+    partial_r, resid_pred, resid_out = lin
 
-    partial_r = _pearson(resid_pred, resid_out)
+    # --- Log-control partial: only when the control is right-skewed AND all > 0. ---
+    control_right_skewed = _is_right_skewed(control)
+    control_positive = all(c > 0 for c in control)
+    partial_r_logcontrol = None
+    resid_pred_log = resid_out_log = None
+    if control_right_skewed and control_positive:
+        log_ctrl = [math.log(c) for c in control]
+        logfit = _residual_partial(log_ctrl, predictor, outcome)
+        if logfit is not None:
+            partial_r_logcontrol, resid_pred_log, resid_out_log = logfit
+
+    # The headline partial uses the log-control form when that's the correct functional
+    # form (right-skewed positive control), else the linear one.
+    use_log = partial_r_logcontrol is not None
+    headline_partial = partial_r_logcontrol if use_log else partial_r
 
     # How strongly the control alone explains each series (Pearson with the control).
     r_ctrl_outcome = _pearson(control, outcome)
     r_ctrl_predictor = _pearson(control, predictor)
 
+    # --- Pooled-panel detection: 'year' in the join key spanning >1 distinct year. ---
+    on_keys = res["on"]
+    pooled = False
+    n_years = None
+    n_entities = None
+    if "year" in on_keys:
+        years = {r["year"] for r in rows}
+        n_years = len(years)
+        entity_keys = [k for k in on_keys if k != "year"]
+        if entity_keys:
+            n_entities = len({tuple(r[k] for k in entity_keys) for r in rows})
+        pooled = n_years > 1
+
     out_rows = []
-    for r, ro, rp in zip(rows, resid_out, resid_pred):
+    for i, (r, ro, rp) in enumerate(zip(rows, resid_out, resid_pred)):
         nr = dict(r)
         nr["resid_outcome"] = ro
         nr["resid_predictor"] = rp
+        if resid_out_log is not None:
+            nr["resid_outcome_logcontrol"] = resid_out_log[i]
+            nr["resid_predictor_logcontrol"] = resid_pred_log[i]
         out_rows.append(nr)
 
     columns = list(res["columns"]) + ["resid_outcome", "resid_predictor"]
+    if resid_out_log is not None:
+        columns += ["resid_outcome_logcontrol", "resid_predictor_logcontrol"]
     return {
         "op": "residualize",
         "ids": [id_outcome, id_predictor, id_control],
@@ -430,9 +520,16 @@ def residualize(id_outcome, id_predictor, id_control,
         "stats": {
             "raw_r": raw_r,
             "partial_r": partial_r,
+            "partial_r_logcontrol": partial_r_logcontrol,
+            "headline_partial_r": headline_partial,
+            "control_right_skewed": control_right_skewed,
+            "control_positive": control_positive,
             "n": n,
             "r_control_outcome": r_ctrl_outcome,
             "r_control_predictor": r_ctrl_predictor,
+            "pooled": pooled,
+            "n_years": n_years,
+            "n_entities": n_entities,
         },
     }
 
@@ -540,6 +637,30 @@ def _cmd_index(args, as_json):
     _emit(res, as_json)
 
 
+def _verdict(raw, par):
+    """One-line survives/weakens/collapses verdict in join.py's voice. None-safe."""
+    if raw is None or par is None:
+        return None
+    shrink = abs(raw) - abs(par)
+    if abs(par) < 0.2 and abs(raw) >= 0.4:
+        return ("the link is the control confound — it collapses once the "
+                "control is held constant")
+    if shrink >= 0.15:
+        return "the link weakens but survives once the control is held constant"
+    return "the link survives controlling for the confounder"
+
+
+def _verdict_class(raw, par):
+    """Coarse 3-way class (collapses / weakens / survives) to compare linear vs log."""
+    if raw is None or par is None:
+        return None
+    if abs(par) < 0.2 and abs(raw) >= 0.4:
+        return "collapses"
+    if abs(raw) - abs(par) >= 0.15:
+        return "weakens"
+    return "survives"
+
+
 def _cmd_residualize(args, as_json):
     vo = _pop_opt(args, "--value-outcome")
     vp = _pop_opt(args, "--value-predictor")
@@ -557,22 +678,46 @@ def _cmd_residualize(args, as_json):
     print(f"  on keys:        {res['on']}")
     print(f"  n:              {s['n']}")
     print(f"  raw   r(predictor, outcome):           {_fmt(s['raw_r'])}")
-    print(f"  partial r (control removed from both): {_fmt(s['partial_r'])}")
+    print(f"  partial r (linear control, both):      {_fmt(s['partial_r'])}")
+    print(f"  partial r (LOG control, both):         {_fmt(s['partial_r_logcontrol'])}"
+          + ("" if s["partial_r_logcontrol"] is not None
+             else "   (control not right-skewed & positive)"))
+    print(f"  control right-skewed:                  {s['control_right_skewed']}")
     print(f"  r(control, outcome):                   {_fmt(s['r_control_outcome'])}")
     print(f"  r(control, predictor):                 {_fmt(s['r_control_predictor'])}")
-    # One-line verdict in join.py's voice.
-    raw, par = s["raw_r"], s["partial_r"]
-    if raw is not None and par is not None:
-        shrink = abs(raw) - abs(par)
-        if abs(par) < 0.2 and abs(raw) >= 0.4:
-            verdict = ("the link is the control confound — it collapses once the "
-                       "control is held constant")
-        elif shrink >= 0.15:
-            verdict = "the link weakens but survives once the control is held constant"
-        else:
-            verdict = "the link survives controlling for the confounder"
+
+    # Pooled-panel warning: 'year' in the key spanning >1 year inflates n and r.
+    if s.get("pooled"):
+        print(f"\n  WARNING: pooled panel — the join key {res['on']} includes 'year' "
+              f"and spans {s['n_years']} years across {s['n_entities']} entities.")
+        print(f"           n={s['n']} double-counts each entity; within-entity "
+              f"autocorrelation inflates r. Restrict to a single cross-section "
+              f"(one --year) before trusting this number.")
+
+    # Headline uses the log-control partial when the control is right-skewed & positive
+    # (the correct functional form), else the linear one.
+    raw = s["raw_r"]
+    use_log = s["partial_r_logcontrol"] is not None
+    headline = s["headline_partial_r"]
+    verdict = _verdict(raw, headline)
+
+    # Warn when linear and log forms disagree materially (e.g. linear "survives" but
+    # log "collapses") — the exact fertility×satisfaction / GDP bug class.
+    if use_log:
+        lin_cls = _verdict_class(raw, s["partial_r"])
+        log_cls = _verdict_class(raw, s["partial_r_logcontrol"])
+        if lin_cls != log_cls:
+            print(f"\n  WARNING: linear vs log control DISAGREE — linear partial "
+                  f"{_fmt(s['partial_r'])} ({lin_cls}) but log partial "
+                  f"{_fmt(s['partial_r_logcontrol'])} ({log_cls}). {args[2]} is "
+                  f"right-skewed, so the LOG-control number is the honest one; the "
+                  f"linear partial leaves wealth variance in the residuals.")
+
+    if verdict is not None:
+        which = "log-control" if use_log else "linear"
         print(f"\n  caption-ready: \"raw r({args[1]}, {args[0]}) = {raw:+.2f}; after "
-              f"controlling for {args[2]}, partial r = {par:+.2f} ({verdict})\"")
+              f"controlling for {args[2]} ({which}), partial r = {headline:+.2f} "
+              f"({verdict})\"")
     _emit(res, as_json)
 
 

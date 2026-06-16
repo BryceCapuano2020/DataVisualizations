@@ -6,6 +6,7 @@ a tempdir and passed via data_dir= override (mirrors test_join.py).
 """
 
 import csv
+import math
 import sys
 import tempfile
 import unittest
@@ -17,7 +18,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from catalog.derive import (
     multi_join, per_capita, ratio, per_dollar, index_to_base, residualize,
-    _ols_simple,
+    _ols_simple, _is_right_skewed, _sample_skewness,
 )
 from catalog.join import _pearson
 
@@ -289,6 +290,127 @@ class TestResidualize(unittest.TestCase):
                        [[f"C{i}", "2020", "5"] for i in range(5)])  # constant
             with self.assertRaises(ValueError):
                 residualize("outcome", "predictor", "control", data_dir=td)
+
+
+# ---------------------------------------------------------------------------
+# Honesty guards: log-control for skewed wealth-like controls + pooled panels.
+# ---------------------------------------------------------------------------
+
+class TestSkewDetection(unittest.TestCase):
+
+    def test_skewness_sign(self):
+        # Symmetric -> ~0; long upper tail -> positive.
+        self.assertAlmostEqual(_sample_skewness([1, 2, 3, 4, 5]), 0.0, places=6)
+        self.assertGreater(_sample_skewness([1, 1, 1, 1, 100]), 1.0)
+
+    def test_right_skewed_flag_fires_on_exponential_control(self):
+        # GDP/income-like: exponentially spaced (right-skewed, all positive).
+        xs = [math.exp(i / 3.0) for i in range(40)]
+        self.assertTrue(_is_right_skewed(xs))
+
+    def test_right_skewed_flag_quiet_on_symmetric_control(self):
+        # Evenly spaced symmetric series -> not right-skewed.
+        xs = [float(i) for i in range(40)]
+        self.assertFalse(_is_right_skewed(xs))
+
+
+class TestLogControl(unittest.TestCase):
+
+    def test_linear_survives_but_logcontrol_collapses(self):
+        """THE production bug class: outcome and predictor are both LOG-linear in a
+        right-skewed positive control. Residualizing on the RAW control underfits the
+        log effect and leaves wealth variance behind -> linear partial says 'survives',
+        while residualizing on ln(control) collapses it to ~0 (the honest verdict)."""
+        with tempfile.TemporaryDirectory() as td:
+            iso = [f"C{i:03d}" for i in range(80)]
+            # Right-skewed positive control (wealth): exponentially spaced.
+            control = [math.exp(i / 8.0) for i in range(80)]
+            lc = [math.log(c) for c in control]
+            # Both series are LINEAR IN ln(control) + INDEPENDENT mean-zero noise.
+            # So they correlate ONLY through ln(control): the log-control partial ~ 0.
+            noise_o = [((i * 7) % 11) - 5 for i in range(80)]
+            noise_p = [((i * 5) % 13) - 6 for i in range(80)]
+            outcome = [3.0 * l + no for l, no in zip(lc, noise_o)]
+            predictor = [2.0 * l + npz for l, npz in zip(lc, noise_p)]
+
+            _write_csv(td, "outcome", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{outcome[i]}"] for i in range(80)])
+            _write_csv(td, "predictor", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{predictor[i]}"] for i in range(80)])
+            _write_csv(td, "control", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{control[i]}"] for i in range(80)])
+
+            res = residualize("outcome", "predictor", "control", data_dir=td)
+            s = res["stats"]
+            # Control is correctly flagged as right-skewed & positive.
+            self.assertTrue(s["control_right_skewed"])
+            self.assertTrue(s["control_positive"])
+            self.assertIsNotNone(s["partial_r_logcontrol"])
+            # The bug: LINEAR control leaves real residual correlation ("survives").
+            self.assertGreater(abs(s["partial_r"]), 0.3)
+            # The fix: LOG control collapses it toward zero ("collapses").
+            self.assertLess(abs(s["partial_r_logcontrol"]), 0.15)
+            # Headline must use the honest log-control number.
+            self.assertEqual(s["headline_partial_r"], s["partial_r_logcontrol"])
+
+    def test_logcontrol_none_when_control_not_positive(self):
+        """A right-skewed control with a non-positive value cannot be logged ->
+        partial_r_logcontrol is None and the headline falls back to the linear one."""
+        with tempfile.TemporaryDirectory() as td:
+            iso = [f"C{i:03d}" for i in range(40)]
+            control = [math.exp(i / 6.0) - 3.0 for i in range(40)]  # first values <= 0
+            self.assertTrue(any(c <= 0 for c in control))
+            outcome = [2.0 * i + (i % 3) for i in range(40)]
+            predictor = [3.0 * i + (i % 5) for i in range(40)]
+            _write_csv(td, "outcome", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{outcome[i]}"] for i in range(40)])
+            _write_csv(td, "predictor", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{predictor[i]}"] for i in range(40)])
+            _write_csv(td, "control", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{control[i]}"] for i in range(40)])
+            res = residualize("outcome", "predictor", "control", data_dir=td)
+            s = res["stats"]
+            self.assertFalse(s["control_positive"])
+            self.assertIsNone(s["partial_r_logcontrol"])
+            self.assertEqual(s["headline_partial_r"], s["partial_r"])
+
+
+class TestPooledPanelWarning(unittest.TestCase):
+
+    def test_pooled_flag_set_for_multi_year_panel(self):
+        """Join key includes 'year' spanning >1 year -> pooled=True with the right
+        n_years / n_entities (each entity counted once per year it appears)."""
+        with tempfile.TemporaryDirectory() as td:
+            rows_o, rows_p, rows_c = [], [], []
+            entities = [f"C{i:02d}" for i in range(10)]
+            years = ["2018", "2019", "2020"]
+            for e_i, e in enumerate(entities):
+                for y_i, y in enumerate(years):
+                    base = e_i * 3 + y_i
+                    rows_o.append([e, y, f"{2.0 * base + (base % 3)}"])
+                    rows_p.append([e, y, f"{3.0 * base + (base % 5)}"])
+                    rows_c.append([e, y, f"{1.0 + base}"])
+            _write_csv(td, "outcome", ["iso3", "year", "v"], rows_o)
+            _write_csv(td, "predictor", ["iso3", "year", "v"], rows_p)
+            _write_csv(td, "control", ["iso3", "year", "v"], rows_c)
+            res = residualize("outcome", "predictor", "control", data_dir=td)
+            s = res["stats"]
+            self.assertTrue(s["pooled"])
+            self.assertEqual(s["n_years"], 3)
+            self.assertEqual(s["n_entities"], 10)
+            self.assertEqual(s["n"], 30)
+
+    def test_not_pooled_for_single_year_cross_section(self):
+        """One distinct year -> pooled=False even though 'year' is in the key."""
+        with tempfile.TemporaryDirectory() as td:
+            for name, mul in (("outcome", 3), ("predictor", 2), ("control", 1)):
+                _write_csv(td, name, ["iso3", "year", "v"],
+                           [[f"C{i}", "2020", f"{mul * i + (i % 3)}"] for i in range(20)])
+            res = residualize("outcome", "predictor", "control", data_dir=td)
+            s = res["stats"]
+            self.assertFalse(s["pooled"])
+            self.assertEqual(s["n_years"], 1)
+            self.assertEqual(s["n_entities"], 20)
 
 
 if __name__ == "__main__":
