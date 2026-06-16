@@ -22,6 +22,20 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    obvious story (e.g. "inflation rose because energy rose", "richer countries emit more")
    is a failed run even though every number is sourced. The surprise is the product.
 
+   **The surprise need not be a single prior→reveal flip.** A story may instead **reveal the
+   structure of a population of entities** — a *typology* (the population falls into N
+   distinct profiles) or the *defiers* of a joint model (the entities whose outcome most
+   breaks a certified multivariate fit, shipped as residuals-as-subject). On collinear
+   observational data — where several candidate predictors move together and no single
+   coefficient is separately interpretable — a structure-first finding is often the **more
+   honest** shape than crowning one "driver" (see the collinearity-honesty rule below).
+   `expectation`/`finding` are still required whenever stats ship, but the prior may be
+   **flat or structural** ("you'd expect one smooth wealth curve / no clear groups / every
+   country near the line") and the finding may be a **structure** ("the population splits
+   into three profiles"; "these five entities defy the model that fits everyone else"), not
+   only a reversal. The two-sentence test still applies: a reader must guess the structure
+   wrong before seeing it.
+
    "Surprise" is not one fuzzy feeling — it is **four explicit axes** you score *before* you
    pick: **Novelty to an informed reader**, **Timeliness**, **Non-circularity**, and
    **Synthesis depth**. A textbook pattern (the ecological-fallacy "X tracks longevity because
@@ -70,21 +84,36 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    hit. A loose correlation is presented honestly as a *curiosity*, with its `stats` badge
    and a robustness note; let the reader judge.
 
-7. **Do NOT write narrative prose.** No analysis paragraphs, no "why this matters"
+7. **Collinearity honesty — never crown a single "driver" among collinear predictors (hard
+   rule).** When candidate predictors move together — the multivariate model reports high
+   **VIF** (`multi_regress`/`screen.py` flag VIF>5 moderate, VIF>10 severe) — a single
+   predictor's standardized beta is **not separately interpretable**, and you may NOT
+   headline it as "the driver". Crowning one coefficient on collinear data (e.g. macronutrient
+   shares that sum to 1, with fat↔carb r≈−0.99; or fat / calories / GDP all r≈0.6–0.99) is
+   arbitrary and dishonest — the fit cannot tell those predictors apart. **Pivot to a
+   structure-first device instead:** report the joint model's *fit* and its **defiers**
+   (`catalog/screen.py --defiers` / `BundleBuilder.add_residual_plot` — "who breaks the
+   rule?"), or a **typology** (`catalog/screen.py --typology` / `BundleBuilder.add_typology`
+   — "the population falls into N distinct profiles"). The single-driver framing is valid
+   ONLY when the predictors are NOT collinear (low VIF). This is a hard rule, not a
+   suggestion; the collinearity-honesty rule decides between the single-winner and
+   structure framings (Stage 2 templates below).
+
+8. **Do NOT write narrative prose.** No analysis paragraphs, no "why this matters"
    sections, no article blurbs, no `narrative_md`. The story communicates through the
    *selection* of data, the *order* of visuals, **factual** captions, the `finding`/
    `expectation` one-liners, the `callout` numbers, dataset provenance, and links to real
    articles. If you are writing an explanatory paragraph, stop and delete it.
 
-8. **Tell ONE story — an ordered narrative arc, not a chart dump.** Pick a **throughline**
+9. **Tell ONE story — an ordered narrative arc, not a chart dump.** Pick a **throughline**
    (one question) and make every visual a *beat* that advances it. The narrative is
    carried **structurally** — by which datasets you pick, the order the visuals appear in,
    the annotations that point at the surprise, and the factual caption on each — never by
    prose. See "Stage 5 — Build the narrative arc".
 
-9. **Do NOT set or use `ANTHROPIC_API_KEY`.** The scheduled routine authenticates via
-   subscription OAuth. A set API key bypasses the subscription and bills at full API rates
-   — the documented cause of large surprise charges.
+10. **Do NOT set or use `ANTHROPIC_API_KEY`.** The scheduled routine authenticates via
+    subscription OAuth. A set API key bypasses the subscription and bills at full API rates
+    — the documented cause of large surprise charges.
 
 ---
 
@@ -111,6 +140,15 @@ reliable generator of a true-but-counterintuitive finding:
   a shared key and test whether a relationship most people assume exists actually does — or
   whether one nobody expects does. The catalog (below) exists for exactly this. *"Does X
   really track Y?"* — and the answer surprises.
+- **Structure & defiers (honest on collinear data).** Fit a joint model of one outcome on
+  several predictors, then headline the **entities that break it** — who sits far above or
+  below what the model predicts (largest |residual_z|). The fit is the backdrop; the defiers
+  are the subject. *"Every country fits the wealth curve — except these five, and that's the
+  story."* Reach for this (not a single beta) when predictors are collinear (directive 7).
+- **Typology / profiles (the partition is the finding).** Deterministically cluster the
+  entities into N distinct profiles from a set of features; the grouping itself is the
+  surprise. *"You'd expect one smooth spectrum; the population actually falls into three
+  sharply distinct types."* Ships as data (a `cluster` label column), no stats badge.
 
 Whatever shape you pick, it must pass the **surprise test** in directive 1.
 
@@ -217,21 +255,28 @@ reasonable prior?"* Generate **3–5 candidate angles** this way (each tied to a
 theme, not invented from memory).
 
 **The unit of curiosity is a SYSTEM, not a pair.** Don't stop at "X correlates with Y";
-interrogate one outcome against several plausible causes and let a certified model say which
-survives. `catalog/screen.py` discovers all three question-templates below — pick the one the
-theme fits:
+interrogate one outcome against several plausible causes, or interrogate the *structure* of
+the whole population of entities. `catalog/screen.py` discovers all the question-templates
+below — pick the one the theme fits. **The collinearity-honesty rule (directive 7) decides
+between the single-winner and structure-first framings:** if the candidate predictors are
+collinear (high VIF), you may NOT headline one beta — reach for a structure template (4 or 5)
+instead.
 
-1. **Strongest independent driver** *(reach for this first)* — "among several plausible causes
-   of Y, which still predicts it once the others **and** wealth are held constant?"
+1. **Strongest independent driver** *(only when predictors are NOT collinear — low VIF)* —
+   "among several plausible causes of Y, which still predicts it once the others **and**
+   wealth are held constant?"
    ```
    python3 catalog/screen.py --outcome <Y> --predictors auto [--year auto] [--top K]
    ```
    Headline the **survivor** (top |beta_std|); name the candidates that **collapse** once the
-   others are in. Heed **VIF** (a collinear predictor's beta is not separately interpretable —
-   VIF>10 is flagged) and the **pooled** warning. Ship it as a `model` badge (Stage 4/5).
+   others are in. **But first check VIF:** a collinear predictor's beta is NOT separately
+   interpretable (VIF>5 moderate, >10 severe is flagged), so if the model is collinear DO NOT
+   crown a driver here — pivot to template 4 or 5 (directive 7). Heed the **pooled** warning.
+   When VIF is low, ship the survivor as a `model` badge (Stage 4/5).
 2. **Composition / ratio beyond level** — "does the MIX or SHARE of something predict Y beyond
    its TOTAL?" Build the share/ratio with a `derive.py` primitive, then `multi_regress` with
    BOTH the share and the level as predictors (e.g. renewable-**share** vs energy **level**).
+   (The same VIF caveat applies — a share and its level are often collinear.)
 3. **Where it reverses (Simpson's)** — a pooled relationship that flips inside subgroups is a
    top-tier surprise:
    ```
@@ -244,6 +289,23 @@ theme fits:
    Compositional move: the `calories-supply`/`protein-supply`/`fat-supply` series let you ask
    whether the macronutrient MIX (e.g. `fat_share = 9·fat_supply / calories`, via
    `derive.ratio`) predicts an outcome beyond the LEVEL (total calories) + wealth.
+4. **Structure & defiers** *(the honest move on collinear data)* — "fit the joint model, then
+   ask WHO breaks it" — rank the entities whose outcome most defies the certified multivariate
+   fit (largest |residual_z|), instead of crowning one coefficient:
+   ```
+   python3 catalog/screen.py --defiers <Y> [--predictors auto|a,b,c] [--year auto] [--top K]
+   ```
+   It runs the SAME fit template 1 runs (so the `model` badge is identical), then ships the top
+   over- and under-performers. Headline the defiers, report the fit as backdrop. Build it with
+   `BundleBuilder.add_residual_plot` (Stage 4/5).
+5. **Typology / profiles** — "the population falls into N distinct types" — deterministically
+   cluster the entities into profiles from a set of feature datasets:
+   ```
+   python3 catalog/screen.py --typology --features a,b,c [--k N] [--year auto]
+   ```
+   `--k` is explicit, else a deterministic silhouette pick over 2..6 (zero randomness). The
+   partition IS the finding; it ships as a `cluster` data column (NO stats badge). Build it
+   with `BundleBuilder.add_typology` (Stage 4/5).
 
 The pair-sweep is still here when you only want "which single link survives wealth":
 `python3 catalog/screen.py --control gdp-per-capita [--year auto]` ranks survivors (raw |r|≥0.3,
@@ -390,6 +452,25 @@ integrity gate recomputes identical numbers.
   the same pooled warning). A multivariate finding ships as the certified **`model` badge** (see
   Stage 5); `integrity.py` RECOMPUTES the whole model from the shipped rows, so every
   beta/`r2`/`partial_r`/`vif` must come from `multi_regress`, never hand-typed.
+- **`screen.py --defiers <Y> [--predictors auto|a,b,c] [--year auto|YYYY] [--top K]` — the
+  STRUCTURE-FIRST defiers scan (template 4); the honest move when the predictors are
+  collinear.** Runs the SAME certified multivariate fit as `--outcome`/`multi_regress`, then
+  ranks the ENTITIES whose outcome most defies it (largest |residual_z|) — "who breaks the
+  rule?" instead of "which predictor wins?". Ship it with `BundleBuilder.add_residual_plot`
+  (Stage 5), which emits a residuals-as-subject dataset (`predicted`/`residual`/`residual_z`
+  + the raw outcome/predictor columns), the certified `model` badge, and an actual-vs-
+  predicted defiers scatter. The integrity gate **recomputes the residual columns** (via
+  `derive.residuals_from_rows`) from the certified fit on your shipped rows, so **never
+  hand-edit `predicted`/`residual`/`residual_z`** — let the builder compute them.
+- **`screen.py --typology --features a,b,c [--k N] [--year auto|YYYY]` — the TYPOLOGY scan
+  (template 5).** Deterministically clusters the entities into k profiles (farthest-first
+  init + Lloyd, zero randomness; `--k` explicit or a silhouette pick over 2..6). Ship it with
+  `BundleBuilder.add_typology`, which emits a derived dataset whose only numeric columns are
+  the raw features plus a string `cluster` label, and a cluster-colored scatter — **no stats
+  badge** (a typology ships as data, within the existing schema contract). The integrity gate
+  **recomputes the partition** (via `derive.cluster_entities` + `same_partition`) from the
+  shipped feature rows, so **never hand-edit the `cluster` column** — let the builder assign
+  it. (Cores: `derive.residuals_from_rows`, `cluster_entities`, `same_partition`.)
 - **`multi-join <id_a> <id_b> <id_c> …`** — inner-join 3+ datasets on the shared key (e.g.
   oil × GDP × CO₂), preserving the dup-key guard on every input.
 - **`per-capita <X> <pop>`**, **`ratio`/`per-dollar <X> <Y>`** (e.g. CO₂ per $ GDP — an
@@ -480,7 +561,21 @@ the surprise land:
   computes the certified betas, attaches the `model` badge the integrity gate recomputes, and
   draws an added-variable (partial-regression) plot of the controlled effect by default
   (`add_bubble` / `add_small_multiples` are the other multidimensional chart options). NEVER
-  hand-type betas; pass `year=` so `pooled` is `false`.
+  hand-type betas; pass `year=` so `pooled` is `false`. **Do NOT ship a single beta as "the
+  driver" when VIF is high** (directive 7) — use the structure-first builders below instead.
+- **Structure-first builders (the honest devices on collinear data).**
+  - **`BundleBuilder.add_residual_plot(outcome_id, predictor_ids, year=...)` — the DEFIERS
+    device.** Runs the same certified `multi_regress` fit, then ships a residuals-as-subject
+    dataset (per-entity keys + label + raw outcome/predictor columns + `predicted`/`residual`/
+    `residual_z`), attaches the certified `model` badge, and draws an actual-vs-predicted
+    "defiers" scatter (points farthest off the 45° line are the entities the story headlines).
+    The integrity gate recomputes the residual columns from the certified fit on the shipped
+    rows — so pass `year=` and never hand-edit `predicted`/`residual`/`residual_z`.
+  - **`BundleBuilder.add_typology(feature_ids, k=..., year=...)` — the TYPOLOGY device.**
+    Joins the features into one cross-section, deterministically clusters the entities, and
+    ships a derived dataset with a string `cluster` label column + a cluster-colored scatter.
+    **No stats badge** — the partition is the finding and ships as data. The integrity gate
+    recomputes the partition from the shipped feature rows, so never hand-edit `cluster`.
 
 **The narrative arc.** The reader scrolls title → dek → finding/expectation → each visual in
 order. A reliable shape — **at least 5 beats** (expand a function into two beats rather than
@@ -491,9 +586,14 @@ padding; a distribution or a second decomposition is a real beat):
    bar). Caption names the extremes and the spread.
 3. **Show the spread** — a distribution beat (box plot / strip / beeswarm) reveals what the
    average hides. Caption names the skew, gap, or split the mean buries.
-4. **Relate** — the analytical core: the derived join of two metrics as a scatter/connected
-   scatter, with the `stats` badge. Caption states the measured association (r, n) — never a
-   cause. This is usually where the surprise is proven.
+4. **Relate** — the analytical core, where the surprise is proven. This is usually a derived
+   join of two metrics as a scatter/connected scatter with the `stats` badge (caption states
+   the measured association r, n — never a cause). But it may instead be a **structure-first**
+   core: a **defiers / residual plot** (the certified `model` badge + an actual-vs-predicted
+   scatter naming the entities that break the joint fit) or a **typology** (a cluster-colored
+   chart whose partition is the finding). A typology beat ships **no stats badge** — it
+   communicates through the `cluster` data column. On collinear data the structure-first core
+   is the honest analytical core (directive 7); reach for it over a single-beta scatter.
 5. **Land the consequence** — close on the "so what" as a normalized / per-capita fact that
    turns the pattern into a human-scale number. `callout` it.
 
@@ -739,7 +839,9 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
       then searched-to-confirm (anti-confirmation, Prime directive 2). No discovery query was
       a leading "confirm <my angle>" search.
 - [ ] The story passes the **surprise test**: a stated `expectation` and a `finding` that
-      genuinely overturns it. It is NOT a news explainer of an obvious conclusion.
+      genuinely overturns it (or, for a structure-first story, a flat/structural prior the
+      revealed structure — a typology or the model's defiers — overturns). It is NOT a news
+      explainer of an obvious conclusion.
 - [ ] The pick was **scored on the `agent/scoring.md` rubric** (Novelty / Timeliness /
       Non-circularity / Synthesis depth, written down per candidate in Stage 2) and **won on
       composite** in Stage 3. It **passed both hard gates** — Novelty > 0 (not a textbook /
@@ -769,8 +871,13 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 - [ ] `annotations` use literal values matched to the axis type; any choropleth join key
       matches the geometry feature `id` in value AND type (string FIPS / string M49), with
       coverage verified and logged in the `methodology_note`.
+- [ ] **Collinearity honesty (directive 7):** no single predictor's beta is headlined as "the
+      driver" when the model's VIF is high (>5 moderate, >10 severe). On collinear predictors
+      the finding is framed structure-first — the joint model's fit + its **defiers**
+      (`add_residual_plot`) or a **typology** (`add_typology`) — not one coefficient.
 - [ ] No caption / `dek` / `finding` asserts causation or uses a banned word; relational
-      charts carry a `stats` badge with a `robustness` note.
+      charts carry a `stats` badge with a `robustness` note (a defiers/residual core carries
+      the certified `model` badge; a typology core ships its `cluster` column and no badge).
 - [ ] Each caption is one factual sentence; read top-to-bottom they form a prose-free spine.
 - [ ] No `narrative_md`, no prose paragraphs, no article blurbs.
 - [ ] `status` is `"draft"`, `published_at` is `null`, `slug` is new.

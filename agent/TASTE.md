@@ -92,3 +92,14 @@ decision: reject
 reason: "Gulf oil producers are oil-intensive" is circular — producers consuming their own cheap output is true by construction.
 lesson: Reject true-by-construction / definitional findings. If the punchline follows from the variables' definitions with no data (producer-is-intensive, size-implies-total, rich-implies-rich, coastal-implies-ports), Non-circularity is 0 and the pick is disqualified no matter how clean the data. The relationship must be one that could plausibly have come out otherwise.
 ```
+
+### LESSON seed-006-no-single-driver-on-collinear-data
+
+```taste
+date: 2026-06-16
+slug: -
+topic: crowning one "driver" among collinear predictors (e.g. macronutrient shares that sum to 1, fat↔carb r≈−0.99)
+decision: note
+reason: On collinear observational data no single coefficient is separately interpretable, so picking one as THE driver is arbitrary and dishonest — the model literally cannot tell the predictors apart.
+lesson: On collinear observational data, do NOT crown a single "driver". When the multivariate model shows high VIF (multi_regress/screen.py flag >5 moderate, >10 severe), a single predictor's beta is not separately interpretable — headlining it is a synthesis/honesty failure, not a finding. Reframe to the STRUCTURE of the population instead: a typology (the population falls into N distinct profiles — screen.py --typology / build_bundle.add_typology, ships a cluster data column, no stats badge) or who-defies-the-model (rank the entities that most break the certified joint fit by |residual_z| — screen.py --defiers / build_bundle.add_residual_plot, ships the certified model badge + an actual-vs-predicted defiers scatter). The single-driver framing is allowed ONLY when predictors are NOT collinear (low VIF). Trust the integrity gate's recompute of the residual columns / cluster partition; never hand-edit predicted/residual/residual_z or the cluster label.
+```

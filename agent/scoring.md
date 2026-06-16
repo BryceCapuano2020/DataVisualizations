@@ -84,7 +84,17 @@ displayed?
 | 0 | A single, already-famous series shown as-is (one chart of a number everyone has seen). |
 | 1 | One series with light reframing (a normalization or a single annotation). |
 | 2 | A genuine cross-source join or a normalization flip that re-ranks a famous leaderboard. |
-| 3 | Derived insight that *controls for or exposes a confounder* — e.g. the relationship survives after partialling out the obvious driver, or the per-capita/per-dollar cut reverses the raw one. |
+| 3 | Derived insight that *controls for or exposes a confounder* — e.g. the relationship survives after partialling out the obvious driver, the per-capita/per-dollar cut reverses the raw one, **or a structure-first insight on a multivariate system: a typology (the population falls into N distinct profiles), the defiers of a certified joint model (residuals-as-subject), or a joint model honestly reported on collinear data.** |
+
+**Collinearity-honesty failure (caps Synthesis below the top band — and on collinear data is
+actively misleading).** When the candidate predictors are collinear (the multivariate model
+reports high VIF — `multi_regress`/`screen.py` flag VIF>5 moderate, >10 severe), crowning ONE
+coefficient as "the driver" is a synthesis/honesty failure: the fit cannot tell those
+predictors apart, so the single beta is not separately interpretable. It does **not** earn a 3
+— and presenting it as "the driver" is *misleading*, not merely shallow. The high-synthesis
+move on collinear data is structure-first: report the joint model's fit plus its **defiers**
+(`--defiers` / `add_residual_plot`), or a **typology** (`--typology` / `add_typology`). Those
+score 3.
 
 ## Composite and hard gates
 
@@ -144,3 +154,20 @@ an informed reader's prior is genuinely wrong.
 | Non-circularity | 3 | Emissions and population are independently measured. |
 | Synthesis depth | 3 | Normalization flip that re-ranks a famous leaderboard and exposes the population confounder. |
 | **Composite** | **11 / 12** | Passes both gates; high composite. **Selectable.** |
+
+## Worked positive example — structure-first on collinear data
+
+> **Candidate: who defies the diet-vs-longevity model** — fit life expectancy on the
+> macronutrient mix (fat / carb / protein supply, which sum to ~1 and are mutually collinear,
+> fat↔carb r≈−0.99) + calories + GDP, then headline the countries whose longevity most breaks
+> that joint fit, pegged to a recent diet/health report.
+> Expectation: "Every country sits on one smooth wealth-and-diet curve." Finding: "A handful
+> of countries live far longer (or shorter) than the joint model predicts — they're the story."
+
+| Axis | Score | Why |
+|---|---|---|
+| Novelty (informed) | 2 | An informed reader expects the smooth curve and would not predict the specific defiers. |
+| Timeliness | 3 | Pegged to a diet/health report from the last week. |
+| Non-circularity | 3 | Longevity and diet/wealth are independently measured. |
+| Synthesis depth | 3 | Structure-first: a certified joint model on collinear predictors, headlined by its residuals-as-subject defiers — NOT a single arbitrary beta. |
+| **Composite** | **11 / 12** | Passes both gates. **Selectable.** Note: crowning "fat is the driver" here would be a Synthesis/honesty failure (VIF severe) — the defiers framing is what earns the 3. |
