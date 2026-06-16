@@ -726,7 +726,10 @@ function enhanceGeoshape(spec: AnyRec): AnyRec {
 
   return {
     ...spec,
-    height: spec.height ?? 460,
+    // A full-width world map is ~2:1, so ~360px tall avoids the large vertical
+    // dead-band a taller box leaves (the projection fits to width, then centers
+    // vertically). Agent-set heights win.
+    height: spec.height ?? 360,
     params: [{ name: 'geohover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
     mark: { ...markBase, type: 'geoshape' },
     encoding: {

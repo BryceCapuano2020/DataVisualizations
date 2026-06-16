@@ -3,6 +3,7 @@ import { Chart } from './Chart';
 import { StatCallout } from './StatCallout';
 import { StatsBadge } from './StatsBadge';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
+import { usesGeoshape } from './enhanceSpec';
 import type { Visual, Dataset } from '../types/story';
 
 interface VisualBlockProps {
@@ -10,20 +11,35 @@ interface VisualBlockProps {
   dataset: Dataset;
 }
 
-export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset }) => (
+export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset }) => {
+  const chart = (
+    <Chart dataset={dataset} spec={visual.vega_lite} annotations={visual.annotations} />
+  );
+  // A map needs the full column width to read — a world map squeezed into the
+  // ~420px left beside the callout renders tiny and near-square. So for maps the
+  // callout stacks ABOVE a full-width chart; every other chart keeps the callout
+  // beside it (where the narrower aspect is fine).
+  const isMap = usesGeoshape(visual.vega_lite as Record<string, unknown>);
+
+  return (
   <figure className="my-12 rounded-xl border border-surface-border bg-surface-card px-6 py-7 shadow-[0_1px_0_0_rgba(255,255,255,0.02),0_12px_32px_-16px_rgba(0,0,0,0.7)]">
     <ChartErrorBoundary visualId={visual.id}>
       {visual.callout ? (
-        <div className="flex flex-col gap-6 sm:flex-row sm:items-stretch">
-          <div className="sm:order-2 sm:flex-1">
-            <Chart dataset={dataset} spec={visual.vega_lite} annotations={visual.annotations} />
-          </div>
-          <div className="sm:order-1 sm:flex-none">
+        isMap ? (
+          <div className="flex flex-col gap-5">
             <StatCallout callout={visual.callout} />
+            {chart}
           </div>
-        </div>
+        ) : (
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-stretch">
+            <div className="sm:order-2 sm:flex-1">{chart}</div>
+            <div className="sm:order-1 sm:flex-none">
+              <StatCallout callout={visual.callout} />
+            </div>
+          </div>
+        )
       ) : (
-        <Chart dataset={dataset} spec={visual.vega_lite} annotations={visual.annotations} />
+        chart
       )}
     </ChartErrorBoundary>
     <figcaption className="mt-5 border-t border-surface-border pt-4 font-serif text-sm italic leading-relaxed text-ink-muted">
@@ -31,4 +47,5 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset }) => 
     </figcaption>
     {visual.stats && <StatsBadge stats={visual.stats} />}
   </figure>
-);
+  );
+};
