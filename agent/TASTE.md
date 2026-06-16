@@ -1,0 +1,94 @@
+# Taste memory — THIS owner's accumulating editorial calls
+
+This file is the pipeline agent's **long-term memory of the owner's specific taste**. The
+static rubric (`agent/scoring.md`) is the *general* value function and the critic
+(`agent/critique.py`) enforces it deterministically; this file is the *accumulating record of
+THIS owner's concrete corrections, rejections, and publishes* — the lessons that would
+otherwise evaporate between runs and force the owner to re-correct the agent every time.
+
+**The agent reads this file at the start of every run (Stage 1) and must honor every lesson
+below.** Stage 6.5 re-checks the chosen pick against these lessons ("have we been told no to
+this shape before?"). A pick that violates a recorded lesson is a failed run — reframe or
+pick another candidate.
+
+This is an **append-only** log. Entries are added by `agent/record_feedback.py` (run by the
+reviewer/owner on each publish/reject) or by hand. Do not rewrite history; add a new entry
+that supersedes an old one if your taste changes.
+
+---
+
+## How to read / write this file
+
+Each lesson is one record delimited by a `### LESSON <id>` heading followed by a fenced
+`taste` block of `KEY: value` lines. The fenced block is the machine-parsable payload;
+the surrounding Markdown is for humans. Fields per record:
+
+- `date` — RFC3339 or `YYYY-MM-DD`, when the call was made.
+- `slug` — the story slug the call came from (or `-` if general guidance).
+- `topic` — short human topic label.
+- `decision` — one of `publish` | `reject` | `note`.
+- `reason` — the owner's stated reason for the decision (verbatim where possible).
+- `lesson` — the **distilled, reusable preference** — the durable thing the agent must carry
+  forward. A `TODO: distill lesson` placeholder is allowed when a human hasn't distilled one
+  yet; the agent should treat such an entry as a raw signal, not a binding rule.
+
+`reason` and `lesson` values are single physical lines; a literal `\n` escapes a newline.
+`agent/taste.py` parses this file back into structured `Lesson` records and is the canonical
+reader (`python3 agent/taste.py` lists current lessons).
+
+---
+
+### LESSON seed-001-news-cycle-relevance
+
+```taste
+date: 2026-06-08
+slug: -
+topic: meat consumption × longevity (evergreen textbook pattern)
+decision: reject
+reason: This isn't relevant to the current news cycle.
+lesson: Timeliness is mandatory, not a bonus. An evergreen textbook pattern with no live news peg is a reject even when the correlation is large. Score Timeliness honestly off the Stage 1 harvest; a pick with Timeliness 0 must clear the evergreen floor (composite >= 9, Novelty >= 2, Synthesis >= 2) on depth alone, and even then this owner prefers a candidate pegged to a real headline from this week.
+```
+
+### LESSON seed-002-anti-confirmation
+
+```taste
+date: 2026-06-08
+slug: -
+topic: discovery / search discipline
+decision: note
+reason: Don't go looking to validate what you already want to explore.
+lesson: Anti-confirmation is binding. Never run a search shaped to confirm an angle already chosen from memory. Themes must emerge from the Stage 1 news harvest (what is actually there), and every discovery query must aim to FIND what is there, never to VALIDATE a pre-chosen conclusion. If you catch yourself googling to back up a remembered topic, stop and re-observe.
+```
+
+### LESSON seed-003-synthesize-dont-display
+
+```taste
+date: 2026-06-08
+slug: -
+topic: chart selection / synthesis depth
+decision: note
+reason: More maps/graphs/sources, correlation and synthesizing — not just displaying known information.
+lesson: This owner wants SYNTHESIS, not display. Prefer multiple sources joined, correlations computed, normalizations and confounder-controlled cuts over a single famous series shown as-is. Use more maps and varied chart types, more datasets, and a derived join (derived_from) as the analytical core. A story that merely re-displays known information is below this owner's bar.
+```
+
+### LESSON seed-004-no-overclaim-on-weak-r
+
+```taste
+date: 2026-06-08
+slug: -
+topic: an r=+0.17 framed as a link that "vanished"
+decision: reject
+reason: A weak correlation (r=+0.17) was framed as a relationship that "vanished" — you cannot lose a link that was never established. That is an overclaim.
+lesson: The wording must match the r magnitude. A weak r (|r| < 0.3) is essentially NO relationship — report it as such; never as a link that "vanished", "collapsed", "decoupled", or "reversed", and never as "tracks"/"in lockstep". Only a strong r earns strong/coupling language. (critique.py enforces this; honor it before the critic has to.)
+```
+
+### LESSON seed-005-no-circular-findings
+
+```taste
+date: 2026-06-08
+slug: -
+topic: "Gulf oil producers are oil-intensive"
+decision: reject
+reason: "Gulf oil producers are oil-intensive" is circular — producers consuming their own cheap output is true by construction.
+lesson: Reject true-by-construction / definitional findings. If the punchline follows from the variables' definitions with no data (producer-is-intensive, size-implies-total, rich-implies-rich, coastal-implies-ports), Non-circularity is 0 and the pick is disqualified no matter how clean the data. The relationship must be one that could plausibly have come out otherwise.
+```
