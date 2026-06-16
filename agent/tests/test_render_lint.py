@@ -305,6 +305,24 @@ class TestAnnotationRange(unittest.TestCase):
         findings = render_lint.run_render_checks(_bundle([ds], [vis]))
         self.assertNotIn("annotation-out-of-range", _checks(findings))
 
+    def test_point_label_just_past_bound_within_tolerance_not_flagged(self):
+        # A peak label display-rounded just past the max (e.g. 1.69 vs an actual max of
+        # 1.6881) sits ON the data — the real oil 1973-peak annotation case. data v max=19,
+        # span=9 -> tolerance 0.09; 19.05 is within it.
+        ds, vis = self._line_ds_and_visual([
+            {"type": "point", "x": 2005, "y": 19.05, "text": "1973 peak"},
+        ])
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("annotation-out-of-range", _checks(findings))
+
+    def test_point_meaningfully_past_bound_still_flagged(self):
+        # Past the tolerance it is a genuine orphan marker again (22 >> 19 + 0.09).
+        ds, vis = self._line_ds_and_visual([
+            {"type": "point", "x": 2005, "y": 22, "text": "stranded"},
+        ])
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("annotation-out-of-range", _checks(findings))
+
     def test_ordinal_annotation_off_axis_flagged(self):
         rows = [{"cat": c, "v": i} for i, c in enumerate(["A", "B", "C"])]
         ds = _ds("bars", [

@@ -59,6 +59,11 @@ MAX_COLOR_SERIES = 8
 # (not labeling) is the concern.
 SCATTER_OVERPLOT_ADVISORY = 400
 
+# A point/threshold annotation within this fraction of the data span past a bound is
+# treated as ON the data (a display-rounded peak/extreme label, e.g. 1.69 vs max 1.6881),
+# not an orphan marker. Keeps the check from nagging a correctly-placed extreme label.
+POINT_RANGE_EPS_FRAC = 0.01
+
 SEVERITY = {
     "point-label-crowding": "warn",      # the 57-point case — the strong tell
     "too-many-series": "warn",           # unreadable legend / indistinct colors
@@ -384,7 +389,12 @@ def _flag_coord_if_oob(ds, field, coord, axis, atype, where, findings, band_edge
                     where,
                 ))
         else:
-            if num < lo or num > hi:
+            # Allow a small tolerance (1% of the data span) past a bound: an annotation
+            # labelling a peak/extreme is often a display-rounded copy of the max/min value
+            # (e.g. 1.69 vs an actual max of 1.6881), which sits ON the data, not stranded
+            # off-axis. Only flag a coordinate meaningfully outside the plotted range.
+            eps = span * POINT_RANGE_EPS_FRAC
+            if num < lo - eps or num > hi + eps:
                 findings.append(Finding(
                     "annotation-out-of-range", SEVERITY["annotation-out-of-range"],
                     f"{atype} {axis}={coord} is outside the plotted {field!r} range "
