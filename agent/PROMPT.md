@@ -307,7 +307,11 @@ instead.
    ```
    `--k` is explicit, else a deterministic silhouette pick over 2..6 (zero randomness). The
    partition IS the finding; it ships as a `cluster` data column (NO stats badge). Build it
-   with `BundleBuilder.add_typology` (Stage 4/5).
+   with `BundleBuilder.add_typology` (Stage 4/5). CHECK the printed mean silhouette + k_method:
+   a silhouette below ~0.25 (or `k_method: fallback(3)`) means a weak/possibly-trivial split
+   (often just rich-vs-poor) that is NOT a real typology — prefer a partition with clear (≥0.5)
+   or moderate (0.25–0.5) separation, or report the weakness honestly; never headline a trivial
+   2-split as "N distinct profiles."
 
 The pair-sweep is still here when you only want "which single link survives wealth":
 `python3 catalog/screen.py --control gdp-per-capita [--year auto]` ranks survivors (raw |r|≥0.3,
@@ -477,7 +481,12 @@ integrity gate recomputes identical numbers.
   badge** (a typology ships as data, within the existing schema contract). The integrity gate
   **recomputes the partition** (via `derive.cluster_entities` + `same_partition`) from the
   shipped feature rows, so **never hand-edit the `cluster` column** — let the builder assign
-  it. (Cores: `derive.residuals_from_rows`, `cluster_entities`, `same_partition`.)
+  it. **Read the screen's mean silhouette + k_method before shipping:** a silhouette below
+  ~0.25 (or `k_method: fallback(3)`) is a weak/possibly-trivial split (often just rich-vs-poor),
+  NOT a real typology — prefer clear (≥0.5) or moderate (0.25–0.5) separation, or report the
+  weakness honestly. `add_typology` records the silhouette + verdict in the dataset's
+  `methodology_note`, so the reviewer sees it too. (Cores: `derive.residuals_from_rows`,
+  `cluster_entities`, `same_partition`.)
 - **`multi-join <id_a> <id_b> <id_c> …`** — inner-join 3+ datasets on the shared key (e.g.
   oil × GDP × CO₂), preserving the dup-key guard on every input.
 - **`per-capita <X> <pop>`**, **`ratio`/`per-dollar <X> <Y>`** (e.g. CO₂ per $ GDP — an
@@ -593,7 +602,10 @@ the surprise land:
     Joins the features into one cross-section, deterministically clusters the entities, and
     ships a derived dataset with a string `cluster` label column + a cluster-colored scatter.
     **No stats badge** — the partition is the finding and ships as data. The integrity gate
-    recomputes the partition from the shipped feature rows, so never hand-edit `cluster`.
+    recomputes the partition from the shipped feature rows, so never hand-edit `cluster`. The
+    builder records the final partition's mean silhouette + verdict in the dataset's
+    `methodology_note`; if the screen showed a silhouette below ~0.25 (or `fallback(3)`),
+    don't headline it as "N distinct profiles" — it's a weak/trivial split, report it honestly.
 
 **The narrative arc.** The reader scrolls title → dek → finding/expectation → each visual in
 order. A reliable shape — **at least 5 beats** (expand a function into two beats rather than

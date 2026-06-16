@@ -722,6 +722,29 @@ def _silhouette(points, labels, k):
     return total / n
 
 
+def silhouette_verdict(silhouette, k_method=None):
+    """Map a mean silhouette score (or None) + k_method to a short separation verdict,
+    using the standard Kaufman–Rousseeuw bands. Pure, shared by the CLI printer and the
+    build_bundle typology methodology_note so the wording is identical everywhere.
+
+      >= 0.50                          -> "clear separation"
+      0.25 <= s < 0.50                 -> "moderate separation"
+      s < 0.25 (incl. ~0)              -> "weak separation — may be a trivial split
+                                          (e.g. rich/poor), reconsider"
+      None silhouette / fallback(3)    -> "no valid silhouette — the partition is
+                                          degenerate (a singleton cluster at every k);
+                                          treat as NOT a real typology"
+    """
+    if silhouette is None or k_method == "fallback(3)":
+        return ("no valid silhouette — the partition is degenerate (a singleton cluster "
+                "at every k); treat as NOT a real typology")
+    if silhouette >= 0.50:
+        return "clear separation"
+    if silhouette >= 0.25:
+        return "moderate separation"
+    return ("weak separation — may be a trivial split (e.g. rich/poor), reconsider")
+
+
 def screen_typology(feature_ids, k=None, year="auto", min_n=20, data_dir=None):
     """Cluster entities into k distinct profiles from a set of FEATURE datasets, so a
     builder can ship a dataset with a `cluster` column + a per-profile caption.
@@ -1358,8 +1381,11 @@ def _print_typology(result):
     print(f"  features: {', '.join(result['features'])}")
     print(f"  transforms: " + ", ".join(f"{f}:{t}"
                                          for f, t in result["transforms"].items()))
-    if sil is not None:
-        print(f"  mean silhouette: {sil:+.3f}")
+    verdict = silhouette_verdict(sil, result.get("k_method"))
+    if sil is not None and result.get("k_method") != "fallback(3)":
+        print(f"  mean silhouette: {sil:+.3f}  ({verdict})")
+    else:
+        print(f"  silhouette: none — degenerate partition ({verdict})")
     print("  each cluster's centroid_summary is the per-feature mean in RAW units.")
     print("=" * 78)
     for c in result["clusters"]:

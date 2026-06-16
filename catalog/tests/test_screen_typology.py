@@ -18,7 +18,7 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from catalog.screen import screen_typology
+from catalog.screen import screen_typology, silhouette_verdict, _print_typology
 from catalog.derive import same_partition
 
 
@@ -159,6 +159,58 @@ class TestTypologyJsonShape(unittest.TestCase):
             c = blob["clusters"][0]
             for key in ("cluster", "size", "members", "centroid_summary"):
                 self.assertIn(key, c)
+
+
+class TestSilhouetteVerdict(unittest.TestCase):
+    """The shared silhouette -> verdict mapping (Kaufman–Rousseeuw bands) that both the CLI
+    printer and build_bundle's methodology_note reuse."""
+
+    def test_clear_separation_at_and_above_half(self):
+        self.assertEqual(silhouette_verdict(0.50, "silhouette"), "clear separation")
+        self.assertEqual(silhouette_verdict(0.83, "silhouette"), "clear separation")
+
+    def test_moderate_separation_quarter_to_half(self):
+        self.assertEqual(silhouette_verdict(0.25, "silhouette"), "moderate separation")
+        self.assertEqual(silhouette_verdict(0.42, "silhouette"), "moderate separation")
+        # Just under 0.50 is still moderate, not clear.
+        self.assertEqual(silhouette_verdict(0.4999, "silhouette"), "moderate separation")
+
+    def test_weak_separation_below_quarter(self):
+        for s in (0.24, 0.05, 0.0):
+            v = silhouette_verdict(s, "silhouette")
+            self.assertIn("weak separation", v)
+            self.assertIn("trivial split", v)
+
+    def test_none_silhouette_is_degenerate(self):
+        v = silhouette_verdict(None, "silhouette")
+        self.assertIn("no valid silhouette", v)
+        self.assertIn("degenerate", v)
+        self.assertIn("NOT a real typology", v)
+
+    def test_fallback3_is_degenerate_even_with_a_number(self):
+        # k_method fallback(3) overrides any incidental silhouette value.
+        v = silhouette_verdict(0.9, "fallback(3)")
+        self.assertIn("no valid silhouette", v)
+        self.assertIn("degenerate", v)
+
+
+class TestPrintTypologyVerdict(unittest.TestCase):
+    """The CLI printer surfaces the verdict next to the silhouette."""
+
+    def test_print_includes_verdict_line(self):
+        import io
+        import contextlib
+        with tempfile.TemporaryDirectory() as td:
+            _blobs(td, [(0, 0), (100, 100), (0, 100)], per=14)
+            res = screen_typology(["feat1", "feat2"], k=None, year="auto",
+                                  min_n=10, data_dir=td)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                _print_typology(res)
+            out = buf.getvalue()
+            self.assertIn("mean silhouette", out)
+            # Crisp blobs -> clear separation, printed in parentheses next to the number.
+            self.assertIn(silhouette_verdict(res["silhouette"], res["k_method"]), out)
 
 
 if __name__ == "__main__":

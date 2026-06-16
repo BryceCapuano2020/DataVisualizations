@@ -1128,7 +1128,8 @@ class BundleBuilder:
             transforms[f] = "log" if (positive and _is_right_skewed(col)) else "raw"
         feature_specs = [(f, transforms[f]) for f in feat_fields]
 
-        resolved_k = self._typology_pick_k(rows, feature_specs, k, n)
+        resolved_k, k_method, silhouette = self._typology_pick_k(
+            rows, feature_specs, k, n)
 
         cl = cluster_entities(rows, feature_specs, resolved_k)
         if cl is None:
@@ -1186,6 +1187,17 @@ class BundleBuilder:
             f"(they reflect init order); only the PARTITION — which entities group together — "
             f"is meaningful. Feature columns carry verbatim parent values."
         )
+        # Record the cluster quality of the FINAL resolved partition so a reviewer can see
+        # whether the split is real vs a trivial 2-way (e.g. rich/poor). Same standardized-
+        # space silhouette + verdict wording the --typology CLI prints (silhouette_verdict).
+        from catalog.screen import silhouette_verdict as _sil_verdict
+        verdict = _sil_verdict(silhouette, k_method)
+        k_label = "explicit" if k_method == "explicit" else k_method
+        if silhouette is None or k_method == "fallback(3)":
+            note += f" k={resolved_k} ({k_label}); {verdict}."
+        else:
+            note += (f" k={resolved_k} ({k_label}); mean silhouette "
+                     f"{silhouette:+.2f} ({verdict}).")
         meta_0 = _load_meta(feature_ids[0])
         self._datasets.append({
             "id": new_id,
@@ -1298,15 +1310,27 @@ class BundleBuilder:
         """Resolve k: explicit (>= 2) or the deterministic silhouette pick over 2..6 that
         catalog/screen.py::screen_typology uses (ties -> smallest k, fallback 3). Reuses
         screen's _silhouette / _standardized_points + cluster_entities so the choice is
-        identical."""
-        if k is not None:
-            if k < 2:
-                raise ValueError("typology k must be >= 2.")
-            return k
+        identical.
+
+        Returns (resolved_k, k_method, silhouette) — mirroring screen_typology's reported
+        fields. `silhouette` is the mean silhouette of the FINAL resolved partition in the
+        same standardized space screen uses (None when undefined / degenerate). `k_method`
+        is "explicit", "silhouette", or "fallback(3)"."""
         from catalog.screen import (
             TYPOLOGY_K_RANGE as _KR, _silhouette as _sil,
             _standardized_points as _sp,
         )
+
+        def _final_silhouette(resolved_k):
+            cl = cluster_entities(rows, feature_specs, resolved_k)
+            if cl is None:
+                return None
+            return _sil(_sp(rows, cl), cl["labels"], resolved_k)
+
+        if k is not None:
+            if k < 2:
+                raise ValueError("typology k must be >= 2.")
+            return k, "explicit", _final_silhouette(k)
         best_k, best_sil = None, None
         for cand_k in _KR:
             if cand_k > n:
@@ -1319,7 +1343,10 @@ class BundleBuilder:
                 continue
             if best_sil is None or sil > best_sil:  # strict > -> smallest k on a tie
                 best_sil, best_k = sil, cand_k
-        return best_k if best_k is not None else 3
+        if best_k is None:
+            # No k yielded a valid silhouette: same documented fallback screen uses.
+            return 3, "fallback(3)", _final_silhouette(3)
+        return best_k, "silhouette", best_sil
 
     def add_bubble(self, dataset_id, x, y, size, color=None, caption=None,
                    stats_from=None, x_title=None, y_title=None, size_title=None,

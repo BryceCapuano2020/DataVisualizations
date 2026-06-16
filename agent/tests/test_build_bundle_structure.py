@@ -171,6 +171,51 @@ def test_typology_labels_are_the_deterministic_partition():
 
 
 @pytest.mark.skipif(not _HAS_TYP, reason="catalog data not materialised")
+def test_typology_methodology_note_records_silhouette_and_verdict():
+    """The note must surface the FINAL partition's cluster quality (silhouette + a verdict
+    phrase) so a reviewer can tell a real split from a trivial rich/poor 2-way — and the
+    `cluster` column / rows must be unchanged by adding that prose."""
+    import re
+    from catalog.screen import silhouette_verdict
+    b = _typ_bundle()
+    bundle = b.build()
+    src_id = b._last_typology["source_dataset_id"]
+    ds = next(d for d in bundle["datasets"] if d["id"] == src_id)
+    note = ds["methodology_note"]
+    # Cluster quality is recorded: a recognised verdict phrase + the resolved-k label
+    # (k=N (silhouette|explicit|fallback(3))) are present.
+    assert "silhouette" in note.lower()
+    assert any(phrase in note for phrase in (
+        "clear separation", "moderate separation", "weak separation",
+        "no valid silhouette")), f"note lacks a verdict phrase: {note!r}"
+    assert re.search(r"k=\d+ \((silhouette|explicit|fallback\(3\))\)", note), note
+
+    # The verdict wording matches the shared helper recomputed from the shipped partition,
+    # so the note is consistent with the CLI. (This default fixture happens to be a
+    # degenerate partition — exactly the signal the note must surface.)
+    features = [c["name"] for c in ds["columns"] if c["type"] == "number"]
+    specs = []
+    for f in features:
+        col = [r[f] for r in ds["rows"]]
+        positive = all(v > 0 for v in col)
+        specs.append((f, "log" if (positive and _is_right_skewed(col)) else "raw"))
+    from catalog.screen import _silhouette as _sil, _standardized_points as _sp
+    k = len({r["cluster"] for r in ds["rows"]})
+    cl = cluster_entities(ds["rows"], specs, k)
+    sil = _sil(_sp(ds["rows"], cl), cl["labels"], k)
+    assert silhouette_verdict(sil) in note
+    # When the final partition has a defined silhouette, the signed value is printed too.
+    if sil is not None:
+        assert f"{sil:+.2f}" in note, note
+
+    # The prose did NOT touch the partition: shipped cluster labels still reproduce the
+    # deterministic recompute, unchanged.
+    shipped_labels = [r["cluster"] for r in ds["rows"]]
+    assert same_partition(shipped_labels, cl["labels"]), (
+        "recording the silhouette must not change the cluster column / rows")
+
+
+@pytest.mark.skipif(not _HAS_TYP, reason="catalog data not materialised")
 def test_typology_explicit_k():
     b = _typ_bundle(k=4)
     bundle = b.build()
