@@ -74,6 +74,14 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
        python3 catalog/screen.py --decompose <outcome_id> --focal <id> \
            --adjustors a,b [--year auto|YYYY] [--min-n N] [--json]
 
+  9. WITHIN-SWEEP — Easterlin-gap discovery: scan EVERY pair of panel datasets that share an
+     entity key and rank them by the standardized WITHIN-vs-POOLED beta gap. The pooled slope
+     answers "across entities", the within slope "WITHIN an entity over time"; the pairs where
+     they most disagree are the Easterlin-type within/between gaps worth a story. Reuses
+     derive.within_regress (it returns BOTH betas, both standardized, on the same fit) so the
+     journalist surfaces the gaps in one call instead of hand-testing pairs:
+       python3 catalog/screen.py --within-sweep [--min-n N] [--top K] [--json]
+
     --control     one or more catalog dataset ids to hold constant (comma-separated).
                   Aliases: 'loggdp'->gdp-per-capita (the log happens inside residualize),
                   'hdi'->the HDI series if present. Default: gdp-per-capita (then hdi).
@@ -1277,6 +1285,105 @@ def _print_within(res):
 
 
 # ---------------------------------------------------------------------------
+# Mode 9: WITHIN-SWEEP — Easterlin-gap discovery across the whole panel catalog.
+# ---------------------------------------------------------------------------
+# Mode 7 answers the within-vs-between question for ONE hand-picked outcome+predictor; this
+# scans EVERY pair of panel datasets that share an entity key and ranks them by the size of
+# that within-vs-pooled gap, so the journalist finds Easterlin-type within/between splits in
+# one call. It reuses derive.within_regress (which returns BOTH the within and the pooled
+# standardized betas on the same join/specs) — no math is reimplemented here.
+
+def screen_within_sweep(min_n=30, top=15, data_dir=None):
+    """Scan every UNORDERED PAIR of panel datasets that share an entity key and return the top
+    `top` ranked by the standardized WITHIN-vs-POOLED beta gap (|within_beta - pooled_beta|) —
+    the Easterlin-type within/between gap. A panel is a dataset with a 'year' column, a lone
+    entity key (_entity_key), and >= 1 value column; only same-entity-key datasets are paired
+    (within_regress needs exactly one shared entity key).
+
+    For a SINGLE predictor the standardized within/pooled betas equal the within/pooled
+    correlations, which are symmetric in the two variables — so each unordered pair is
+    evaluated ONCE (we never emit both A~B and B~A). For each pair we run within_regress and
+    read the predictor's within and pooled standardized betas; no math is reimplemented here.
+
+    Performance is O(P^2) within_regress calls (each re-reads CSVs); the catalog is small and
+    this is an occasional discovery tool, so no caching is added.
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    ids = discover_ids(data_dir)
+    # Bucket panel datasets by their shared entity key (only same-key datasets are pairable).
+    panels_by_key = {}
+    for sid in ids:
+        try:
+            headers, _ = _read_tidy(sid, data_dir)
+        except Exception:  # pragma: no cover - unreadable file, skip it
+            continue
+        if "year" not in headers:
+            continue
+        ekey = _entity_key(headers)
+        if ekey is None:
+            continue
+        if not _value_columns(headers):
+            continue
+        panels_by_key.setdefault(ekey, []).append(sid)
+
+    out = []
+    for ekey, sids in panels_by_key.items():
+        sids = sorted(sids)
+        for ai in range(len(sids)):
+            for bi in range(ai + 1, len(sids)):  # unordered pairs only (a < b)
+                a_id, b_id = sids[ai], sids[bi]
+                res = within_regress(a_id, [b_id], data_dir=data_dir)
+                if res is None:
+                    continue
+                field = res["predictor_fields"][0]
+                p = res["stats"]["predictors"][field]
+                pb = (res["stats"].get("pooled_betas") or {}).get(field) or {}
+                within = p["beta_std"]
+                pooled = pb.get("beta_std")
+                if within is None or pooled is None:
+                    continue
+                n = res["n"]
+                if n < min_n:
+                    continue
+                out.append({
+                    "outcome": a_id,
+                    "predictor": b_id,
+                    "entity_field": res["entity_field"],
+                    "n": n,
+                    "n_entities": res["stats"]["n_entities"],
+                    "within_beta": within,
+                    "pooled_beta": pooled,
+                    "gap": abs(within - pooled),
+                    "transform": p["transform"],
+                })
+    out.sort(key=lambda d: (-d["gap"], d["outcome"], d["predictor"]))
+    return out[:top]
+
+
+def _print_within_sweep(rows, top):
+    """Render the catalog-wide within-sweep: the starkest within-vs-pooled beta gaps."""
+    print("=" * 78)
+    print("WITHIN-SWEEP — the panel pairs with the starkest within-vs-pooled beta gap")
+    print(f"  ranked by the standardized within-vs-pooled beta gap (the Easterlin-type "
+          f"gap); top {top}.")
+    print("=" * 78)
+    if not rows:
+        print("  (no same-entity-key panel pair cleared min-n — fetch more panels or try "
+              "a lower --min-n.)")
+        return
+    out_w = max([len("outcome")] + [len(r["outcome"]) for r in rows] + [12])
+    pred_w = max([len("predictor")] + [len(r["predictor"]) for r in rows] + [12])
+    header = (f"{'#':>2}  {'outcome':<{out_w}}  {'predictor':<{pred_w}}  {'n':>4}  "
+              f"{'ents':>4}  {'within':>7}  {'pooled':>7}  {'gap':>7}")
+    print(header)
+    print("-" * len(header))
+    for rank, r in enumerate(rows[:top], 1):
+        print(f"{rank:>2}  {r['outcome']:<{out_w}}  {r['predictor']:<{pred_w}}  "
+              f"{r['n']:>4}  {r['n_entities']:>4}  {_fmt(r['within_beta'])}  "
+              f"{_fmt(r['pooled_beta'])}  {_fmt(r['gap'])}")
+
+
+# ---------------------------------------------------------------------------
 # Mode 8: DECOMPOSE — descriptive association-decomposition (attenuation under adjustment).
 # ---------------------------------------------------------------------------
 # Instead of "which predictor wins?" or "does the link survive a single control?", this asks
@@ -1866,6 +1973,7 @@ def main():
     raw_controls = None
     outcome = None
     within = None
+    within_sweep = False
     decompose = None
     focal = None
     raw_adjustors = None
@@ -1896,6 +2004,8 @@ def main():
             outcome = args[i + 1]; i += 2
         elif a == "--within":
             within = args[i + 1]; i += 2
+        elif a == "--within-sweep":
+            within_sweep = True; i += 1
         elif a == "--decompose":
             decompose = args[i + 1]; i += 2
         elif a == "--focal":
@@ -1965,6 +2075,14 @@ def main():
             print(json.dumps(result, indent=2))
             return
         _print_within(result)
+        return
+
+    if within_sweep:
+        result = screen_within_sweep(min_n=min_n, top=top, data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_within_sweep(result, top)
         return
 
     if decompose is not None:
