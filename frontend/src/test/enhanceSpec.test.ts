@@ -204,6 +204,35 @@ describe('enhanceSpec — year/continuous axis hygiene', () => {
   });
 });
 
+// ── Area chart gets hover interaction ──────────────────────────────────────
+
+describe('enhanceSpec — area charts get a hover crosshair + tooltip', () => {
+  it('wraps a single-series area into layers with a hover param and a tooltip', () => {
+    const spec = {
+      mark: { type: 'area', line: { color: '#b5460f' } },
+      encoding: {
+        x: { field: 'year', type: 'quantitative' },
+        y: { field: 'value', type: 'quantitative' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const layer = enhanced.layer as Record<string, unknown>[] | undefined;
+    expect(Array.isArray(layer)).toBe(true);
+    const json = JSON.stringify(layer);
+    // original area mark preserved
+    expect(json).toContain('"type":"area"');
+    // a nearest-x hover selection was added
+    expect(json).toContain('"name":"hover"');
+    // a crosshair rule was added
+    expect(json).toContain('"type":"rule"');
+    // at least one layer carries a tooltip
+    expect((layer ?? []).some(l => {
+      const e = l.encoding as Record<string, unknown> | undefined;
+      return !!e && 'tooltip' in e;
+    })).toBe(true);
+  });
+});
+
 // ── Loader allowlist ───────────────────────────────────────────────────────
 
 describe('isAllowedUrl — loader allowlist', () => {

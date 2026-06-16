@@ -290,6 +290,61 @@ function enhanceLine(spec: AnyRec): AnyRec {
   return { ...rest, layer: layers };
 }
 
+// Pick a solid accent for an area chart's crosshair/point: the agent's gradient
+// areas carry their line color (`mark.line.color`) or a solid `mark.color`.
+function areaAccent(spec: AnyRec): string {
+  const m = spec.mark;
+  if (m && typeof m === 'object') {
+    if (m.line && typeof m.line === 'object' && typeof m.line.color === 'string') return m.line.color;
+    if (typeof m.color === 'string') return m.color;
+  }
+  return palette().accent;
+}
+
+// Single-series AREA: keep the agent's filled/gradient area exactly as authored,
+// but layer on the same interactive crosshair the line charts get — a nearest-x
+// hover with a vertical rule, an emphasized point on the area's edge, and a
+// tooltip. Without this an area chart has zero hover affordance.
+function enhanceArea(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const xField = enc.x?.field;
+  if (!xField) return spec; // need an x field to build the hover selection
+  const accent = areaAccent(spec);
+  const tooltip = enc.tooltip ?? [enc.x, enc.y].filter(Boolean);
+  const baseEnc = { x: enc.x, y: enc.y };
+
+  const layers: AnyRec[] = [
+    // The original area mark, untouched (preserves the gradient + line styling).
+    { mark: spec.mark, encoding: baseEnc },
+    // Invisible wide selectors capture the nearest x and carry the tooltip.
+    {
+      params: [
+        {
+          name: 'hover',
+          select: { type: 'point', fields: [xField], nearest: true, on: 'pointerover', clear: 'pointerout' },
+        },
+      ],
+      mark: { type: 'point', size: 250, opacity: 0 },
+      encoding: { ...baseEnc, tooltip },
+    },
+    // Vertical crosshair under the hovered x.
+    {
+      transform: [{ filter: { param: 'hover', empty: false } }],
+      mark: { type: 'rule', color: palette().inkMuted, strokeWidth: 1, strokeDash: [3, 3] },
+      encoding: { x: enc.x },
+    },
+    // Emphasized point on the area edge at the hovered x.
+    {
+      transform: [{ filter: { param: 'hover', empty: false } }],
+      mark: { type: 'point', filled: true, color: accent, size: 90, stroke: cssBackground(), strokeWidth: 2 },
+      encoding: { ...baseEnc, tooltip },
+    },
+  ];
+
+  const { mark: _m, encoding: _e, ...rest } = spec;
+  return { ...rest, layer: layers };
+}
+
 // Upgrade a single-series BAR with hover emphasis (non-hovered bars dim) and
 // value labels at the end of each bar.
 function enhanceBar(spec: AnyRec): AnyRec {
@@ -853,6 +908,12 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
       return makeResponsive(enhanceSlopeChart(responsive));
     }
     return makeResponsive(series ? enhanceMultiSeriesLine(responsive, rows) : enhanceLine(responsive));
+  }
+  if (mt === 'area') {
+    // Single-series area: keep the agent's gradient, add crosshair + tooltip on
+    // hover (area marks otherwise have NO interaction at all). Multi-series areas
+    // (stacked, with a color/detail series) pass through untouched.
+    return makeResponsive(series ? responsive : enhanceArea(responsive));
   }
   if (mt === 'bar') {
     return makeResponsive(series ? enhanceMultiSeriesBar(responsive) : enhanceBar(responsive));
