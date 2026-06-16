@@ -73,6 +73,32 @@ CAUSAL_PHRASES = [
     "thanks to",
 ]
 
+# Check 3b: MEDIATION/causal-mechanism lint, SCOPED to descriptive decomposition stories.
+# A decomposition reports how an OBSERVED association attenuates after adjustment — it must
+# never be narrated as a transmitted/causal effect. These mediation-jargon phrases are
+# banned on a decomposition visual's caption and (when the story carries a decomposition) in
+# its dek/finding. Matched case-insensitively on word boundaries. FATAL. Kept SEPARATE from
+# CAUSAL_PHRASES (and only applied in the decomposition scope) so plain stories aren't
+# tripped by an innocuous "channel"/"pathway" while a decomposition story can't smuggle a
+# causal-mechanism claim past the gate.
+MEDIATION_CAUSAL_PHRASES = [
+    "mediates",
+    "mediated by",
+    "mediation",
+    "mediator",
+    "mediating",
+    "pathway",
+    "channel",
+    "channels",
+    "operates through",
+    "works through",
+    "acts through",
+    "transmitted through",
+    "transmits",
+    "indirect effect",
+    "indirect path",
+]
+
 # Severity per check (the one place policy lives). "fatal" blocks submit (nonzero
 # exit) unless reported as unverifiable; "warn" is advisory unless --strict.
 SEVERITY = {
@@ -1333,6 +1359,56 @@ def _check_causation(bundle, findings):
             _scan_causal(vis.get("caption"), f"visuals[{i}].caption", findings)
 
 
+# Precompiled mediation-phrase patterns (word-boundary, case-insensitive).
+_MEDIATION_PATTERNS = [
+    (phrase, re.compile(r"\b" + re.escape(phrase) + r"\b", re.IGNORECASE))
+    for phrase in MEDIATION_CAUSAL_PHRASES
+]
+
+
+def _is_decomposition_visual(vis):
+    """True iff a visual carries a descriptive decomposition badge."""
+    if not isinstance(vis, dict):
+        return False
+    stats = vis.get("stats")
+    if not isinstance(stats, dict):
+        return False
+    return isinstance(stats.get("decomposition"), dict) \
+        or stats.get("relationship") == "decomposition"
+
+
+def _scan_mediation(text, where, findings):
+    if not isinstance(text, str) or not text:
+        return
+    for phrase, pat in _MEDIATION_PATTERNS:
+        if pat.search(text):
+            findings.append(Finding(
+                "mediation-language", SEVERITY["mediation-language"],
+                f"banned mediation/causal-mechanism phrase {phrase!r} in a decomposition "
+                "story. A decomposition is DESCRIPTIVE — it reports how an observed "
+                "association attenuates after adjusting for the adjustor set, NOT that "
+                "anything is mediated, transmitted, or causally channelled. Reword "
+                "descriptively, e.g. 'the X–Y association attenuates from r=.. to r=.. after "
+                "adjusting for Z' / 'the share of the X–Y association accounted for by Z'.",
+                where,
+            ))
+
+
+def _check_mediation_language(bundle, findings):
+    """Mediation/causal-mechanism lint, SCOPED to decomposition stories. Fires on any
+    decomposition visual's caption, and — when the bundle contains a decomposition visual —
+    on the dek and finding. A plain (non-decomposition) story is untouched, so innocuous uses
+    elsewhere are never tripped; a decomposition story cannot narrate a causal mechanism."""
+    visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
+    decomposition_indices = [i for i, v in enumerate(visuals) if _is_decomposition_visual(v)]
+    if not decomposition_indices:
+        return  # no decomposition in this story -> this scoped lint does not apply.
+    _scan_mediation(bundle.get("dek"), "dek", findings)
+    _scan_mediation(bundle.get("finding"), "finding", findings)
+    for i in decomposition_indices:
+        _scan_mediation(visuals[i].get("caption"), f"visuals[{i}].caption", findings)
+
+
 # ---------------------------------------------------------------------------
 # Check 6: row-vs-catalog provenance.
 #
@@ -1834,6 +1910,9 @@ def run_integrity_checks(bundle):
 
     # Check 3: causation lint over dek/finding/captions.
     _check_causation(bundle, findings)
+
+    # Check 3b: mediation/causal-mechanism lint, scoped to decomposition stories.
+    _check_mediation_language(bundle, findings)
 
     # Check 2: hypothesis before correlation.
     _check_hypothesis_before_correlation(bundle, findings)
