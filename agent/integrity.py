@@ -150,6 +150,27 @@ except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _regress_from_rows = None
     _MODEL_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
+# Same discipline for the two structure-first cores. residuals_from_rows recomputes the
+# per-entity predicted/residual/residual_z a "who breaks the model" story headlines; the
+# clustering trio (cluster_entities + same_partition + _is_right_skewed) recomputes a
+# typology dataset's cluster labels. We IMPORT and call these (never reimplement the math)
+# so the shipped numbers match by construction. If the import fails the verifiers treat
+# the device as unverifiable (a stat-linkage failure), exactly like the model core does.
+try:
+    from catalog.derive import (
+        residuals_from_rows as _residuals_from_rows,
+        cluster_entities as _cluster_entities,
+        same_partition as _same_partition,
+        _is_right_skewed as _derive_is_right_skewed,
+    )
+    _STRUCTURE_CORE_SOURCE = "catalog.derive (residuals_from_rows + cluster_entities)"
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _residuals_from_rows = None
+    _cluster_entities = None
+    _same_partition = None
+    _derive_is_right_skewed = None
+    _STRUCTURE_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
+
 
 def _pearson(xs, ys):
     """Pearson r over paired samples. Returns None if n<3 or a side is constant.
@@ -609,9 +630,19 @@ def _verify_model(bundle, stats, where, findings):
         ))
         return
 
+    # Does D ALSO ship the three residuals-as-subject columns? If so we certify them
+    # against the same fit below (residuals dataset convention). Resolve once here so we
+    # can capture each kept row's shipped residual values in perfect alignment with
+    # clean_rows (same rows, same order) as we build the design.
+    _RESID_COLS = ("predicted", "residual", "residual_z")
+    ships_residuals = all(c in declared for c in _RESID_COLS)
+
     # Build paired numeric rows: keep only rows where the outcome AND every predictor
     # coerce to a number (the bivariate path's drop-missing discipline). Preserve order.
+    # When D ships residual columns, capture each KEPT row's shipped predicted/residual/
+    # residual_z alongside clean_rows so the residuals recompute lines up index-for-index.
     clean_rows = []
+    shipped_resid = []  # parallel to clean_rows: {col: coerced float or None} per kept row
     bad = 0
     for row in ds.get("rows", []):
         if not isinstance(row, dict):
@@ -628,6 +659,8 @@ def _verify_model(bundle, stats, where, findings):
             bad += 1
             continue
         clean_rows.append(vals)
+        if ships_residuals:
+            shipped_resid.append({c: _coerce_number(row.get(c)) for c in _RESID_COLS})
 
     if len(clean_rows) < 3:
         findings.append(Finding(
@@ -725,7 +758,108 @@ def _verify_model(bundle, stats, where, findings):
                     f"{MODEL_TOLERANCE}).",
                     where,
                 ))
+
+    # --- Residuals-as-subject certification (folded in here because the model just fit). ---
+    # When the source dataset D ALSO declares predicted/residual/residual_z, those columns
+    # are a derived "who breaks the joint model" subject. Recompute them via the SHARED
+    # core on the EXACT clean_rows/specs/outcome the model used (perfect alignment — same
+    # rows, same order) and compare element-wise. residuals_from_rows fits the same OLS
+    # regress_from_rows just verified, so a clean residuals dataset matches by construction.
+    if ships_residuals:
+        _verify_residuals(clean_rows, shipped_resid, outcome, specs, src_id, where, findings)
     # else (all within tolerance): verified clean — no finding (silence == pass).
+
+
+# Tolerances for the residuals certification.
+#   * residual_z is a standardized (unitless) quantity on the same footing as beta_std /
+#     partial_r, so it shares MODEL_TOLERANCE.
+#   * predicted/residual are in the outcome's RAW units, which can be large (GDP, etc.), so
+#     a fixed absolute tolerance would be too strict on big values and too loose on tiny
+#     ones. We use a combined abs+relative band, abs(Δ) <= RESIDUAL_ABS_TOL * (1 + |rec|):
+#     ~1e-6 absolute near zero, scaling to ~1e-6 relative for large magnitudes. This is a
+#     float-roundtrip guard (JSON serialize/parse of the shipped value), NOT a fudge factor
+#     — a genuinely edited residual moves far more than this and is caught.
+RESIDUAL_ABS_TOL = 1e-6
+
+
+def _verify_residuals(clean_rows, shipped_resid, outcome, specs, src_id, where, findings):
+    """Recompute the residuals-as-subject columns from the SAME (clean_rows, outcome,
+    specs) the model fit on and certify the shipped predicted/residual/residual_z against
+    them element-wise. shipped_resid is parallel to clean_rows: shipped_resid[i] is
+    {predicted, residual, residual_z} (coerced floats or None) for the i-th kept row.
+
+    A real element-wise mismatch is a fatal stat-verification finding (the residual subject
+    was fabricated/edited away from the fit). If residuals_from_rows cannot recompute (it
+    returns None — should not happen since the model already fit), that is a stat-linkage
+    finding (an unverifiable residual subject is treated like a fabricated one)."""
+    if _residuals_from_rows is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"dataset {src_id!r} declares residual columns (predicted/residual/residual_z) "
+            "but the shared residuals core (catalog.derive.residuals_from_rows) could not "
+            "be imported, so they cannot be recomputed and certified.",
+            where,
+        ))
+        return
+
+    try:
+        rec = _residuals_from_rows(clean_rows, outcome, specs)
+    except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"dataset {src_id!r} residual columns could not be recomputed: the shared "
+            f"residuals core raised {type(e).__name__}: {e}.",
+            where,
+        ))
+        return
+    if not isinstance(rec, dict) or not isinstance(rec.get("residuals"), list):
+        # The model fit above, so this should not happen; treat as unverifiable.
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"dataset {src_id!r} declares residual columns but residuals_from_rows returned "
+            "no residuals to certify against (the fit is underdetermined/singular).",
+            where,
+        ))
+        return
+
+    rec_resid = rec["residuals"]
+    if len(rec_resid) != len(shipped_resid):  # pragma: no cover - built in lockstep
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"dataset {src_id!r} residual recompute produced {len(rec_resid)} rows but "
+            f"{len(shipped_resid)} clean rows carry shipped residuals — cannot align.",
+            where,
+        ))
+        return
+
+    for i, (ship, recr) in enumerate(zip(shipped_resid, rec_resid)):
+        for col in ("predicted", "residual", "residual_z"):
+            s = ship.get(col)
+            r = recr.get(col)
+            if s is None or r is None:
+                findings.append(Finding(
+                    "stat-verification", SEVERITY["stat-verification"],
+                    f"dataset {src_id!r} row {i} column {col!r} is missing or non-numeric "
+                    "in the shipped residuals; every kept model row must carry a numeric "
+                    f"{col}. A residual you did not compute is prose.",
+                    where,
+                ))
+                continue
+            if col == "residual_z":
+                tol = MODEL_TOLERANCE
+                ok = abs(s - r) <= tol
+            else:
+                tol = RESIDUAL_ABS_TOL * (1.0 + abs(r))
+                ok = abs(s - r) <= tol
+            if not ok:
+                findings.append(Finding(
+                    "stat-verification", SEVERITY["stat-verification"],
+                    f"dataset {src_id!r} row {i} column {col!r}={s:+.6g} does NOT match the "
+                    f"value recomputed from the same shipped rows the model fit on: actual "
+                    f"{col}={r:+.6g} (|Δ|={abs(s - r):.3g} > tol {tol:.3g}). The residual "
+                    "subject was edited away from the certified model fit.",
+                    where,
+                ))
 
 
 def _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings):
@@ -823,10 +957,12 @@ def _check_hypothesis_before_correlation(bundle, findings):
         extra = "" if has_finding else " (and no 'finding' either)"
         findings.append(Finding(
             "hypothesis-before-correlation", SEVERITY["hypothesis-before-correlation"],
-            "A correlation (Visual.stats) is shipped but the story states no 'expectation' "
-            f"— the naive prior the correlation was tested against{extra}. This is the "
-            "genre's main integrity risk (p-hacking): state the hypothesis BEFORE the "
-            "correlation, or the result reads as a fishing expedition.",
+            "A statistic (Visual.stats) is shipped but the story states no 'expectation' "
+            f"— the prior the structure/finding was tested against{extra}. This is the "
+            "genre's main integrity risk (p-hacking): state the prior BEFORE the result. A "
+            "flat/structure prior is fine (e.g. 'we expected no clear groups' or 'no "
+            "relationship'); it need not be a single bivariate reversal — but some stated "
+            "prior must exist, or the result reads as a fishing expedition.",
             "(root)",
         ))
 
@@ -1014,6 +1150,159 @@ def _check_row_provenance(bundle, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 7: typology (deterministic clustering) certification.
+#
+# A typology dataset ships a per-entity `cluster` label computed by the deterministic
+# clustering core (catalog.derive.cluster_entities). Because the clustering is fully
+# deterministic (farthest-first init, Lloyd, population-sd standardization — zero
+# randomness), the gate can recompute the assignment from the shipped feature columns and
+# require it to be the SAME PARTITION as the shipped labels (label NAMES are arbitrary, so
+# we compare with same_partition, not by equality). A mismatch means the shipped grouping
+# is not the deterministic partition of the shipped features — a fabricated/edited
+# typology — and is fatal.
+# ---------------------------------------------------------------------------
+
+# Minimum clean rows to attempt a typology recompute (also must be >= k). Below this the
+# clustering is too small to be a meaningful, certifiable partition.
+_TYPOLOGY_MIN_ROWS = 4
+
+
+def _verify_typology(bundle, findings):
+    """Certify any TYPOLOGY dataset's shipped `cluster` labels against a fresh
+    deterministic recompute from the shipped feature columns.
+
+    DETECTION RULE (conservative, to avoid false positives): a dataset is treated as a
+    typology iff ALL of —
+      * it is DERIVED (non-empty `derived_from`), AND
+      * it declares a column literally named `cluster`, AND
+      * it has >= 2 numeric value columns OTHER than `cluster` (the clustering features).
+    A non-derived dataset, or one without a `cluster` column, or one with < 2 numeric
+    feature columns, is ignored entirely (this check is a clean no-op for it).
+
+    For a detected typology:
+      * features = the numeric value columns excluding `cluster`, in DECLARED-column order
+        (the builder ships only the feature columns + cluster as value-like columns);
+      * clean_rows = rows where every feature is numeric AND `cluster` is non-null,
+        preserving order; need >= _TYPOLOGY_MIN_ROWS and >= k;
+      * feature_specs: per feature, transform = "log" iff its raw column is strictly
+        positive AND _is_right_skewed(col), else "raw" — the EXACT rule
+        catalog/screen.py::screen_typology uses; features in declared order;
+      * k = number of DISTINCT shipped cluster labels in clean_rows;
+      * recompute cluster_entities(clean_rows, feature_specs, k); FAIL (fatal
+        stat-verification) unless same_partition(shipped_labels, recomputed_labels);
+        if the core returns None / is unimportable, emit a stat-linkage finding (an
+        unverifiable typology is treated like a fabricated one).
+    """
+    datasets = bundle.get("datasets") if isinstance(bundle.get("datasets"), list) else []
+    for i, ds in enumerate(datasets):
+        if not isinstance(ds, dict):
+            continue
+        if not ds.get("derived_from"):
+            continue  # only DERIVED datasets can be typologies
+        declared = [c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)]
+        if "cluster" not in declared:
+            continue  # no cluster label column -> not a typology
+        numeric = _numeric_value_columns(ds)
+        features = [c for c in numeric if c != "cluster"]
+        # In declared-column order (numeric already preserves declared order, but filter
+        # explicitly so the feature_specs order matches the builder's exactly).
+        features = [c for c in declared if c in features]
+        if len(features) < 2:
+            continue  # not enough numeric features to be a typology
+
+        ds_id = ds.get("id")
+        where = f"datasets[{i}]({ds_id})"
+
+        if _cluster_entities is None or _same_partition is None or _derive_is_right_skewed is None:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"dataset {ds_id!r} is a typology (declares a 'cluster' column over "
+                f"features {features!r}) but the shared clustering core "
+                "(catalog.derive.cluster_entities) could not be imported, so its labels "
+                "cannot be recomputed and certified.",
+                where,
+            ))
+            continue
+
+        # Build clean rows: every feature numeric AND cluster present (non-null).
+        clean_rows = []
+        shipped_labels = []
+        for row in ds.get("rows", []):
+            if not isinstance(row, dict):
+                continue
+            label = row.get("cluster")
+            if label is None:
+                continue
+            vals = {}
+            ok = True
+            for f in features:
+                fv = _coerce_number(row.get(f))
+                if fv is None:
+                    ok = False
+                    break
+                vals[f] = fv
+            if not ok:
+                continue
+            clean_rows.append(vals)
+            shipped_labels.append(label)
+
+        # k = number of distinct shipped labels in the clean rows.
+        k = len({l for l in shipped_labels})
+        if len(clean_rows) < max(_TYPOLOGY_MIN_ROWS, k) or k < 2:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"dataset {ds_id!r} is a typology but yields only {len(clean_rows)} "
+                f"complete-feature rows across {k} distinct cluster label(s) over features "
+                f"{features!r} — too few to recompute and certify the partition (need >= "
+                f"{_TYPOLOGY_MIN_ROWS} rows, >= 2 clusters, and rows >= clusters).",
+                where,
+            ))
+            continue
+
+        # Per-feature transform: screen_typology's exact rule (positive + right-skewed).
+        feature_specs = []
+        for f in features:
+            col = [r[f] for r in clean_rows]
+            positive = all(v > 0 for v in col)
+            transform = "log" if (positive and _derive_is_right_skewed(col)) else "raw"
+            feature_specs.append((f, transform))
+
+        try:
+            recomputed = _cluster_entities(clean_rows, feature_specs, k)
+        except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"dataset {ds_id!r} cluster labels could not be recomputed: the shared "
+                f"clustering core raised {type(e).__name__}: {e}.",
+                where,
+            ))
+            continue
+        if not isinstance(recomputed, dict) or not isinstance(recomputed.get("labels"), list):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"dataset {ds_id!r} declares a 'cluster' typology but cluster_entities "
+                f"could not recompute it over features {features!r} (fewer than k distinct "
+                "standardized points, or a log feature with a non-positive value). The "
+                "shipped grouping is unverifiable.",
+                where,
+            ))
+            continue
+
+        recomputed_labels = recomputed["labels"]
+        if not _same_partition(shipped_labels, recomputed_labels):
+            findings.append(Finding(
+                "stat-verification", SEVERITY["stat-verification"],
+                f"dataset {ds_id!r} 'cluster' labels are NOT the deterministic partition of "
+                f"the shipped features {features!r}: recomputing the clustering "
+                f"(cluster_entities, k={k}) groups the entities differently. A typology you "
+                "did not compute is prose — the shipped grouping is fabricated or edited, "
+                "not the partition the deterministic clustering produces from these rows.",
+                where,
+            ))
+        # else: the shipped partition reproduces the deterministic one — verified clean.
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -1043,6 +1332,10 @@ def run_integrity_checks(bundle):
     # Check 6: shipped non-derived rows must trace to the catalog CSV they cite.
     _check_row_provenance(bundle, findings)
 
+    # Check 7: typology datasets — shipped cluster labels must be the deterministic
+    # partition of the shipped features (recomputed via the shared clustering core).
+    _verify_typology(bundle, findings)
+
     return findings
 
 
@@ -1055,3 +1348,9 @@ def model_core_source():
     """Diagnostic: where the regression recompute core came from (shared import vs
     unavailable). When unavailable, model badges fail as stat-linkage (unverifiable)."""
     return _MODEL_CORE_SOURCE
+
+
+def structure_core_source():
+    """Diagnostic: where the residuals/clustering recompute cores came from (shared import
+    vs unavailable). When unavailable, residuals/typology devices fail as stat-linkage."""
+    return _STRUCTURE_CORE_SOURCE
