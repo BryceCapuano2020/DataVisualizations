@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Tests for catalog/derive.py — the synthesis primitives.
+
+Pure-stdlib unittest, no network, no disk catalog data. CSV fixtures are written to
+a tempdir and passed via data_dir= override (mirrors test_join.py).
+"""
+
+import csv
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from catalog.derive import (
+    multi_join, per_capita, ratio, per_dollar, index_to_base, residualize,
+    _ols_simple,
+)
+from catalog.join import _pearson
+
+
+def _write_csv(td, eid, headers, rows):
+    with open(Path(td) / f"{eid}.csv", "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(headers)
+        w.writerows(rows)
+
+
+# ---------------------------------------------------------------------------
+# Multi-way inner join.
+# ---------------------------------------------------------------------------
+
+class TestMultiJoin(unittest.TestCase):
+
+    def test_three_way_inner_join(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "a", ["iso3", "year", "va"], [
+                ["USA", "2020", "1"], ["FRA", "2020", "2"], ["DEU", "2020", "3"],
+            ])
+            _write_csv(td, "b", ["iso3", "year", "vb"], [
+                ["USA", "2020", "10"], ["FRA", "2020", "20"], ["DEU", "2020", "30"],
+            ])
+            _write_csv(td, "c", ["iso3", "year", "vc"], [
+                ["USA", "2020", "100"], ["FRA", "2020", "200"],
+                # DEU missing from c -> dropped from the inner join
+            ])
+            res = multi_join(["a", "b", "c"], data_dir=td)
+            self.assertEqual(res["n"], 2)
+            isos = {r["iso3"] for r in res["rows"]}
+            self.assertEqual(isos, {"USA", "FRA"})
+            # Each row carries one value column per input, named by id.
+            self.assertEqual(res["value_fields"], ["a", "b", "c"])
+            usa = next(r for r in res["rows"] if r["iso3"] == "USA")
+            self.assertEqual((usa["a"], usa["b"], usa["c"]), (1.0, 10.0, 100.0))
+
+    def test_duplicate_key_guard_preserved(self):
+        """multi_join must raise on a duplicate join key in ANY input (join.py guard)."""
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "a", ["iso3", "year", "va"], [["USA", "2020", "1"]])
+            _write_csv(td, "b", ["iso3", "year", "vb"], [
+                ["USA", "2020", "10"], ["USA", "2020", "11"],  # dup!
+            ])
+            _write_csv(td, "c", ["iso3", "year", "vc"], [["USA", "2020", "100"]])
+            with self.assertRaises(ValueError) as ctx:
+                multi_join(["a", "b", "c"], data_dir=td)
+            self.assertIn("duplicate", str(ctx.exception).lower())
+
+    def test_hyphenated_ids_become_safe_fields(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "co2-pc", ["iso3", "year", "v"], [["USA", "2020", "1"]])
+            _write_csv(td, "gdp-pc", ["iso3", "year", "v"], [["USA", "2020", "2"]])
+            _write_csv(td, "life-x", ["iso3", "year", "v"], [["USA", "2020", "3"]])
+            res = multi_join(["co2-pc", "gdp-pc", "life-x"], data_dir=td)
+            self.assertEqual(res["value_fields"], ["co2_pc", "gdp_pc", "life_x"])
+
+    def test_raises_without_shared_key(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "a", ["iso3", "v"], [["USA", "1"]])
+            _write_csv(td, "b", ["iso3", "v"], [["USA", "2"]])
+            _write_csv(td, "c", ["fips", "v"], [["01", "3"]])  # no shared key with a/b
+            with self.assertRaises(ValueError):
+                multi_join(["a", "b", "c"], data_dir=td)
+
+
+# ---------------------------------------------------------------------------
+# Derived metrics.
+# ---------------------------------------------------------------------------
+
+class TestDerivedMetrics(unittest.TestCase):
+
+    def test_per_capita(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "total", ["iso3", "year", "emissions"], [
+                ["USA", "2020", "1000"], ["FRA", "2020", "300"],
+            ])
+            _write_csv(td, "pop", ["iso3", "year", "population"], [
+                ["USA", "2020", "100"], ["FRA", "2020", "60"],
+            ])
+            res = per_capita("total", "pop", data_dir=td)
+            self.assertEqual(res["n"], 2)
+            usa = next(r for r in res["rows"] if r["iso3"] == "USA")
+            self.assertAlmostEqual(usa["per_capita"], 10.0)
+            fra = next(r for r in res["rows"] if r["iso3"] == "FRA")
+            self.assertAlmostEqual(fra["per_capita"], 5.0)
+
+    def test_per_capita_skips_zero_population(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "total", ["iso3", "year", "x"], [
+                ["USA", "2020", "1000"], ["ZZZ", "2020", "5"],
+            ])
+            _write_csv(td, "pop", ["iso3", "year", "population"], [
+                ["USA", "2020", "100"], ["ZZZ", "2020", "0"],  # zero pop -> skipped
+            ])
+            res = per_capita("total", "pop", data_dir=td)
+            self.assertEqual(res["n"], 1)
+
+    def test_ratio_and_per_dollar(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "co2", ["iso3", "year", "co2"], [
+                ["USA", "2020", "20"], ["FRA", "2020", "5"],
+            ])
+            _write_csv(td, "gdp", ["iso3", "year", "gdp"], [
+                ["USA", "2020", "1000"], ["FRA", "2020", "500"],
+            ])
+            res = ratio("co2", "gdp", data_dir=td)
+            usa = next(r for r in res["rows"] if r["iso3"] == "USA")
+            self.assertAlmostEqual(usa["ratio"], 0.02)
+            # per_dollar is the same math under a clearer name.
+            pd = per_dollar("co2", "gdp", data_dir=td)
+            self.assertEqual(pd["op"], "per_dollar")
+            usa2 = next(r for r in pd["rows"] if r["iso3"] == "USA")
+            self.assertAlmostEqual(usa2["per_dollar"], 0.02)
+
+    def test_ratio_skips_zero_denominator(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "x", ["iso3", "year", "x"], [
+                ["USA", "2020", "20"], ["ZZZ", "2020", "5"],
+            ])
+            _write_csv(td, "y", ["iso3", "year", "y"], [
+                ["USA", "2020", "10"], ["ZZZ", "2020", "0"],  # zero denom -> skipped
+            ])
+            res = ratio("x", "y", data_dir=td)
+            self.assertEqual(res["n"], 1)
+
+    def test_index_to_base_panel(self):
+        """Each entity is indexed to its OWN base-year value = 100."""
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "series", ["iso3", "year", "v"], [
+                ["USA", "2000", "50"], ["USA", "2010", "75"], ["USA", "2020", "100"],
+                ["FRA", "2000", "20"], ["FRA", "2010", "30"], ["FRA", "2020", "40"],
+            ])
+            res = index_to_base("series", "2000", by="iso3", data_dir=td)
+            usa = {r["year"]: r["index"] for r in res["rows"] if r["iso3"] == "USA"}
+            self.assertAlmostEqual(usa["2000"], 100.0)
+            self.assertAlmostEqual(usa["2010"], 150.0)
+            self.assertAlmostEqual(usa["2020"], 200.0)
+            fra = {r["year"]: r["index"] for r in res["rows"] if r["iso3"] == "FRA"}
+            self.assertAlmostEqual(fra["2020"], 200.0)  # 40/20*100
+
+    def test_index_to_base_drops_entities_missing_base_year(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "series", ["iso3", "year", "v"], [
+                ["USA", "2000", "50"], ["USA", "2010", "75"],
+                ["FRA", "2010", "30"],  # no 2000 base -> FRA dropped entirely
+            ])
+            res = index_to_base("series", "2000", by="iso3", data_dir=td)
+            isos = {r["iso3"] for r in res["rows"]}
+            self.assertEqual(isos, {"USA"})
+
+    def test_index_to_base_requires_year_column(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "noyears", ["iso3", "v"], [["USA", "1"]])
+            with self.assertRaises(ValueError):
+                index_to_base("noyears", "2000", data_dir=td)
+
+
+# ---------------------------------------------------------------------------
+# Residualize / control-for-confounder — the marquee primitive.
+# ---------------------------------------------------------------------------
+
+class TestResidualize(unittest.TestCase):
+
+    def test_ols_simple(self):
+        # y = 2x + 1 exactly.
+        fit = _ols_simple([0, 1, 2, 3], [1, 3, 5, 7])
+        self.assertIsNotNone(fit)
+        slope, intercept = fit
+        self.assertAlmostEqual(slope, 2.0)
+        self.assertAlmostEqual(intercept, 1.0)
+
+    def test_ols_none_for_constant_x(self):
+        self.assertIsNone(_ols_simple([5, 5, 5], [1, 2, 3]))
+
+    def test_confound_collapses_correlation(self):
+        """THE confound case: outcome and predictor are BOTH pure functions of a
+        control (wealth). Raw r is high; after partialling out the control the
+        partial r is ~0 — proving the link was the confounder all along."""
+        with tempfile.TemporaryDirectory() as td:
+            # control C is the only real driver. outcome = 3C + noise_o,
+            # predictor = 2C + noise_p, where noise_o and noise_p are INDEPENDENT.
+            # So predictor<->outcome correlate ONLY through C; partial r ~ 0.
+            iso = [f"C{i:03d}" for i in range(60)]
+            controls = [float(i) for i in range(60)]
+            # Independent, deterministic, mean-zero "noise" patterns (orthogonal-ish).
+            noise_o = [((i * 7) % 11) - 5 for i in range(60)]
+            noise_p = [((i * 5) % 13) - 6 for i in range(60)]
+            outcome = [3.0 * c + no for c, no in zip(controls, noise_o)]
+            predictor = [2.0 * c + npz for c, npz in zip(controls, noise_p)]
+
+            _write_csv(td, "outcome", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{outcome[i]}"] for i in range(60)])
+            _write_csv(td, "predictor", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{predictor[i]}"] for i in range(60)])
+            _write_csv(td, "control", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{controls[i]}"] for i in range(60)])
+
+            res = residualize("outcome", "predictor", "control", data_dir=td)
+            raw = res["stats"]["raw_r"]
+            partial = res["stats"]["partial_r"]
+            self.assertEqual(res["stats"]["n"], 60)
+            # Raw correlation is strong (both ride the control).
+            self.assertGreater(abs(raw), 0.85)
+            # After controlling for the confounder it collapses toward zero.
+            self.assertLess(abs(partial), 0.15)
+            # And the control explains each series strongly.
+            self.assertGreater(abs(res["stats"]["r_control_outcome"]), 0.9)
+            self.assertGreater(abs(res["stats"]["r_control_predictor"]), 0.9)
+
+    def test_genuine_link_survives_control(self):
+        """Negative control: when the predictor->outcome link is REAL (not via the
+        control), the partial r stays high after residualizing."""
+        with tempfile.TemporaryDirectory() as td:
+            iso = [f"C{i:03d}" for i in range(60)]
+            predictor = [float(i) for i in range(60)]
+            control = [((i * 3) % 17) for i in range(60)]   # unrelated to predictor
+            # outcome is a direct function of the predictor (+ tiny control term).
+            outcome = [4.0 * p + 0.1 * c for p, c in zip(predictor, control)]
+            _write_csv(td, "outcome", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{outcome[i]}"] for i in range(60)])
+            _write_csv(td, "predictor", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{predictor[i]}"] for i in range(60)])
+            _write_csv(td, "control", ["iso3", "year", "v"],
+                       [[iso[i], "2020", f"{control[i]}"] for i in range(60)])
+            res = residualize("outcome", "predictor", "control", data_dir=td)
+            self.assertGreater(abs(res["stats"]["raw_r"]), 0.9)
+            self.assertGreater(abs(res["stats"]["partial_r"]), 0.9)  # survives
+
+    def test_residual_columns_attached(self):
+        with tempfile.TemporaryDirectory() as td:
+            for name, mul in (("outcome", 3), ("predictor", 2), ("control", 1)):
+                _write_csv(td, name, ["iso3", "year", "v"],
+                           [[f"C{i}", "2020", f"{mul*i + (i%3)}"] for i in range(10)])
+            res = residualize("outcome", "predictor", "control", data_dir=td)
+            self.assertIn("resid_outcome", res["columns"])
+            self.assertIn("resid_predictor", res["columns"])
+            for r in res["rows"]:
+                self.assertIn("resid_outcome", r)
+                self.assertIn("resid_predictor", r)
+
+    def test_partial_r_matches_pearson_of_residuals(self):
+        """The reported partial_r must equal Pearson(resid_predictor, resid_outcome)
+        recomputed from the shipped residual columns (integrity-gate parity)."""
+        with tempfile.TemporaryDirectory() as td:
+            for name, mul, off in (("outcome", 3, 7), ("predictor", 2, 5), ("control", 1, 0)):
+                _write_csv(td, name, ["iso3", "year", "v"],
+                           [[f"C{i}", "2020", f"{mul*i + ((i*off) % 9)}"] for i in range(40)])
+            res = residualize("outcome", "predictor", "control", data_dir=td)
+            rp = [r["resid_predictor"] for r in res["rows"]]
+            ro = [r["resid_outcome"] for r in res["rows"]]
+            self.assertAlmostEqual(res["stats"]["partial_r"], _pearson(rp, ro), places=10)
+
+    def test_raises_when_too_few_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("outcome", "predictor", "control"):
+                _write_csv(td, name, ["iso3", "year", "v"], [["USA", "2020", "1"]])
+            with self.assertRaises(ValueError):
+                residualize("outcome", "predictor", "control", data_dir=td)
+
+    def test_raises_on_constant_control(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "outcome", ["iso3", "year", "v"],
+                       [[f"C{i}", "2020", f"{i}"] for i in range(5)])
+            _write_csv(td, "predictor", ["iso3", "year", "v"],
+                       [[f"C{i}", "2020", f"{2*i}"] for i in range(5)])
+            _write_csv(td, "control", ["iso3", "year", "v"],
+                       [[f"C{i}", "2020", "5"] for i in range(5)])  # constant
+            with self.assertRaises(ValueError):
+                residualize("outcome", "predictor", "control", data_dir=td)
+
+
+if __name__ == "__main__":
+    unittest.main()
