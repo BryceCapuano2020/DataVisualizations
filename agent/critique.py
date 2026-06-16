@@ -124,12 +124,52 @@ TAUTOLOGY_PAIRS = [
      ["ports", "harbors", "harbours", "shipping"]),
 ]
 
+# --- Collinearity thresholds (mirror PROMPT.md Prime directive 7 / scoring.md's
+# collinearity-honesty note: multi_regress/screen.py flag VIF>5 moderate, VIF>10 severe).
+# A lead predictor at/above VIF_SEVERE with single-driver language is a (promotable) warn;
+# in the [VIF_MODERATE, VIF_SEVERE) band it is advisory coaching. Tune here, in one place.
+VIF_SEVERE = 10.0
+VIF_MODERATE = 5.0
+
+# Single-driver ATTRIBUTION language — phrases that crown ONE predictor as the cause/driver.
+# Directive 7 forbids this framing when the model is collinear (the fit cannot tell the
+# predictors apart, so a single beta is not separately interpretable). Matched
+# case-insensitively on word boundaries via _word_re. A defiers finding ("these countries
+# defy the model") or a typology finding ("splits into three profiles") contains NONE of
+# these, which is what keeps the structure-first shapes from tripping Check 6.
+SINGLE_DRIVER_PHRASES = [
+    "driver", "driven by", "the strongest predictor", "strongest predictor",
+    "strongest driver", "main driver", "key driver", "the key factor", "key factor",
+    "what matters most", "matters most", "best predictor", "predicts", "explains most",
+    "accounts for", "the biggest factor", "biggest factor", "chief", "primary driver",
+]
+
+# Defier language — a residuals/defiers finding talks about entities BREAKING a model, not
+# about one driver. Used as a defensive guard: if a model's source dataset ships residual
+# columns AND the finding speaks of defiers, Check 6 is suppressed for that model even if a
+# stray attribution word slipped in. Matched case-insensitively on word boundaries.
+DEFIER_PHRASES = [
+    "defy", "defies", "defied", "defying", "break", "breaks", "broke", "breaking",
+    "off the line", "over-perform", "over-performs", "overperform", "overperforms",
+    "under-perform", "under-performs", "underperform", "underperforms",
+    "more than predicted", "less than predicted", "more than the model predicts",
+    "less than the model predicts",
+]
+
+# Wealth/income control tokens. A predictor whose name (or its dataset id) contains one of
+# these is a wealth confounder being held constant — scoring.md's endorsed escape from the
+# "both track wealth" ecological-fallacy trap. Matched as case-insensitive substrings.
+_WEALTH_CONTROL_TOKENS = [
+    "gdp-per-capita", "gdp_per_capita", "gdppc", "gdp", "income", "gni",
+]
+
 # Severity per check (the one place policy lives). "fatal" blocks under --strict only via
 # warn-promotion EXCEPT we never hard-fail the editorial layer by default; "warn" is
 # advisory unless --strict; "advisory" is pure coaching and is NEVER promoted to fatal.
 SEVERITY = {
     "overclaim-weak-r": "warn",       # the headline tell — prominent, promotable
     "textbook-pattern": "warn",       # known-pattern from scoring.md — prominent, promotable
+    "single-winner-on-collinear": "warn",  # directive-7 gate; advisory emitted explicitly per VIF band
     "circularity-candidate": "advisory",
     "low-synthesis": "advisory",
     "evergreen-no-peg": "advisory",
@@ -228,6 +268,8 @@ def _word_re(phrase):
 
 
 _STRONG_PATTERNS = [(p, _word_re(p)) for p in STRONG_RELATIONSHIP_PHRASES]
+_SINGLE_DRIVER_PATTERNS = [(p, _word_re(p)) for p in SINGLE_DRIVER_PHRASES]
+_DEFIER_PATTERNS = [(p, _word_re(p)) for p in DEFIER_PHRASES]
 
 # r-from-prose: matches "r = -0.93", "pearson r = 0.87", "r=0.17", "r of 0.5".
 _R_IN_TEXT = re.compile(
@@ -272,6 +314,93 @@ def _bundle_pearson_rs(bundle):
 
 def _max_abs_r(rs):
     return max((abs(r) for r in rs), default=None)
+
+
+# ---------------------------------------------------------------------------
+# Reading multivariate `model` badges and structure-first dataset shapes.
+# ---------------------------------------------------------------------------
+
+_RESIDUAL_COLS = ("predicted", "residual", "residual_z")
+
+
+def _visuals(bundle):
+    v = bundle.get("visuals")
+    return v if isinstance(v, list) else []
+
+
+def _datasets(bundle):
+    d = bundle.get("datasets")
+    return d if isinstance(d, list) else []
+
+
+def _bundle_models(bundle):
+    """Every certified regression `model` badge in the bundle. Yields (visual, model)
+    pairs where model is the stats.model dict (relationship 'regression' carries one)."""
+    for v in _visuals(bundle):
+        if not isinstance(v, dict):
+            continue
+        stats = v.get("stats")
+        if not isinstance(stats, dict):
+            continue
+        model = stats.get("model")
+        if isinstance(model, dict) and isinstance(model.get("predictors"), list):
+            yield v, model
+
+
+def _lead_predictor(model):
+    """The predictor with the largest |beta_std| in a model badge, or None. Predictors
+    without a numeric beta_std are skipped (cannot be the headlined lead)."""
+    best = None
+    best_mag = -1.0
+    for p in model.get("predictors", []):
+        if not isinstance(p, dict):
+            continue
+        b = p.get("beta_std")
+        if not isinstance(b, (int, float)) or isinstance(b, bool):
+            continue
+        mag = abs(float(b))
+        if mag > best_mag:
+            best_mag = mag
+            best = p
+    return best
+
+
+def _dataset_columns(bundle, dataset_id):
+    """Declared column names of a dataset by id (lowercased), or empty set."""
+    for ds in _datasets(bundle):
+        if isinstance(ds, dict) and ds.get("id") == dataset_id:
+            cols = ds.get("columns") if isinstance(ds.get("columns"), list) else []
+            return {c.get("name", "").lower() for c in cols if isinstance(c, dict)}
+    return set()
+
+
+def _is_residual_dataset(bundle, dataset_id):
+    """True if the named dataset declares all three residual columns (predicted/residual/
+    residual_z) — the signature add_residual_plot ships for a defiers story."""
+    cols = _dataset_columns(bundle, dataset_id)
+    return all(c in cols for c in _RESIDUAL_COLS)
+
+
+def _bundle_has_residual_dataset(bundle):
+    return any(
+        all(
+            c in {col.get("name", "").lower() for col in
+                  (ds.get("columns") if isinstance(ds.get("columns"), list) else [])
+                  if isinstance(col, dict)}
+            for c in _RESIDUAL_COLS
+        )
+        for ds in _datasets(bundle) if isinstance(ds, dict)
+    )
+
+
+def _matches_any(text, patterns):
+    """First phrase whose word-boundary pattern matches `text`, or None."""
+    if not isinstance(text, str):
+        return None
+    for phrase, pat in patterns:
+        if pat.search(text):
+            return phrase
+    return None
 
 
 def _bundle_evidence_rs(bundle):
@@ -402,14 +531,42 @@ def _claim_text(bundle):
     return " \n ".join(parts).lower()
 
 
+def _predictor_name_is_wealth(name):
+    if not isinstance(name, str):
+        return False
+    n = name.lower()
+    return any(tok in n for tok in _WEALTH_CONTROL_TOKENS)
+
+
+def _controls_for_wealth(bundle):
+    """True if the bundle holds a wealth/income confounder constant — scoring.md's endorsed
+    escape from the 'both track wealth' trap ("partial out GDP per capita … that residual IS
+    the novel finding"). We count it as controlled when any regression model's predictors
+    include a wealth/income term (by predictor `name`), OR the bundle ships a residuals
+    dataset whose backing model includes such a control. Substring match (case-insensitive)
+    on gdp / gdp-per-capita / gdppc / income / gni so both `gdp_per_capita` and `gni` count."""
+    for v, model in _bundle_models(bundle):
+        preds = model.get("predictors", [])
+        if any(_predictor_name_is_wealth(p.get("name")) for p in preds if isinstance(p, dict)):
+            return True
+    return False
+
+
 def _check_textbook_pattern(bundle, findings):
     text = _claim_text(bundle)
     if not text.strip():
         return
 
+    # scoring.md endorses partialling out GDP per capita as the way OUT of the
+    # ecological-fallacy trap — "that residual IS the novel finding". So a defiers/regression
+    # story that explicitly holds wealth constant must NOT be flagged as the chestnut. We
+    # suppress ONLY the both-track-wealth (ecological-fallacy) branch; named chestnuts below
+    # still fire (a known Simpson's-paradox chestnut is a chestnut regardless of controls).
+    controls_wealth = _controls_for_wealth(bundle)
+
     drivers = [d for d in _DEV_DRIVERS if re.search(r"\b" + d + r"\b", text)]
     outcomes = [o for o in _DEV_OUTCOMES if re.search(r"\b" + re.escape(o) + r"\b", text)]
-    if drivers and outcomes:
+    if drivers and outcomes and not controls_wealth:
         findings.append(Finding(
             "textbook-pattern", SEVERITY["textbook-pattern"],
             f"this reads as an ecological-fallacy 'both track wealth' chestnut: it pairs a "
@@ -526,6 +683,98 @@ def _check_evergreen_no_peg(bundle, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 6: single-winner-on-collinear (attacks SYNTHESIS / honesty — directive 7).
+#
+# The load-bearing new gate. Prime directive 7 (and scoring.md's collinearity-honesty
+# note) make it a HARD rule: when the multivariate predictors move together (high VIF), a
+# single predictor's standardized beta is NOT separately interpretable, so headlining it as
+# "the driver" is misleading, not merely shallow. This check fires when a story crowns ONE
+# predictor's coefficient as the cause while its lead predictor's VIF says the model is
+# collinear.
+#
+# PRECISION RATIONALE — why this does NOT false-positive on the honest structure-first
+# shapes. The honest pivots (defiers via add_residual_plot; a typology via add_typology)
+# have NO single-driver framing by construction: a defiers finding says "these countries
+# defy the model that fits everyone else" and a typology finding says "the population splits
+# into N profiles" — neither contains SINGLE_DRIVER_PHRASES, so neither fires. We therefore
+# REQUIRE single-driver attribution language as the trigger. As a defensive belt-and-braces
+# guard, even if a stray attribution word ("predicts") appears in a defiers story, we
+# suppress the finding for any model whose source dataset ships the residual columns
+# (predicted/residual/residual_z) AND whose finding speaks of defiers (DEFIER_PHRASES) —
+# that story is reporting residuals-as-subject, exactly the endorsed move.
+#
+# FIRE: a regression model's lead predictor (largest |beta_std|) has a numeric vif and the
+#   top-level finding/dek/title (or the model's own visual caption) contains single-driver
+#   attribution language, AND the model is not a guarded defiers story:
+#     vif >= VIF_SEVERE             -> severity "warn" (promotable under --strict)
+#     VIF_MODERATE <= vif < SEVERE  -> severity "advisory" (coaching, never promoted)
+# SUPPRESS / NO-FIRE: lead vif is None or < VIF_MODERATE; or no attribution language; or the
+#   model's source dataset is a residuals dataset and the finding uses defier language.
+# ---------------------------------------------------------------------------
+
+def _single_driver_language(bundle, model_caption):
+    """First single-driver attribution phrase found in the top-level finding/dek/title or
+    the model's own visual caption, or None. (Word-boundary, case-insensitive.)"""
+    for field in ("finding", "dek", "title"):
+        hit = _matches_any(bundle.get(field), _SINGLE_DRIVER_PATTERNS)
+        if hit:
+            return hit
+    return _matches_any(model_caption, _SINGLE_DRIVER_PATTERNS)
+
+
+def _finding_has_defier_language(bundle):
+    for field in ("finding", "dek", "title"):
+        if _matches_any(bundle.get(field), _DEFIER_PATTERNS):
+            return True
+    return False
+
+
+def _check_single_winner_on_collinear(bundle, findings):
+    defier_language = _finding_has_defier_language(bundle)
+    for v, model in _bundle_models(bundle):
+        lead = _lead_predictor(model)
+        if lead is None:
+            continue
+        vif = lead.get("vif")
+        if not isinstance(vif, (int, float)) or isinstance(vif, bool):
+            continue  # no VIF -> cannot judge collinearity -> do not fire.
+        if vif < VIF_MODERATE:
+            continue  # low collinearity -> single-driver framing is allowed (directive 7).
+
+        # Defensive guard: a residuals/defiers story (source dataset ships residual columns
+        # AND the finding talks about defiers) is the endorsed structure-first move — suppress.
+        src = model.get("source_dataset_id") or v.get("dataset_id")
+        if defier_language and _is_residual_dataset(bundle, src):
+            continue
+
+        attribution = _single_driver_language(bundle, v.get("caption"))
+        if not attribution:
+            continue  # no crowning language -> not the dishonest single-winner frame.
+
+        name = lead.get("name", "the lead predictor")
+        if vif >= VIF_SEVERE:
+            severity = "warn"
+            band = f"VIF={vif:.1f} (>= {VIF_SEVERE}, SEVERE collinearity)"
+        else:
+            severity = "advisory"
+            band = f"VIF={vif:.1f} (in [{VIF_MODERATE}, {VIF_SEVERE}), MODERATE collinearity)"
+
+        findings.append(Finding(
+            "single-winner-on-collinear", severity,
+            f"the story crowns a single predictor as the cause (attribution language "
+            f"{attribution!r}) but the joint model's lead predictor {name!r} has {band}. Per "
+            f"Prime directive 7 / agent/scoring.md's collinearity-honesty note, on collinear "
+            f"data the fit CANNOT tell the predictors apart, so {name!r}'s beta is NOT "
+            f"separately interpretable — headlining it as 'the driver' is misleading, not "
+            f"merely shallow. Pivot to a structure-first device: the joint model's DEFIERS "
+            f"(--defiers / BundleBuilder.add_residual_plot — 'who breaks the rule?'), or a "
+            f"TYPOLOGY (--typology / BundleBuilder.add_typology — 'the population falls into N "
+            f"profiles'). Those earn Synthesis 3; the single beta does not.",
+            v.get("id") or model.get("source_dataset_id") or "(visual)",
+        ))
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -541,6 +790,7 @@ def run_critique_checks(bundle):
     _check_circularity(bundle, findings)      # Non-circularity (gate)
     _check_low_synthesis(bundle, findings)    # Synthesis depth
     _check_evergreen_no_peg(bundle, findings) # Timeliness
+    _check_single_winner_on_collinear(bundle, findings)  # Synthesis / honesty (directive 7)
     return findings
 
 
