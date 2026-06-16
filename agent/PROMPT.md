@@ -432,12 +432,25 @@ Rules for the arc:
 
 **Vega-Lite — prefer multi-dimensional chart types**
 - `"$schema": "https://vega.github.io/schema/vega-lite/v5.json"`.
-- Multi-series line (`encoding.color.field`), grouped/stacked bar, heatmap (`mark:"rect"`),
-  bubble scatter (`size`+`color`), choropleth (`mark:"geoshape"`), and for relationships over
-  time the **connected scatterplot** (line+point ordered by a time field) and **slope chart**
-  (two periods) — the frontend auto-styles all of these.
+- The frontend **auto-styles** all of these — author a plain spec and it gets the polish
+  (theming, tooltips, responsive sizing, no-data handling). Pick by what the beat needs:
+  - **Relationships / cross-domain:** bubble scatter (`size`+`color`), choropleth
+    (`mark:"geoshape"`), multi-series line, grouped/stacked bar, heatmap (`mark:"rect"`).
+  - **Change over time:** **connected scatterplot** (line+point ordered by a time field),
+    **slope chart** (two periods), and **bump chart** — a multi-series line whose y is a *rank*
+    field (name it `rank`/`position`/`place`); the renderer flips it so #1 is on top, labels each
+    line, and hides the legend. Reach for it on "the leaderboard inverts" / normalization-flip beats.
+  - **Distributions — for "the mean is a lie":** **box plot** (`mark:"boxplot"`, computes quartiles
+    from your raw rows) and the **strip / beeswarm** (a `point`/`circle` with ONE categorical axis +
+    one quantitative axis — the renderer jitters the dots into a per-group cloud). Use these when an
+    average hides a spread, a skew, or a bimodal split — ship the *raw* rows, not pre-aggregated stats.
 - Single-series line/bar are fine as a secondary beat. Every encoding field must exist as a
   column (or transform output) in the referenced dataset.
+- **The menu is OPTIONS, not a checklist.** You do NOT have to use every type in a run — pick the
+  few each beat actually needs (a strong story can be three well-chosen charts). And you MAY reuse
+  the same type more than once when it genuinely serves different beats (e.g. two choropleths for two
+  different metrics, or a strip plot for two different distributions). The thing to avoid is
+  re-plotting the *same numbers* a second way — vary the data/dimension, not necessarily the mark.
 - **Axes stay legible automatically — don't fight the renderer.** It guarantees positional tick
   labels never crowd: a year axis (a quantitative field named `year`/`yr`, or any numeric field
   whose values are all integer years) is given an integer format (no `2,010` comma) and a bounded
