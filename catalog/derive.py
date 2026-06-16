@@ -858,6 +858,119 @@ def residuals_from_rows(rows, outcome_field, predictor_specs):
 
 
 # ---------------------------------------------------------------------------
+# Within-entity / fixed-effects panel regression (the "honest time-series" primitive).
+# ---------------------------------------------------------------------------
+
+def within_regress_from_rows(rows, entity_field, outcome_field, predictor_specs):
+    """WITHIN-ENTITY (fixed-effects) recompute core: the honest panel estimator. Given
+    already-joined panel `rows` (entity x time), an `entity_field` naming the entity-key
+    column, an `outcome_field`, and an ordered `predictor_specs` = [(field, transform), ...]
+    where transform is "raw" or "log", this:
+
+      1. applies each predictor's transform to its RAW value (and leaves the outcome raw) —
+         the IDENTICAL transform step regress_from_rows uses;
+      2. DEMEANS every working column (outcome + predictors) by its ENTITY mean — the within
+         transform that absorbs all time-invariant entity differences (the entity fixed
+         effects), so the fit answers "WITHIN an entity, when a predictor moves does the
+         outcome move?" rather than the pooled "across entities" question;
+      3. fits OLS on the pooled demeaned columns via regress_from_rows (transforms already
+         applied, so it is handed "raw" specs on the demeaned data), yielding the within-R^2,
+         standardized within betas, within partial_r, and VIF.
+
+    Returns the regress_from_rows stats sub-dict (r2 / adj_r2 / n / k / predictors / logged)
+    with each predictor's `transform` re-stamped to its ORIGINAL functional form, PLUS
+    "within": True and "n_entities". Returns None under any of: missing entity/columns, a
+    non-numeric value, a "log" of a non-positive value, fewer than 2 entities, insufficient
+    within degrees of freedom (n - n_entities <= k + 1 — the entity means eat the df), or a
+    singular demeaned design (e.g. a time-INVARIANT predictor, which fixed effects cannot
+    estimate — correctly returns None rather than a spurious coefficient).
+
+    DETERMINISM CONTRACT (the integrity gate recomputes this EXACT way from the shipped raw
+    rows + the entity-key column + the per-predictor transform recorded in the badge):
+      * transform "log" => math.log of the RAW value, "raw" => as-is, applied BEFORE demean;
+      * demean: subtract the entity's mean of the (transformed) column from each row's value
+        (population mean of that entity's rows);
+      * the demeaned columns are fit by regress_from_rows with "raw" specs (the transform is
+        already applied), so standardized betas / partial_r / VIF follow its exact moment
+        conventions (population sd, etc.). adj_r2 is recomputed with the FE residual df
+        (n - k - n_entities) so it honestly penalizes the absorbed entity means.
+    """
+    f_preds = [f for f, _t in predictor_specs]
+    transforms = {f: t for f, t in predictor_specs}
+    n = len(rows)
+    k = len(f_preds)
+
+    # --- Pull the entity key + raw numeric columns; bail on any non-numeric/missing. ---
+    try:
+        entities = [r[entity_field] for r in rows]
+        outcome_raw = [float(r[outcome_field]) for r in rows]
+        pred_raw = {f: [float(r[f]) for r in rows] for f in f_preds}
+    except (KeyError, TypeError, ValueError):
+        return None
+    if any(e is None for e in entities):
+        return None
+
+    # --- Apply each predictor's transform (log BEFORE demean); outcome stays raw. ---
+    working = {outcome_field: list(outcome_raw)}
+    for f in f_preds:
+        col = pred_raw[f]
+        if transforms.get(f) == "log":
+            if not all(v > 0 for v in col):
+                return None  # log of a non-positive value is undefined
+            working[f] = [math.log(v) for v in col]
+        else:
+            transforms[f] = "raw"
+            working[f] = list(col)
+
+    # --- Within-df guards: need >= 2 entities and residual df after absorbing the means. ---
+    n_entities = len({e for e in entities})
+    if n_entities < 2:
+        return None
+    if (n - n_entities) <= (k + 1):
+        return None  # entity means absorb too many df; no usable within estimate
+
+    # --- Demean each working column by its entity mean (the fixed-effects transform). ---
+    cols_to_demean = [outcome_field] + f_preds
+    sums = {f: {} for f in cols_to_demean}
+    counts = {}
+    for i, e in enumerate(entities):
+        counts[e] = counts.get(e, 0) + 1
+        for f in cols_to_demean:
+            sums[f][e] = sums[f].get(e, 0.0) + working[f][i]
+    demeaned_rows = []
+    for i, e in enumerate(entities):
+        nr = {}
+        for f in cols_to_demean:
+            nr[f] = working[f][i] - sums[f][e] / counts[e]
+        demeaned_rows.append(nr)
+
+    # --- Fit on the demeaned data (transforms already applied => "raw" specs). ---
+    core = regress_from_rows(demeaned_rows, outcome_field, [(f, "raw") for f in f_preds])
+    if core is None:
+        return None  # singular demeaned design (e.g. a time-invariant predictor)
+
+    out = dict(core)
+    # Re-stamp each predictor's transform to its ORIGINAL functional form (the demeaned fit
+    # recorded "raw"; the badge must report the true log/raw form so the gate reproduces it).
+    preds_out = {}
+    for f in f_preds:
+        p = dict(core["predictors"][f])
+        p["transform"] = transforms[f]
+        preds_out[f] = p
+    out["predictors"] = preds_out
+    out["within"] = True
+    out["n_entities"] = n_entities
+    out["logged"] = [f for f in f_preds if transforms[f] == "log"]
+    # Honest within adjusted R^2: the entity means cost n_entities df.
+    r2 = out["r2"]
+    if r2 is not None and (n - k - n_entities) > 0:
+        out["adj_r2"] = 1.0 - (1.0 - r2) * (n - 1) / (n - k - n_entities)
+    else:
+        out["adj_r2"] = None
+    return out
+
+
+# ---------------------------------------------------------------------------
 # Deterministic clustering / typology (the "N distinct profiles" primitive).
 # ---------------------------------------------------------------------------
 
@@ -1438,6 +1551,115 @@ def multi_regress(id_outcome, predictor_ids, year=None, on=None, standardize=Tru
             "n_years": n_years,
             "n_entities": n_entities,
             "logged": logged,
+            "warnings": warnings,
+        },
+    }
+
+
+def within_regress(id_outcome, predictor_ids, on=None, log_skewed=True,
+                   values=None, value_outcome=None, data_dir=None):
+    """Fixed-effects (within-entity) multiple regression over a PANEL — the honest answer to
+    multi_regress's pooled-panel warning. Inner-joins the outcome + predictor datasets on
+    their shared [entity, year] key, then estimates the WITHIN model (every variable demeaned
+    by its entity mean, so time-invariant entity differences are absorbed) via
+    within_regress_from_rows. Also reports the POOLED betas (regress_from_rows on the same raw
+    rows) for contrast: pooled answers "across entities", within answers "within an entity
+    over time", and they routinely disagree — that gap is the story.
+
+    Returns a multi_regress-shaped envelope ("op":"within_regress") whose `stats` carry the
+    WITHIN model (within=True, n_entities) plus a `pooled_betas` sub-block for the contrast,
+    and whose shipped `rows` are the RAW joined panel rows (carrying the entity key + year)
+    so the integrity gate demeans + refits from them. None if the join is not a panel (no
+    'year' key, or not exactly one entity key), < 2 entities, insufficient within df, or a
+    singular within design (e.g. a time-invariant predictor).
+    """
+    if not isinstance(predictor_ids, (list, tuple)) or len(predictor_ids) < 1:
+        raise ValueError("within_regress needs at least 1 predictor id")
+    ids = [id_outcome] + list(predictor_ids)
+    if values is not None and len(values) != len(predictor_ids):
+        raise ValueError("--values must have one entry per predictor id")
+    join_values = None
+    if value_outcome or values:
+        join_values = [value_outcome] + list(values or [None] * len(predictor_ids))
+
+    res = multi_join(ids, on=on, values=join_values, data_dir=data_dir)
+    on_keys = res["on"]
+    if "year" not in on_keys:
+        return None  # not a year panel — within/FE is undefined without a time dimension
+    entity_keys = [kk for kk in on_keys if kk != "year"]
+    if len(entity_keys) != 1:
+        return None  # need exactly one entity key to demean by
+    entity_field = entity_keys[0]
+
+    f_out = res["value_fields"][0]
+    f_preds = res["value_fields"][1:]
+    rows = res["rows"]
+
+    # Per-predictor transform decision: multi_regress's exact right-skew auto-log rule.
+    predictor_specs = []
+    for f in f_preds:
+        col = [r[f] for r in rows]
+        positive = all(v > 0 for v in col)
+        if log_skewed and positive and _is_right_skewed(col):
+            predictor_specs.append((f, "log"))
+        else:
+            predictor_specs.append((f, "raw"))
+
+    within = within_regress_from_rows(rows, entity_field, f_out, predictor_specs)
+    if within is None:
+        return None
+    # Pooled fit on the SAME raw rows + specs, for the within-vs-between contrast.
+    pooled = regress_from_rows(rows, f_out, predictor_specs)
+
+    years = {r["year"] for r in rows}
+    n = len(rows)
+
+    pooled_betas = None
+    if pooled is not None:
+        pooled_betas = {f: {"beta_std": pooled["predictors"][f]["beta_std"],
+                            "partial_r": pooled["predictors"][f]["partial_r"]}
+                        for f in f_preds}
+
+    warnings = []
+    # Flag predictors whose within and pooled betas flip sign or collapse — the headline.
+    if pooled_betas is not None:
+        for f in f_preds:
+            wb = within["predictors"][f]["beta_std"]
+            pb = pooled_betas[f]["beta_std"]
+            if wb is not None and pb is not None and (wb * pb) < 0:
+                warnings.append(
+                    f"{f}: the within-entity beta ({wb:+.2f}) FLIPS SIGN versus the pooled "
+                    f"beta ({pb:+.2f}) — the cross-entity association reverses once each "
+                    "entity is its own control (a within-vs-between reversal).")
+    if within["logged"]:
+        warnings.append(
+            "log-transformed (right-skewed positive predictors): "
+            + ", ".join(within["logged"])
+            + " — within coefficients are per unit of ln(value), demeaned by entity.")
+
+    return {
+        "op": "within_regress",
+        "ids": list(ids),
+        "outcome_id": id_outcome,
+        "predictor_ids": list(predictor_ids),
+        "outcome_field": f_out,
+        "predictor_fields": list(f_preds),
+        "entity_field": entity_field,
+        "on": on_keys,
+        "columns": list(res["columns"]),
+        "rows": rows,
+        "n": n,
+        "n_years": len(years),
+        "stats": {
+            "within": True,
+            "r2": within["r2"],
+            "adj_r2": within["adj_r2"],
+            "n": n,
+            "k": within["k"],
+            "n_entities": within["n_entities"],
+            "predictors": within["predictors"],
+            "logged": within["logged"],
+            "pooled_betas": pooled_betas,
             "warnings": warnings,
         },
     }

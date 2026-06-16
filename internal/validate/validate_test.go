@@ -515,6 +515,52 @@ func TestBaselineExamplesStillValidate(t *testing.T) {
 	}
 }
 
+// regressionBadge returns a minimal well-formed regression model badge for tests,
+// with an optional `within`/`n_entities` pair to exercise the fixed-effects flag.
+func regressionBadge(within bool) map[string]any {
+	model := map[string]any{
+		"outcome": "y",
+		"predictors": []any{
+			map[string]any{"name": "x", "beta_std": 0.5, "transform": "raw"},
+		},
+		"r2": 0.4,
+		"n":  100,
+	}
+	if within {
+		model["within"] = true
+		model["n_entities"] = 12
+	}
+	return map[string]any{
+		"relationship": "regression", "source_dataset_id": "a", "n": 100, "model": model,
+	}
+}
+
+// TestWithinModelBadgeValidates: a fixed-effects badge (within:true + n_entities) is an
+// additive, backward-compatible model field and must validate.
+func TestWithinModelBadgeValidates(t *testing.T) {
+	m := baseStory()
+	visuals := m["visuals"].([]any)
+	visuals[0].(map[string]any)["stats"] = regressionBadge(true)
+	m["visuals"] = visuals
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected within:true model badge to validate, got: %v", err)
+	}
+}
+
+// TestModelStillRejectsUnknownProperty: adding `within` did NOT loosen the model badge —
+// additionalProperties:false still rejects an unknown model field.
+func TestModelStillRejectsUnknownProperty(t *testing.T) {
+	m := baseStory()
+	badge := regressionBadge(false)
+	badge["model"].(map[string]any)["bogus_field"] = true
+	visuals := m["visuals"].([]any)
+	visuals[0].(map[string]any)["stats"] = badge
+	m["visuals"] = visuals
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected an unknown model property to be rejected, got nil")
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 ||
 		func() bool {

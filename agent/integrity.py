@@ -145,9 +145,11 @@ except Exception:  # pragma: no cover - layout/path fallback for the agent env
 # failure (a model we cannot recompute is indistinguishable from a fabricated one).
 try:
     from catalog.derive import regress_from_rows as _regress_from_rows
-    _MODEL_CORE_SOURCE = "catalog.derive.regress_from_rows"
+    from catalog.derive import within_regress_from_rows as _within_regress_from_rows
+    _MODEL_CORE_SOURCE = "catalog.derive.regress_from_rows (+ within_regress_from_rows)"
 except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _regress_from_rows = None
+    _within_regress_from_rows = None
     _MODEL_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
 # Same discipline for the two structure-first cores. residuals_from_rows recomputes the
@@ -633,6 +635,36 @@ def _verify_model(bundle, stats, where, findings):
         ))
         return
 
+    # --- WITHIN / fixed-effects badge: recompute the within estimator, demeaning by entity.
+    # `within: true` means the badge is the within-entity (FE) fit; the gate must demean each
+    # column by its entity mean before refitting (the within_regress_from_rows core). It
+    # infers the entity-key column as the lone panel key (iso3/fips/m49) declared on D — the
+    # same grain the rest of the system keys on. 0 or >1 candidate keys is unverifiable.
+    within = model.get("within") is True
+    entity_field = None
+    if within:
+        if _within_regress_from_rows is None:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                "stats.model.within is true but the shared within-entity core "
+                "(catalog.derive.within_regress_from_rows) could not be imported, so the "
+                "fixed-effects fit cannot be recomputed and certified.",
+                where,
+            ))
+            return
+        entity_candidates = [k for k in ("iso3", "fips", "m49") if k in declared]
+        if len(entity_candidates) != 1:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.model.within is true but dataset {src_id!r} does not declare exactly "
+                f"one entity-key column (iso3/fips/m49) to demean by (found "
+                f"{entity_candidates!r}). A fixed-effects badge needs an unambiguous entity "
+                "grain so the gate can reproduce the within transform.",
+                where,
+            ))
+            return
+        entity_field = entity_candidates[0]
+
     # Does D ALSO ship the three residuals-as-subject columns? If so we certify them
     # against the same fit below (residuals dataset convention). Resolve once here so we
     # can capture each kept row's shipped residual values in perfect alignment with
@@ -661,6 +693,14 @@ def _verify_model(bundle, stats, where, findings):
         if not ok:
             bad += 1
             continue
+        if within:
+            # Carry the entity key (raw, uncoerced) so the within core can demean by it. A
+            # row whose entity key is missing cannot be assigned to an entity — drop it.
+            ev = row.get(entity_field)
+            if ev is None:
+                bad += 1
+                continue
+            vals[entity_field] = ev
         clean_rows.append(vals)
         if ships_residuals:
             shipped_resid.append({c: _coerce_number(row.get(c)) for c in _RESID_COLS})
@@ -687,14 +727,21 @@ def _verify_model(bundle, stats, where, findings):
             ))
             return
 
-    # Recompute via the SHARED core — identical math to the badge by construction.
+    # Recompute via the SHARED core — identical math to the badge by construction. For a
+    # within/FE badge this is within_regress_from_rows (demean by entity, then fit); for an
+    # ordinary regression it is regress_from_rows. Either way the gate calls the same
+    # function that produced the badge, so a clean badge matches.
     try:
-        recomputed = _regress_from_rows(clean_rows, outcome, specs)
+        if within:
+            recomputed = _within_regress_from_rows(clean_rows, entity_field, outcome, specs)
+        else:
+            recomputed = _regress_from_rows(clean_rows, outcome, specs)
     except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
         findings.append(Finding(
             "stat-linkage", SEVERITY["stat-linkage"],
             f"stats.model could not be recomputed from dataset {src_id!r}: the shared "
-            f"regression core raised {type(e).__name__}: {e}.",
+            f"{'within-entity' if within else 'regression'} core raised "
+            f"{type(e).__name__}: {e}.",
             where,
         ))
         return
@@ -702,7 +749,10 @@ def _verify_model(bundle, stats, where, findings):
         findings.append(Finding(
             "stat-linkage", SEVERITY["stat-linkage"],
             f"stats.model could not be recomputed from dataset {src_id!r}: the fit is "
-            "underdetermined (n <= predictors+1), singular, or otherwise undefined.",
+            + ("underdetermined within-df (n - n_entities <= predictors+1), singular (e.g. "
+               "a time-invariant predictor), or otherwise undefined."
+               if within else
+               "underdetermined (n <= predictors+1), singular, or otherwise undefined."),
             where,
         ))
         return

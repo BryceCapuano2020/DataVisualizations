@@ -344,6 +344,15 @@
             "pooled": {
               "type": "boolean",
               "description": "OPTIONAL. True when the rows pool a multi-year panel (n double-counts entities); false for a single cross-section."
+            },
+            "within": {
+              "type": "boolean",
+              "description": "OPTIONAL (additive, backward-compatible — absent means an ordinary cross-sectional/pooled OLS). True marks a WITHIN-ENTITY (fixed-effects) panel fit: every variable is demeaned by its entity mean before fitting, so time-invariant entity differences are absorbed and the betas/r2 are the within (over-time, per-entity) estimates. When true the integrity gate infers the entity-key column (the lone iso3/fips/m49 declared on source_dataset_id), demeans by it, and recomputes the fit via catalog.derive.within_regress_from_rows — so the within betas/r2/partial_r must match by construction, exactly like the pooled path. n_entities (when present) is the number of entities the means were taken over."
+            },
+            "n_entities": {
+              "type": "integer",
+              "minimum": 2,
+              "description": "OPTIONAL. For a within/fixed-effects badge (within=true): the number of distinct entities whose means were absorbed. Display/diagnostic only."
             }
           }
         },
