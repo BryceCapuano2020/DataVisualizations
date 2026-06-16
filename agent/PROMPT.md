@@ -475,6 +475,55 @@ This runs schema/structural checks **and** the integrity gate. The gate will:
 (recompute the number, add the `expectation`, reword the caption), and re-run until clean.
 Running with `--strict` here is recommended — it holds you to the full bar.
 
+### Stage 6.5 — Red-team the surprise (be your own hostile editor)
+
+The integrity gate (Stage 6) proves the **numbers** are real. It does **not** prove the
+**finding means what you say it means.** On live runs the agent shipped findings that were
+editorially broken and a human had to catch by hand: an r=0.17 (statistically ~zero) framed
+as the link having "**vanished**"; a true-by-construction tautology ("the most oil-intensive
+economies are oil producers"); the textbook meat×longevity ecological-fallacy chestnut. So
+before you submit, attack your own finding on the exact `agent/scoring.md` axes.
+
+**(a) Run the deterministic critic.**
+
+```
+python3 agent/critique.py --strict bundle.json
+```
+
+This is the editorial sibling of `submit.py`'s integrity gate. It flags, with the field to
+fix: **overclaim-on-a-weak-r** (strong/reversal/no-link wording — "vanished", "collapse",
+"tracks", "decoupled", "no link" — over a `|pearson_r| < 0.3`); **textbook-pattern** (the
+ecological-fallacy "both track wealth" trap and named Simpson's/size chestnuts from
+`scoring.md`); **circularity-candidate** (producer-is-X-intensive and other true-by-
+construction shapes); **low-synthesis** (a single famous series with no derived join); and
+**evergreen-no-peg** (no timeliness peg). Warnings are the strong tells (the two gate axes,
+Novelty and honesty) and **block under `--strict`**; advisories are coaching. Read every
+finding and **fix the named field** — do not rationalize past it.
+
+**(b) Then run the hostile-editor pass yourself (judgment the checker can't automate).**
+Role-play — or spawn — a skeptical editor whose only job is to **defeat your finding** on
+each `agent/scoring.md` axis. Make the attack concrete and try hard to win it:
+
+- **Novelty:** "An informed reader who follows this topic already knows this because ___."
+  If you can finish that sentence, the finding is a 0/1 — kill or reframe it.
+- **Non-circularity:** "This is true by construction because ___ mechanically contains/defines
+  ___." If the punchline follows from the variables' *definitions* with no data, it's a 0.
+- **Honesty vs. evidence:** "Your r is 0.17, so 'vanished' is a lie — a link that never
+  existed cannot disappear." Make the wording match the magnitude: a weak r is *no
+  relationship*, not a reversal; only a strong r earns "tracks"/"in lockstep".
+- **Timeliness:** "There is no peg — why is this question live *this week* rather than any
+  week of any year?" If you can't answer from the Stage 1 harvest, it must clear the
+  evergreen floor (composite ≥ 9, Novelty ≥ 2, Synthesis ≥ 2) on depth alone.
+- **Synthesis:** "This is one famous series displayed — where is the join or the confounder
+  you controlled for?"
+
+**Then REVISE until the finding survives every attack** (reword the claim to match the r,
+add the confounder-controlled beat, swap to a question whose informed prior is genuinely
+wrong, or — if it cannot survive — go back to Stage 3 and pick another candidate). Re-run
+`critique.py --strict` after revising; **do not proceed to Stage 7 until it exits 0 and you
+have personally won the hostile-editor pass.** A finding the editor can defeat is a finding a
+reader will defeat — fix it before a human ever sees it.
+
 ### Stage 7 — Submit
 
 ```
@@ -507,6 +556,11 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
       ecological-fallacy / Simpson's chestnut) AND Non-circularity > 0 (not true-by-
       construction) — and a high `r` was not used to excuse a gate failure. If Timeliness == 0
       it cleared the evergreen floor (composite ≥ 9, Novelty ≥ 2, Synthesis-depth ≥ 2).
+- [ ] The finding **survived the Stage 6.5 red-team**: `python3 agent/critique.py --strict
+      bundle.json` exited 0 (no overclaim-on-a-weak-r, no textbook pattern), AND you ran the
+      hostile-editor pass on every `scoring.md` axis and revised until the finding could not be
+      defeated. The claim's wording matches the r magnitude — a weak r is reported as *no
+      relationship*, never as a link that "vanished"/"collapsed"/"reversed".
 - [ ] Every number in every row came from a fetch/catalog-materialisation in THIS run.
 - [ ] Every statistic (r, slope, ratio, extreme) was **computed in code from the shipped
       rows**, not hand-written; `stats.pearson_r` matches the data and `stats.n` equals the

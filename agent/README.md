@@ -16,6 +16,7 @@ hypothesis — the agent never picks an angle from memory and then searches to c
 | `scoring.md` | The candidate **scoring rubric** (value function) the agent applies in Stage 2/3: four 0–3 axes (Novelty-to-informed-reader, Timeliness, Non-circularity, Synthesis depth) with bands, hard gates, and worked examples. A durable artifact a later automated critic stage can attack. |
 | `submit.py` | Helper script: validates a Story bundle JSON file against `schema/story.schema.json`, then POSTs it to the API. Supports `--dry-run` to validate without POSTing. **A bad bundle never reaches the API** — the script exits nonzero on any validation failure. |
 | `news.py` | Discovery script (the news analog of the data catalog): harvests **current headlines** from a curated set of agent-fetchable RSS/Atom feeds (Al Jazeera, Google News, BBC, Guardian, NPR, PBS, CNBC) and prints them structured (headline / source / url / date), with a `--json` mode. The agent runs it FIRST (Stage 1) to **observe what is actually in the news** and extract candidate themes — instead of guessing an angle from memory and searching to confirm it. Stdlib-only; fails gracefully per source; exits nonzero only if every source fails. |
+| `critique.py` | Helper script (the **editorial sibling** of the statistical-integrity gate): a deterministic "hostile editor" that runs over a finished `bundle.json` and attacks the `scoring.md` rubric axes — flags **overclaim-on-a-weak-r** (strong/reversal wording over `\|r\| < 0.3`), **textbook patterns** (ecological-fallacy "both track wealth" chestnuts), **circularity candidates** (true-by-construction findings), **low-synthesis** (single famous series, no join), and **evergreen-without-peg**. Severity-tagged + actionable. `--strict` promotes warnings to fatal (advisories never block). Used in Stage 6.5. Stdlib-only; clean exit codes. |
 | `check_dedupe.py` | Helper script: fetches `GET /api/stories` and prints existing published slugs + titles, so the agent knows what topics to avoid repeating. |
 | `SCHEDULE.md` | Operator documentation: how to register the twice-weekly schedule, required env vars, billing/auth constraints, and the human review workflow. |
 | `README.md` | This file. |
@@ -34,7 +35,9 @@ Agent fetches real data     (Stage 4, via web/API fetches)
      ↓
 Agent builds bundle.json    (Stage 5)
      ↓
-submit.py --dry-run bundle.json   →   validates (Stage 6)
+submit.py --dry-run bundle.json   →   validates schema + integrity (Stage 6)
+     ↓
+critique.py --strict bundle.json  →   red-teams the finding editorially (Stage 6.5)
      ↓
 submit.py bundle.json             →   POSTs draft (Stage 7)
      ↓
@@ -48,7 +51,7 @@ Human reviews /api/admin/drafts   →   approves or rejects (Stage 7 handoff)
 ### 1. Check Python compiles
 
 ```bash
-python3 -m py_compile agent/submit.py agent/check_dedupe.py agent/news.py
+python3 -m py_compile agent/submit.py agent/check_dedupe.py agent/news.py agent/critique.py
 echo "Compile: OK"
 ```
 
@@ -71,7 +74,17 @@ python3 agent/submit.py --dry-run schema/examples/example-story.json
 
 Expected: `VALIDATION PASSED`, exit 0.
 
-### 4. Check dedupe against a running server
+### 4. Red-team a bundle editorially (no server needed)
+
+```bash
+python3 agent/critique.py --strict schema/examples/example-story-annotated.json
+```
+
+Expected: `Clean — the finding survived the red-team pass`, exit 0. Run it on your own
+`bundle.json` in Stage 6.5; warnings (overclaim-on-a-weak-r, textbook pattern) block under
+`--strict`. Add `--json` for a machine-readable findings array.
+
+### 5. Check dedupe against a running server
 
 ```bash
 # Start the server first (from the project root):
@@ -80,7 +93,7 @@ export API_BASE=http://localhost:8080
 python3 agent/check_dedupe.py
 ```
 
-### 5. Submit the example story as a real draft (server must be running)
+### 6. Submit the example story as a real draft (server must be running)
 
 ```bash
 export API_BASE=http://localhost:8080
@@ -90,7 +103,7 @@ python3 agent/submit.py schema/examples/example-story.json
 
 Expected: HTTP 201 with `{"id": "...", "slug": "global-child-mortality-decline"}`.
 
-### 6. Run the full agent pipeline interactively
+### 7. Run the full agent pipeline interactively
 
 Open Claude Code and paste the contents of `agent/PROMPT.md` as your prompt, with the
 working directory set to the project root. The agent will run all 8 stages and call
