@@ -37,6 +37,18 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
      classifications REGION and INCOME GROUP (iso3 lookup in classifications.json):
        python3 catalog/screen.py --reversals [--min-n N] [--top K] [--json]
 
+  4. DEFIERS — "who breaks the rule?" Rank the ENTITIES whose outcome most defies the
+     certified joint model (largest |residual_z| from the SAME multivariate fit mode 2
+     runs); ships the top over- and under-performers, not one coefficient:
+       python3 catalog/screen.py --defiers <id> [--predictors a,b,c|auto] \
+           [--year auto|YYYY] [--min-n N] [--top K] [--json]
+
+  5. TYPOLOGY — "the population falls into N distinct types." Deterministically cluster
+     entities into k profiles from a set of feature datasets (one cross-section); k is an
+     explicit --k or a silhouette pick over 2..6 (ties->smallest):
+       python3 catalog/screen.py --typology --features a,b,c [--k N] \
+           [--year auto|YYYY] [--min-n N] [--json]
+
     --control     one or more catalog dataset ids to hold constant (comma-separated).
                   Aliases: 'loggdp'->gdp-per-capita (the log happens inside residualize),
                   'hdi'->the HDI series if present. Default: gdp-per-capita (then hdi).
@@ -44,6 +56,11 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
     --predictors  explicit predictor ids (comma) or 'auto' (mode 2 default) = every other
                   joining catalog series, capped to keep n >> k.
     --reversals   run the Simpson's sign-reversal scan (mode 3).
+    --defiers     the outcome id for the defiers scan (mode 4): rank the entities that
+                  most defy the certified joint fit (|residual_z|).
+    --typology    run the typology clustering (mode 5).
+    --features    comma-separated feature dataset ids for --typology.
+    --k           explicit cluster count for --typology (else silhouette pick over 2..6).
     --year        a fixed cross-section year, or 'auto' (default) = the single year that
                   maximizes joined coverage (n). (Modes 1-2.)
     --min-n       drop cross-sections / groups with fewer than N entities (default 20).
@@ -54,6 +71,7 @@ Stdlib only.
 
 import csv
 import json
+import math
 import sys
 import tempfile
 from pathlib import Path
@@ -61,7 +79,10 @@ from pathlib import Path
 # Reuse the catalog's real I/O + the marquee partial-correlation primitive. Defensive
 # import mirrors derive.py so this runs whether invoked as a module or a script.
 try:
-    from catalog.derive import residualize, multi_regress
+    from catalog.derive import (
+        residualize, multi_regress, residuals_from_rows, cluster_entities,
+        multi_join, _is_right_skewed, _sq_dist,
+    )
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
     )
@@ -70,7 +91,10 @@ except Exception:  # pragma: no cover - path/layout fallback
     HERE = Path(__file__).resolve().parent
     if str(HERE.parent) not in sys.path:
         sys.path.insert(0, str(HERE.parent))
-    from catalog.derive import residualize, multi_regress
+    from catalog.derive import (
+        residualize, multi_regress, residuals_from_rows, cluster_entities,
+        multi_join, _is_right_skewed, _sq_dist,
+    )
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
     )
@@ -386,23 +410,15 @@ def _simple_r_to_outcome(outcome_id, pred_id, cache, year, data_dir):
     return _pearson(xs, ys), len(xs)
 
 
-def screen_outcome(outcome_id, predictor_ids=None, year="auto", min_n=20,
-                   data_dir=None):
-    """Regress `outcome_id` on a candidate predictor set and rank the predictors by how
-    much each INDEPENDENTLY predicts the outcome (|beta_std|) once the others are held
-    constant. Returns a dict the CLI/JSON both render.
+def _resolve_outcome_predictors(outcome_id, predictor_ids, year, data_dir):
+    """Shared front-end for the outcome-centric modes (screen_outcome, screen_defiers):
+    read the catalog, detect the outcome's entity key, and resolve the predictor set
+    (explicit list or 'auto' = the widest-overlap joining series, capped, GDP kept).
 
-    predictor_ids:
-        an explicit list, or None/"auto" = every OTHER catalog dataset that cross-section
-        joins with the outcome (capped to MAX_AUTO_PREDICTORS, warned if more candidates
-        exist). GDP is always included if present (it is THE confound to hold constant).
-    year: "auto" (max joined coverage) | YYYY — single-year cross-section, never pooled.
-
-    The model itself (betas, partial_r, VIF, r2/adj_r2, transforms, warnings) is computed
-    entirely by derive.multi_regress — we add only the ranking + the simple-r 'before'
-    context that tells the agent which candidate COLLAPSED once the others were in.
-    """
-    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    Returns either an ``{"error": ...}`` dict (same messages screen_outcome emitted) or
+    ``{"cache": {...}, "ekey": str, "predictor_ids": [...], "capped": bool,
+       "n_candidates": int|None}``. Factored out so both modes resolve predictors
+    IDENTICALLY — screen_outcome's behavior is unchanged (it calls this then proceeds)."""
     ids = discover_ids(data_dir)
     if outcome_id not in ids:
         return {"error": f"outcome {outcome_id!r} not in catalog", "outcome": outcome_id}
@@ -455,6 +471,35 @@ def screen_outcome(outcome_id, predictor_ids=None, year="auto", min_n=20,
     if not predictor_ids:
         return {"error": "no usable predictors join with the outcome",
                 "outcome": outcome_id}
+
+    return {"cache": cache, "ekey": ekey, "predictor_ids": predictor_ids,
+            "capped": capped, "n_candidates": n_candidates}
+
+
+def screen_outcome(outcome_id, predictor_ids=None, year="auto", min_n=20,
+                   data_dir=None):
+    """Regress `outcome_id` on a candidate predictor set and rank the predictors by how
+    much each INDEPENDENTLY predicts the outcome (|beta_std|) once the others are held
+    constant. Returns a dict the CLI/JSON both render.
+
+    predictor_ids:
+        an explicit list, or None/"auto" = every OTHER catalog dataset that cross-section
+        joins with the outcome (capped to MAX_AUTO_PREDICTORS, warned if more candidates
+        exist). GDP is always included if present (it is THE confound to hold constant).
+    year: "auto" (max joined coverage) | YYYY — single-year cross-section, never pooled.
+
+    The model itself (betas, partial_r, VIF, r2/adj_r2, transforms, warnings) is computed
+    entirely by derive.multi_regress — we add only the ranking + the simple-r 'before'
+    context that tells the agent which candidate COLLAPSED once the others were in.
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    resolved = _resolve_outcome_predictors(outcome_id, predictor_ids, year, data_dir)
+    if "error" in resolved:
+        return resolved
+    cache = resolved["cache"]
+    predictor_ids = resolved["predictor_ids"]
+    capped = resolved["capped"]
+    n_candidates = resolved["n_candidates"]
 
     # --- The certified fit (no math reimplemented here). ---
     res = multi_regress(outcome_id, predictor_ids, year=year, data_dir=data_dir)
@@ -519,6 +564,361 @@ def screen_outcome(outcome_id, predictor_ids=None, year="auto", min_n=20,
         "pooled": s.get("pooled", False),
         "n_candidates": n_candidates,
     }
+
+
+# ---------------------------------------------------------------------------
+# Mode 2b: DEFIERS — the entities that most defy the certified joint model.
+# ---------------------------------------------------------------------------
+# screen_outcome asks "which PREDICTOR wins?"; screen_defiers asks "which ENTITIES break
+# the rule?". It runs the SAME certified multi_regress fit (same join, same year slice,
+# same per-predictor transforms), then hands the model's joined rows + predictor specs to
+# derive.residuals_from_rows — which re-fits the IDENTICAL OLS and returns each entity's
+# signed residual (actual minus model-predicted) and its residual_z. The entities with the
+# largest |residual_z| are the ones the joint model misses hardest: a builder ships a
+# residuals dataset + a caption naming the top over- and under-performers.
+
+def _label_lookup(rows, ekey):
+    """Map entity-key -> human label from the joined rows (the 'label' column multi_join
+    attaches from a country/state column; falls back to the entity key itself)."""
+    out = {}
+    for r in rows:
+        ent = r.get(ekey)
+        if ent is None:
+            continue
+        out[ent] = r.get("label") or ent
+    return out
+
+
+def screen_defiers(outcome_id, predictor_ids=None, year="auto", min_n=20, top=15,
+                   data_dir=None):
+    """Rank the ENTITIES whose outcome most defies the certified joint model (largest
+    |residual_z|). Reuses screen_outcome's resolve + the same multi_regress fit, then calls
+    derive.residuals_from_rows on the model's OWN joined rows + predictor transforms so the
+    residuals are built on the EXACT certified betas (no drift, no math re-implemented).
+
+    Returns a dict:
+      {mode, outcome, year, on, n, model {r2, adj_r2, k, predictors{field:{...}}},
+       predictors_used, defiers: [{entity,label,actual,predicted,residual,residual_z},
+       ...sorted by |residual_z| desc], over: [...top positive...],
+       under: [...top negative...], warnings}
+    or an {"error": ...} record under the same guards screen_outcome uses.
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    resolved = _resolve_outcome_predictors(outcome_id, predictor_ids, year, data_dir)
+    if "error" in resolved:
+        return resolved
+    ekey = resolved["ekey"]
+    predictor_ids = resolved["predictor_ids"]
+    capped = resolved["capped"]
+    n_candidates = resolved["n_candidates"]
+
+    # --- The certified fit (same path screen_outcome uses). ---
+    res = multi_regress(outcome_id, predictor_ids, year=year, data_dir=data_dir)
+    if res is None:
+        return {"error": f"underdetermined/singular: n <= k+1 for {len(predictor_ids)} "
+                "predictors — pass fewer --predictors or a year with more coverage",
+                "outcome": outcome_id, "predictors": predictor_ids}
+    s = res["stats"]
+    n = s["n"]
+    if n < min_n:
+        return {"error": f"n={n} < min_n={min_n}", "outcome": outcome_id,
+                "predictors": predictor_ids, "n": n}
+
+    rows = res["rows"]
+    outcome_field = res["outcome_field"]
+    # Predictor specs EXACTLY as the model fit them: field + the recorded transform.
+    predictor_specs = [(f, s["predictors"][f]["transform"])
+                       for f in res["predictor_fields"]]
+
+    rr = residuals_from_rows(rows, outcome_field, predictor_specs)
+    if rr is None:
+        # residuals_from_rows shares multi_regress's guards; reaching here means the model
+        # fit but the residual recompute could not (defensive — keep the message clear).
+        return {"error": "could not compute residuals from the certified model "
+                "(underdetermined/singular/log-of-nonpositive)",
+                "outcome": outcome_id, "predictors": predictor_ids, "n": n}
+
+    labels = _label_lookup(rows, ekey)
+    defiers = []
+    for r, res_row in zip(rows, rr["residuals"]):
+        ent = r.get(ekey)
+        defiers.append({
+            "entity": ent,
+            "label": labels.get(ent, ent),
+            "actual": float(r[outcome_field]),
+            "predicted": res_row["predicted"],
+            "residual": res_row["residual"],
+            "residual_z": res_row["residual_z"],
+        })
+    # Sort by |residual_z| desc; tie-break on entity for determinism.
+    defiers.sort(key=lambda d: (-abs(d["residual_z"]), str(d["entity"])))
+    over = sorted([d for d in defiers if d["residual"] > 0],
+                  key=lambda d: (-d["residual_z"], str(d["entity"])))[:top]
+    under = sorted([d for d in defiers if d["residual"] < 0],
+                   key=lambda d: (d["residual_z"], str(d["entity"])))[:top]
+
+    model = {"r2": s["r2"], "adj_r2": s["adj_r2"], "k": s["k"],
+             "predictors": rr["model"]["predictors"]}
+    warnings = list(s.get("warnings", []))
+    if capped:
+        warnings.append(
+            f"auto-predictor cap: {n_candidates} candidates join the outcome but only "
+            f"{len(predictor_ids)} were used (k>n risk). Pass an explicit --predictors "
+            "list to choose a different set.")
+
+    return {
+        "mode": "defiers", "outcome": outcome_id, "year": res["year"],
+        "on": res["on"], "n": n,
+        "model": model,
+        "predictors_used": list(predictor_ids),
+        "defiers": defiers,
+        "over": over, "under": under,
+        "warnings": warnings,
+        "n_candidates": n_candidates,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Mode 2c: TYPOLOGY — cluster entities into k distinct profiles (deterministic).
+# ---------------------------------------------------------------------------
+# Instead of one coefficient, answer "the population falls into N distinct types." Inner-
+# join the feature datasets on the shared key for one cross-section, then hand the rows +
+# per-feature transforms to derive.cluster_entities (fully deterministic farthest-first
+# init + Lloyd; the integrity gate recomputes the SAME partition via same_partition). The
+# transform per feature reuses derive's right-skew auto-log rule (_is_right_skewed on the
+# raw column, positive only); k defaults to a deterministic silhouette pick over 2..6 when
+# --k is not given, ties -> smallest k.
+
+TYPOLOGY_K_RANGE = range(2, 7)   # the k values the auto-pick scans (2..6 inclusive).
+
+
+def _silhouette(points, labels, k):
+    """Mean silhouette score of a labeling over standardized `points` (squared-Euclidean
+    via _sq_dist; the relative ordering is what the k-pick uses). Returns None if any
+    cluster is a singleton or empty (silhouette undefined there). Deterministic."""
+    n = len(points)
+    members = [[] for _ in range(k)]
+    for i, lab in enumerate(labels):
+        members[lab].append(i)
+    if any(len(m) < 2 for m in members):
+        return None  # a singleton/empty cluster has no well-defined silhouette
+    total = 0.0
+    for i in range(n):
+        ci = labels[i]
+        # a(i): mean distance to other points in the same cluster.
+        a = sum(_sq_dist(points[i], points[j]) for j in members[ci] if j != i) \
+            / (len(members[ci]) - 1)
+        # b(i): the smallest mean distance to points in any OTHER cluster.
+        b = None
+        for c in range(k):
+            if c == ci:
+                continue
+            mean_c = sum(_sq_dist(points[i], points[j]) for j in members[c]) \
+                / len(members[c])
+            if b is None or mean_c < b:
+                b = mean_c
+        denom = max(a, b)
+        total += 0.0 if denom == 0 else (b - a) / denom
+    return total / n
+
+
+def screen_typology(feature_ids, k=None, year="auto", min_n=20, data_dir=None):
+    """Cluster entities into k distinct profiles from a set of FEATURE datasets, so a
+    builder can ship a dataset with a `cluster` column + a per-profile caption.
+
+    feature_ids : >= 2 catalog dataset ids whose shared cross-section defines each
+                  entity's feature vector.
+    k           : explicit cluster count (>= 2), or None = deterministic silhouette pick
+                  over 2..6 (ties -> smallest k). Falls back to k=3 if no k in the range
+                  yields a valid silhouette (every candidate had a singleton cluster).
+    year        : "auto" (max joined coverage) | YYYY — a single cross-section.
+
+    Transform per feature: derive's right-skew auto-log rule — a feature whose raw column
+    is strictly positive AND right-skewed (_is_right_skewed) is logged, else "raw". This is
+    the SAME rule multi_regress uses for predictors, kept so wealth-like features cluster on
+    their log scale rather than letting one heavy tail dominate the Euclidean distance.
+
+    Returns:
+      {mode, features, year, on, n, k, transforms, k_method, silhouette,
+       clusters: [{cluster, size, members:[labels...], centroid_summary{feature: raw mean}}],
+       labels_by_entity: {entity: cluster}}
+    or an {"error": ...} record under the guards (n < k, fewer than k distinct points,
+    log-of-nonpositive feature, < 2 features, no shared key/year).
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    feature_ids = [f for f in (feature_ids or []) if f]
+    if len(feature_ids) < 2:
+        return {"error": "typology needs >= 2 feature datasets (--features a,b,...)",
+                "features": feature_ids}
+    if k is not None and k < 2:
+        return {"error": "k must be >= 2", "features": feature_ids}
+
+    ids = discover_ids(data_dir)
+    missing = [f for f in feature_ids if f not in ids]
+    if missing:
+        return {"error": f"feature dataset(s) not in catalog: {missing}",
+                "features": feature_ids}
+
+    # --- Inner-join the features on the shared key, sliced to one cross-section. ---
+    # Reuse multi_regress's join+year-slice machinery indirectly via multi_join, then slice
+    # by the auto/explicit year exactly like screen_outcome (best-coverage year).
+    cache = {}
+    for fid in feature_ids:
+        try:
+            cache[fid] = _read_tidy(fid, data_dir)
+        except Exception:  # pragma: no cover - unreadable file
+            return {"error": f"feature {fid!r} unreadable", "features": feature_ids}
+
+    h0 = cache[feature_ids[0]][0]
+    ekey = _entity_key(h0)
+    if ekey is None or any(_entity_key(cache[f][0]) != ekey for f in feature_ids):
+        return {"error": "features do not share an entity key (not cross-sectionable)",
+                "features": feature_ids}
+
+    loaded = [cache[f] for f in feature_ids]
+    has_year = all("year" in h for h, _ in loaded)
+    chosen_year = None
+    if has_year:
+        if year == "auto":
+            chosen_year, _cov = _best_year(loaded, ekey)
+            if chosen_year is None:
+                return {"error": "no common year across the features",
+                        "features": feature_ids}
+        else:
+            chosen_year = str(year)
+
+    # Materialize single-year slices and inner-join via multi_join (its duplicate-key
+    # guard + label capture come for free; one value column per feature).
+    with tempfile.TemporaryDirectory() as td:
+        if has_year:
+            for fid in feature_ids:
+                h, r = cache[fid]
+                _write_year_slice(td, fid, h, r, ekey, chosen_year)
+        else:
+            # No year column: copy through as-is (already a cross-section).
+            for fid in feature_ids:
+                h, r = cache[fid]
+                value_cols = [c for c in h if c not in KEY_COLS]
+                vcol = value_cols[0] if value_cols else None
+                out_headers = [ekey] + ([vcol] if vcol else [])
+                with open(Path(td) / f"{fid}.csv", "w", newline="",
+                          encoding="utf-8") as f:
+                    w = csv.writer(f)
+                    w.writerow(out_headers)
+                    for row in r:
+                        w.writerow([row.get(ekey, "")]
+                                   + ([row.get(vcol, "")] if vcol else []))
+        try:
+            joined = multi_join(feature_ids, on=[ekey], data_dir=td)
+        except Exception as e:
+            return {"error": f"feature join failed: {e}", "features": feature_ids}
+
+    rows = joined["rows"]
+    feat_fields = joined["value_fields"]  # parallel to feature_ids order
+    n = len(rows)
+    if n < min_n:
+        return {"error": f"n={n} < min_n={min_n}", "features": feature_ids, "n": n}
+
+    # --- Per-feature transform: derive's right-skew auto-log rule (positive only). ---
+    transforms = {}
+    for f in feat_fields:
+        col = [r[f] for r in rows]
+        positive = all(v > 0 for v in col)
+        transforms[f] = "log" if (positive and _is_right_skewed(col)) else "raw"
+    feature_specs = [(f, transforms[f]) for f in feat_fields]
+
+    # --- Resolve k: explicit, else deterministic silhouette pick over 2..6. ---
+    k_method = "explicit"
+    silhouette = None
+    if k is None:
+        if n < 2:
+            return {"error": f"n={n} too small to cluster", "features": feature_ids,
+                    "n": n}
+        best_k, best_sil = None, None
+        for cand_k in TYPOLOGY_K_RANGE:
+            if cand_k > n:
+                break
+            cl = cluster_entities(rows, feature_specs, cand_k)
+            if cl is None:
+                continue
+            pts = _standardized_points(rows, cl)
+            sil = _silhouette(pts, cl["labels"], cand_k)
+            if sil is None:
+                continue
+            # Strict > keeps the SMALLEST k on a tie (we scan k ascending).
+            if best_sil is None or sil > best_sil:
+                best_sil, best_k = sil, cand_k
+        if best_k is None:
+            best_k = 3  # documented fallback when no k yields a valid silhouette
+            k_method = "fallback(3)"
+        else:
+            k_method = "silhouette"
+            silhouette = best_sil
+        k = best_k
+
+    if n < k:
+        return {"error": f"n={n} < k={k} — cannot form k non-empty clusters",
+                "features": feature_ids, "n": n, "k": k}
+
+    cl = cluster_entities(rows, feature_specs, k)
+    if cl is None:
+        return {"error": f"cannot cluster into k={k}: fewer than k distinct feature "
+                "points, or a log-of-nonpositive feature", "features": feature_ids,
+                "n": n, "k": k}
+
+    if silhouette is None:
+        # Report the silhouette for the final k too (best-effort; None if undefined).
+        silhouette = _silhouette(_standardized_points(rows, cl), cl["labels"], k)
+
+    # --- Assemble per-cluster summaries: size, member labels, RAW-unit centroid means. ---
+    labels = cl["labels"]
+    label_lookup = _label_lookup(rows, ekey)
+    clusters = []
+    for c in range(k):
+        idxs = [i for i, lab in enumerate(labels) if lab == c]
+        members = sorted(label_lookup.get(rows[i].get(ekey), rows[i].get(ekey))
+                         for i in idxs)
+        # Centroid summary in RAW units: per-feature mean of the cluster's members.
+        centroid_summary = {}
+        for f in feat_fields:
+            vals = [rows[i][f] for i in idxs]
+            centroid_summary[f] = (sum(vals) / len(vals)) if vals else None
+        clusters.append({
+            "cluster": c, "size": len(idxs), "members": members,
+            "centroid_summary": centroid_summary,
+        })
+
+    labels_by_entity = {rows[i].get(ekey): labels[i] for i in range(n)}
+
+    return {
+        "mode": "typology", "features": list(feature_ids),
+        "year": chosen_year, "on": [ekey], "n": n, "k": k,
+        "transforms": transforms, "k_method": k_method, "silhouette": silhouette,
+        "clusters": clusters, "labels_by_entity": labels_by_entity,
+    }
+
+
+def _standardized_points(rows, cl):
+    """Reconstruct the standardized point matrix cluster_entities clustered on, so the
+    silhouette is computed in the SAME space. cluster_entities returns `features` (in
+    spec order), `transforms`, and `standardization` {field:{mean,sd}}; the z-coordinate
+    for a feature is (transform(raw value) - mean) / sd (0 when sd == 0, matching its
+    zero-variance handling). Aligned to `rows` order."""
+    fields = cl["features"]
+    transforms = cl["transforms"]
+    std = cl["standardization"]
+    points = []
+    for r in rows:
+        pt = []
+        for f in fields:
+            v = float(r[f])
+            if transforms.get(f) == "log":
+                v = math.log(v)
+            mean = std[f]["mean"]
+            sd = std[f]["sd"]
+            pt.append(0.0 if sd == 0 else (v - mean) / sd)
+        points.append(pt)
+    return points
 
 
 # ---------------------------------------------------------------------------
@@ -903,6 +1303,76 @@ def _print_reversals(all_result, top):
         _print_reversals_one(result, top)
 
 
+def _print_defiers(result, top):
+    """Render the defiers scan (mode 4): the entities that most defy the joint model."""
+    if result.get("error"):
+        print(f"ERROR: {result['error']}", file=sys.stderr)
+        sys.exit(1)
+    print("=" * 78)
+    print(f"DEFIERS SCAN — which ENTITIES most defy the joint model of "
+          f"{result['outcome']}?")
+    yr = result["year"] if result["year"] is not None else "(pooled — see warning)"
+    m = result["model"]
+    r2 = m["r2"]
+    print(f"  cross-section year:  {yr}    n: {result['n']}    k: {m['k']} predictors")
+    print(f"  model R^2: {('None' if r2 is None else f'{r2:.3f}')}    "
+          f"predictors: {', '.join(result['predictors_used'])}")
+    print("  residual_z = (actual - model-predicted) outcome, standardized. Large +z = "
+          "over-performs")
+    print("  what the joint model predicts; large -z = under-performs. These are the "
+          "rule-breakers.")
+    print("=" * 78)
+
+    def _block(recs):
+        if not recs:
+            print("  (none — the model fits these entities exactly)")
+            return
+        lab_w = max([len("entity")] + [len(str(r["label"])) for r in recs] + [16])
+        header = (f"  {'entity':<{lab_w}}  {'actual':>10}  {'predicted':>10}  "
+                  f"{'residual':>10}  {'resid_z':>8}")
+        print(header)
+        for r in recs:
+            print(f"  {str(r['label']):<{lab_w}}  {r['actual']:>10.3f}  "
+                  f"{r['predicted']:>10.3f}  {r['residual']:>+10.3f}  "
+                  f"{r['residual_z']:>+8.2f}")
+
+    print("\nTOP OVER-PERFORMERS (actual >> model-predicted):")
+    _block(result["over"][:top])
+    print("\nTOP UNDER-PERFORMERS (actual << model-predicted):")
+    _block(result["under"][:top])
+    for w in result["warnings"]:
+        print(f"\n  WARNING: {w}")
+
+
+def _print_typology(result):
+    """Render the typology clustering (mode 5): the k distinct entity profiles."""
+    if result.get("error"):
+        print(f"ERROR: {result['error']}", file=sys.stderr)
+        sys.exit(1)
+    print("=" * 78)
+    print(f"TYPOLOGY — the population falls into {result['k']} distinct profile(s)")
+    yr = result["year"] if result["year"] is not None else "(no year column)"
+    print(f"  cross-section year:  {yr}    n: {result['n']}    "
+          f"k: {result['k']} ({result['k_method']})")
+    sil = result["silhouette"]
+    print(f"  features: {', '.join(result['features'])}")
+    print(f"  transforms: " + ", ".join(f"{f}:{t}"
+                                         for f, t in result["transforms"].items()))
+    if sil is not None:
+        print(f"  mean silhouette: {sil:+.3f}")
+    print("  each cluster's centroid_summary is the per-feature mean in RAW units.")
+    print("=" * 78)
+    for c in result["clusters"]:
+        print(f"\nCLUSTER {c['cluster']}  (size {c['size']}):")
+        cs = "  ".join(f"{f}={'None' if v is None else f'{v:.4g}'}"
+                       for f, v in c["centroid_summary"].items())
+        print(f"  profile (raw means): {cs}")
+        members = c["members"]
+        shown = ", ".join(str(m) for m in members[:12])
+        more = "" if len(members) <= 12 else f"  …+{len(members) - 12} more"
+        print(f"  members: {shown}{more}")
+
+
 def main():
     args = sys.argv[1:]
     as_json = "--json" in args
@@ -912,6 +1382,10 @@ def main():
     outcome = None
     raw_predictors = None
     reversals = False
+    defiers = None
+    typology = False
+    raw_features = None
+    k = None
     year = "auto"
     min_n = 20
     top = 15
@@ -930,6 +1404,14 @@ def main():
             raw_predictors = args[i + 1]; i += 2
         elif a == "--reversals":
             reversals = True; i += 1
+        elif a == "--defiers":
+            defiers = args[i + 1]; i += 2
+        elif a == "--typology":
+            typology = True; i += 1
+        elif a == "--features":
+            raw_features = args[i + 1]; i += 2
+        elif a == "--k":
+            k = int(args[i + 1]); i += 2
         elif a == "--year":
             year = args[i + 1]; i += 2
         elif a == "--min-n":
@@ -948,7 +1430,8 @@ def main():
         print(f"ERROR: no datasets in {data_dir} — fetch some first.", file=sys.stderr)
         sys.exit(1)
 
-    # --- Mode dispatch (additive: --outcome and --reversals; else the pair sweep). ---
+    # --- Mode dispatch (additive: --outcome/--defiers/--typology/--reversals; else the
+    # pair sweep). ---
     if outcome is not None:
         predictors = None
         if raw_predictors and raw_predictors != "auto":
@@ -959,6 +1442,28 @@ def main():
             print(json.dumps(result, indent=2))
             return
         _print_outcome(result, top)
+        return
+
+    if defiers is not None:
+        predictors = None
+        if raw_predictors and raw_predictors != "auto":
+            predictors = [p for p in raw_predictors.split(",") if p]
+        result = screen_defiers(defiers, predictor_ids=predictors, year=year,
+                                min_n=min_n, top=top, data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_defiers(result, top)
+        return
+
+    if typology:
+        features = [f for f in (raw_features.split(",") if raw_features else []) if f]
+        result = screen_typology(features, k=k, year=year, min_n=min_n,
+                                 data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_typology(result)
         return
 
     if reversals:
