@@ -38,6 +38,9 @@ except ImportError:
 # unverified statistics, and causation language as stories get looser.
 import integrity
 
+# Shared POST-size guard (single source of truth; leaf module, so no import cycle).
+import bundle_size
+
 
 # ---------------------------------------------------------------------------
 # Schema path (relative to this file's parent directory)
@@ -49,56 +52,10 @@ _SCHEMA_PATH = Path(__file__).parent.parent / "schema" / "story.schema.json"
 # (internal/api/api.go: http.MaxBytesReader(... 2<<20)) with HTTP 413. We check
 # the serialized size BEFORE the POST — and in --dry-run — so the agent catches
 # an oversized bundle during self-validation, with a friendly message naming the
-# largest datasets, instead of a mystery 413. _SOFT sits just under the cap so
-# our own JSON framing still fits the server's decode.
+# largest datasets, instead of a mystery 413. The constants, sizing, serialized-
+# size measure, and over-cap message all live in the shared bundle_size leaf
+# module imported above — the single source of truth, also used by build_bundle.py.
 # ---------------------------------------------------------------------------
-_MAX_BUNDLE_BYTES = 2 << 20                       # the hard server cap (2 MiB)
-_SOFT_BUNDLE_BYTES = int(1.9 * (1 << 20))         # fail here, just under the cap
-
-
-def _bundle_dataset_sizes(bundle: dict, top: int = 3) -> list:
-    """Up to `top` (id, row_count, approx_bytes) tuples, biggest by serialized bytes.
-
-    Mirrors build_bundle's per-dataset sizing without importing it (no cycle): each
-    dataset's compact-JSON byte size is its contribution to the POST body."""
-    datasets = bundle.get("datasets") if isinstance(bundle, dict) else None
-    sized = []
-    for ds in datasets or []:
-        if not isinstance(ds, dict):
-            continue
-        rows = ds.get("rows")
-        n = len(rows) if isinstance(rows, list) else 0
-        b = len(json.dumps(ds, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
-        sized.append((ds.get("id"), n, b))
-    sized.sort(key=lambda t: t[2], reverse=True)
-    return sized[:top]
-
-
-def oversize_message(total_bytes: int, bundle: dict) -> str:
-    """Friendly, actionable over-cap guidance: size, cap, the three largest datasets,
-    and the single-year fix. Same spirit as build_bundle._oversize_message; duplicated
-    here so submit.py imports no builder internals (avoids an import cycle)."""
-    mib = total_bytes / (1 << 20)
-    lines = [
-        f"  bundle is {mib:.2f} MiB serialized — over the "
-        f"{_MAX_BUNDLE_BYTES / (1 << 20):.0f} MiB API POST cap (the server returns HTTP 413).",
-        "  Largest datasets (by serialized bytes):",
-    ]
-    for ds_id, n, b in _bundle_dataset_sizes(bundle):
-        lines.append(f"      - {ds_id!r}: {n} rows, ~{b / (1 << 20):.2f} MiB")
-    lines.append(
-        "  Fix: ship a single-year cross-section — pass year= to the builder helper, or "
-        "add_catalog_dataset(id, year=YYYY). The helpers DEFAULT to trimming scaffolding "
-        "parents to your story year; pre-add a parent full (no year) ONLY for a multi-year "
-        "trend beat."
-    )
-    return "\n".join(lines)
-
-
-def _serialized_bundle_size(bundle: dict) -> int:
-    """Byte size of the bundle as submit.py POSTs it (json.dumps default separators).
-    This is what the server's MaxBytesReader measures against the 2 MiB cap."""
-    return len(json.dumps(bundle).encode("utf-8"))
 
 
 def load_json(path: str) -> dict:
@@ -696,7 +653,7 @@ def post_bundle(bundle_json: str, api_base: str, auth_token: str) -> None:
             # name the largest datasets and point at the single-year fix (no mystery 413).
             print("\nPOST BODY TOO LARGE (HTTP 413):")
             try:
-                print(oversize_message(len(data), json.loads(bundle_json)))
+                print(bundle_size.oversize_message(len(data), json.loads(bundle_json).get("datasets", [])))
             except (ValueError, TypeError):
                 print(
                     "  ship a single-year cross-section: pass year= to the builder helper, "
@@ -779,10 +736,10 @@ def main():
     # Size gate — runs on --dry-run too, so the agent catches an oversized bundle during
     # self-validation rather than only at submit (mystery HTTP 413). Treated as a validation
     # failure: a bundle over the server's 2 MiB cap can never be POSTed successfully.
-    body_size = _serialized_bundle_size(bundle)
-    if body_size > _SOFT_BUNDLE_BYTES:
-        print(f"\nSIZE GATE BLOCKED SUBMISSION — bundle exceeds the {_MAX_BUNDLE_BYTES / (1 << 20):.0f} MiB API POST cap:\n")
-        print(oversize_message(body_size, bundle))
+    body_size = bundle_size.serialized_post_bytes(bundle)
+    if body_size > bundle_size.SOFT_BUNDLE_BYTES:
+        print(f"\nSIZE GATE BLOCKED SUBMISSION — bundle exceeds the {bundle_size.MAX_BUNDLE_BYTES / (1 << 20):.0f} MiB API POST cap:\n")
+        print(bundle_size.oversize_message(body_size, bundle.get("datasets", [])))
         sys.exit(1)
 
     if dry_run:

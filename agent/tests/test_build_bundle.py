@@ -35,6 +35,7 @@ for p in (_AGENT_DIR, _REPO_ROOT):
         sys.path.insert(0, p)
 
 import build_bundle  # noqa: E402
+import bundle_size  # noqa: E402
 from build_bundle import BundleBuilder  # noqa: E402
 from catalog.join import _pearson  # noqa: E402
 
@@ -286,13 +287,13 @@ class TestBuildSizeGuard(unittest.TestCase):
         b, _ = _build_real()
         # Monkeypatch the soft limit DOWN so we trip the guard on a normal small bundle
         # rather than constructing a real 2 MiB payload.
-        orig = build_bundle._SOFT_BUNDLE_BYTES
-        build_bundle._SOFT_BUNDLE_BYTES = 64
+        orig = bundle_size.SOFT_BUNDLE_BYTES
+        bundle_size.SOFT_BUNDLE_BYTES = 64
         try:
             with self.assertRaises(ValueError) as cm:
                 b.build()
         finally:
-            build_bundle._SOFT_BUNDLE_BYTES = orig
+            bundle_size.SOFT_BUNDLE_BYTES = orig
         msg = str(cm.exception)
         self.assertIn("MiB", msg)
         self.assertIn("POST cap", msg)
@@ -305,12 +306,12 @@ class TestBuildSizeGuard(unittest.TestCase):
     def test_normal_bundle_under_limit_builds(self):
         b, _ = _build_real()
         bundle = b.build()  # must NOT raise
-        size = len(build_bundle._compact_bytes(bundle))
-        self.assertLessEqual(size, build_bundle._SOFT_BUNDLE_BYTES)
+        size = len(bundle_size.compact_bytes(bundle))
+        self.assertLessEqual(size, bundle_size.SOFT_BUNDLE_BYTES)
 
     def test_largest_datasets_orders_by_bytes(self):
         b, _ = _build_real()
-        ranked = build_bundle._largest_datasets(b._datasets, top=2)
+        ranked = bundle_size.largest_datasets(b._datasets, top=2)
         self.assertLessEqual(len(ranked), 2)
         if len(ranked) == 2:
             self.assertGreaterEqual(ranked[0][2], ranked[1][2])  # bytes descending

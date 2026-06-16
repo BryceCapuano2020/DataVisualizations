@@ -69,6 +69,13 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+# Shared POST-size guard (single source of truth; leaf module, so no import cycle).
+# build_bundle may be imported as top-level `build_bundle` OR as `agent.build_bundle`.
+try:
+    import bundle_size  # noqa: E402
+except ModuleNotFoundError:  # imported as agent.build_bundle
+    from agent import bundle_size  # noqa: E402
+
 from catalog.join import _pearson, inner_join  # noqa: E402  (shared Pearson + cross-section join)
 from catalog.derive import (  # noqa: E402  (certified multivariate engine + shared OLS)
     multi_regress,
@@ -92,13 +99,9 @@ _CATALOG_DIR = os.path.join(_REPO_ROOT, "catalog")
 _DATA_DIR = os.path.join(_CATALOG_DIR, "data")
 _MANIFEST = os.path.join(_CATALOG_DIR, "manifest.json")
 
-# The API server rejects a POST body over 2 MiB (internal/api/api.go:151,
-# http.MaxBytesReader(... 2<<20)). build() fails a touch BELOW that so the agent
-# gets a friendly, actionable message naming the largest datasets instead of a
-# mystery HTTP 413 at submit time. _SOFT leaves headroom for the few bytes of
-# JSON framing submit.py adds (it serializes with default separators, not compact).
-_MAX_BUNDLE_BYTES = 2 << 20                       # the hard server cap (2 MiB)
-_SOFT_BUNDLE_BYTES = int(1.9 * (1 << 20))         # builder fails here, just under the cap
+# The POST-size guard (constants + sizing + over-cap message) lives in the shared
+# bundle_size leaf module imported above — the single source of truth, also used by
+# agent/submit.py.
 
 # Key columns shared with the catalog CSVs (strings, never coerced — they must match
 # the catalog cell-for-cell so row-provenance keys line up). Everything else is a value.
@@ -270,50 +273,6 @@ def _round_or_none(v, places=6):
     if v is None:
         return None
     return round(float(v), places)
-
-
-def _compact_bytes(obj):
-    """Serialize `obj` the way the size guard measures it: compact JSON, UTF-8 bytes.
-    This is the smallest a json.dumps of the bundle can be, so the guard is conservative
-    (the server's own decode of submit.py's slightly-larger framing fails at the same cap)."""
-    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
-
-
-def _largest_datasets(datasets, top=3):
-    """Return up to `top` (id, row_count, approx_bytes) tuples, biggest by bytes first.
-
-    approx_bytes is the compact-JSON size of that dataset object alone — the per-dataset
-    contribution to the POST body — so the over-cap message can name the real culprits."""
-    sized = []
-    for ds in datasets:
-        if not isinstance(ds, dict):
-            continue
-        rows = ds.get("rows")
-        n = len(rows) if isinstance(rows, list) else 0
-        sized.append((ds.get("id"), n, len(_compact_bytes(ds))))
-    sized.sort(key=lambda t: t[2], reverse=True)
-    return sized[:top]
-
-
-def _oversize_message(total_bytes, datasets):
-    """Friendly, actionable over-cap message: the size, the cap, the three largest
-    datasets, and the fix. Shared in spirit with submit.py's 413 guidance."""
-    mib = total_bytes / (1 << 20)
-    lines = [
-        f"bundle is {mib:.2f} MiB serialized — over the {_MAX_BUNDLE_BYTES / (1 << 20):.0f} MiB "
-        "API POST cap (the server returns HTTP 413).",
-        "Largest datasets (by serialized bytes):",
-    ]
-    for ds_id, n, b in _largest_datasets(datasets):
-        lines.append(f"    - {ds_id!r}: {n} rows, ~{b / (1 << 20):.2f} MiB")
-    lines.append(
-        "Fix: ship a single-year cross-section. Pass year= to the helper "
-        "(add_derived_join / add_regression / add_residual_plot / add_typology), or "
-        "add_catalog_dataset(id, year=YYYY). The helpers DEFAULT to trimming scaffolding "
-        "parents to your story year; pre-add a parent full (no year) ONLY for a multi-year "
-        "trend beat."
-    )
-    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -2182,9 +2141,9 @@ class BundleBuilder:
         # rather than at submit with a mystery HTTP 413. One O(bundle) compact-serialize;
         # negligible on a normal single-year bundle. The soft limit sits just under the
         # server's 2 MiB cap so submit.py's slightly larger framing still fits.
-        size = len(_compact_bytes(bundle))
-        if size > _SOFT_BUNDLE_BYTES:
-            raise ValueError(_oversize_message(size, self._datasets))
+        size = len(bundle_size.compact_bytes(bundle))
+        if size > bundle_size.SOFT_BUNDLE_BYTES:
+            raise ValueError(bundle_size.oversize_message(size, self._datasets))
 
         return bundle
 
