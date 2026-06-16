@@ -446,5 +446,318 @@ class TestCLI(unittest.TestCase):
         self.assertTrue(any(f["check"] == "point-label-crowding" for f in payload["findings"]))
 
 
+# ---------------------------------------------------------------------------
+# Filter-transform simulation: count/range checks must reason about the rows that
+# ACTUALLY render, not the raw dataset (the defiers-chart false-positive case).
+# ---------------------------------------------------------------------------
+
+class TestFilterTransformSimulation(unittest.TestCase):
+
+    def _defiers_ds(self, n_entities=189):
+        """A defiers-shaped dataset: many (189) entities, each with a residual_z; only 7
+        are clear defiers (|z|>=2). Distinct entity names live on the color/detail/bar-x
+        field — raw 189 >> 8 would cry wolf, but only 7 actually render."""
+        rows = []
+        for i in range(n_entities):
+            # Make 7 entities defiers (|z| >= 2), the rest in [-1, 1].
+            if i < 4:
+                z = 2.0 + i * 0.1
+            elif i < 7:
+                z = -2.0 - i * 0.1
+            else:
+                z = (i % 3) - 1.0  # -1, 0, 1
+            rows.append({"entity": f"E{i:03d}", "residual_z": z, "v": i})
+        return _ds("defiers", [
+            {"name": "entity", "type": "string"},
+            {"name": "residual_z", "type": "number"},
+            {"name": "v", "type": "number"},
+        ], rows)
+
+    def _defiers_visual(self, filter_expr, channel="color", mark="point"):
+        enc = {
+            "x": {"field": "v", "type": "quantitative"},
+            "y": {"field": "residual_z", "type": "quantitative"},
+            channel: {"field": "entity", "type": "nominal"},
+        }
+        return {
+            "id": "v1", "dataset_id": "defiers", "caption": "Defiers above the model line.",
+            "vega_lite": {
+                "mark": mark,
+                "transform": [{"filter": filter_expr}],
+                "encoding": enc,
+            },
+        }
+
+    def test_defiers_or_expression_no_too_many_series(self):
+        # The regression: raw 189 entities, but the |z|>=2 filter leaves only 7 -> the
+        # too-many-series / bar checks must count the FILTERED set, not cry wolf at 189.
+        ds = self._defiers_ds()
+        vis = self._defiers_visual("datum.residual_z >= 2 || datum.residual_z <= -2")
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("too-many-series", _checks(findings))
+        self.assertNotIn("bar-too-many-categories", _checks(findings))
+
+    def test_defiers_abs_expression_no_too_many_series(self):
+        # Same shape via abs(datum.residual_z) >= 2 -> 7 survive -> no warning.
+        ds = self._defiers_ds()
+        vis = self._defiers_visual("abs(datum.residual_z) >= 2")
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("too-many-series", _checks(findings))
+
+    def test_defiers_bar_categories_uses_filtered_rows(self):
+        # A bar chart over the same shape but with >30 raw categories filtered to ~11:
+        # no bar-too-many-categories advisory (the filtered count is small).
+        ds = self._defiers_ds()
+        vis = {
+            "id": "v1", "dataset_id": "defiers", "caption": "Defiers bar chart.",
+            "vega_lite": {
+                "mark": "bar",
+                "transform": [{"filter": "datum.residual_z >= 2 || datum.residual_z <= -2"}],
+                "encoding": {
+                    "x": {"field": "entity", "type": "nominal"},
+                    "y": {"field": "residual_z", "type": "quantitative"},
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("bar-too-many-categories", _checks(findings))
+
+    def test_field_predicate_oneof_reduces_set(self):
+        rows = []
+        for region in ["Europe", "Asia", "Africa", "Americas", "Oceania"]:
+            for i in range(3):
+                rows.append({"region": region, "country": f"{region}{i}", "v": i})
+        ds = _ds("regions", [
+            {"name": "region", "type": "string"},
+            {"name": "country", "type": "string"},
+            {"name": "v", "type": "number"},
+        ], rows)
+        # 15 distinct countries raw; filtering to Europe+Asia leaves 6 -> <= 8, no warning.
+        vis = {
+            "id": "v1", "dataset_id": "regions", "caption": "Countries by region.",
+            "vega_lite": {
+                "mark": "line",
+                "transform": [{"filter": {"field": "region", "oneOf": ["Europe", "Asia"]}}],
+                "encoding": {
+                    "x": {"field": "v", "type": "quantitative"},
+                    "y": {"field": "v", "type": "quantitative"},
+                    "color": {"field": "country", "type": "nominal"},
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("too-many-series", _checks(findings))
+
+    def test_field_predicate_range_reduces_set(self):
+        rows = [{"id": f"c{i}", "v": i} for i in range(50)]  # 50 distinct ids
+        ds = _ds("ranged", [
+            {"name": "id", "type": "string"}, {"name": "v", "type": "number"},
+        ], rows)
+        # range [0,5] keeps 6 ids -> <= 8, no warning. Without the filter, 50 would warn.
+        vis = {
+            "id": "v1", "dataset_id": "ranged", "caption": "Ranged.",
+            "vega_lite": {
+                "mark": "line",
+                "transform": [{"filter": {"field": "v", "range": [0, 5]}}],
+                "encoding": {
+                    "x": {"field": "v", "type": "quantitative"},
+                    "y": {"field": "v", "type": "quantitative"},
+                    "color": {"field": "id", "type": "nominal"},
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("too-many-series", _checks(findings))
+
+    def test_no_filter_still_warns(self):
+        """Regression guard: a >8-category color field with NO filter STILL warns."""
+        rows = []
+        for c in range(12):
+            rows.append({"v": c, "country": f"C{c}"})
+        ds = _ds("multi", [
+            {"name": "v", "type": "number"}, {"name": "country", "type": "string"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "multi", "caption": "Twelve unfiltered series.",
+            "vega_lite": {
+                "mark": "line",
+                "encoding": {
+                    "x": {"field": "v", "type": "quantitative"},
+                    "y": {"field": "v", "type": "quantitative"},
+                    "color": {"field": "country", "type": "nominal"},
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("too-many-series", _checks(findings))
+        self.assertEqual(_by_check(findings, "too-many-series")[0].severity, "warn")
+
+    def test_unsimulable_filter_no_false_positive(self):
+        """A filter expression the simulator can't parse must NOT raise a too-many-series
+        WARNING (no false positive — we can't prove crowding)."""
+        rows = [{"v": c, "country": f"C{c}"} for c in range(40)]
+        ds = _ds("multi", [
+            {"name": "v", "type": "number"}, {"name": "country", "type": "string"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "multi", "caption": "Behind an unknown filter.",
+            "vega_lite": {
+                "mark": "line",
+                "transform": [{"filter": "someUnknownFn(datum.country)"}],
+                "encoding": {
+                    "x": {"field": "v", "type": "quantitative"},
+                    "y": {"field": "v", "type": "quantitative"},
+                    "color": {"field": "country", "type": "nominal"},
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        warns = [f for f in _by_check(findings, "too-many-series") if f.severity == "warn"]
+        self.assertEqual(warns, [], f"unsimulable filter produced a warning: {warns}")
+        # No fatal either, even under --strict promotion semantics.
+        self.assertFalse(any(f.is_fatal(strict=True) for f in findings))
+
+    def test_unsimulable_filter_emits_advisory(self):
+        rows = [{"v": c, "country": f"C{c}"} for c in range(40)]
+        ds = _ds("multi", [
+            {"name": "v", "type": "number"}, {"name": "country", "type": "string"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "multi", "caption": "Behind an unknown filter.",
+            "vega_lite": {
+                "mark": "line",
+                "transform": [{"filter": "someUnknownFn(datum.country)"}],
+                "encoding": {
+                    "x": {"field": "v", "type": "quantitative"},
+                    "y": {"field": "v", "type": "quantitative"},
+                    "color": {"field": "country", "type": "nominal"},
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        advisories = [f for f in _by_check(findings, "too-many-series")
+                      if f.severity == "advisory"]
+        self.assertEqual(len(advisories), 1)
+
+
+# ---------------------------------------------------------------------------
+# Annotation range against the FILTERED (actually-plotted) data range.
+# ---------------------------------------------------------------------------
+
+class TestAnnotationRangeFiltered(unittest.TestCase):
+
+    def test_annotation_in_filtered_range_not_flagged(self):
+        # Raw y in [0, 100]; filter keeps y >= 50 -> plotted range [50, 100]. An annotation
+        # at y=20 is INSIDE the full range but OUTSIDE the plotted range -> SHOULD flag.
+        rows = [{"x": i, "y": i} for i in range(101)]
+        ds = _ds("series", [
+            {"name": "x", "type": "number"}, {"name": "y", "type": "number"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "series", "caption": "Filtered series.",
+            "annotations": [{"type": "point", "x": 70, "y": 20, "text": "below the plotted floor"}],
+            "vega_lite": {
+                "mark": "line",
+                "transform": [{"filter": "datum.y >= 50"}],
+                "encoding": {
+                    "x": {"field": "x", "type": "quantitative"},
+                    "y": {"field": "y", "type": "quantitative"},
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("annotation-out-of-range", _checks(findings))
+
+    def test_annotation_inside_plotted_range_passes(self):
+        # Same filtered series; an annotation at y=75 sits inside the plotted [50,100] -> ok.
+        rows = [{"x": i, "y": i} for i in range(101)]
+        ds = _ds("series", [
+            {"name": "x", "type": "number"}, {"name": "y", "type": "number"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "series", "caption": "Filtered series.",
+            "annotations": [{"type": "point", "x": 70, "y": 75, "text": "in the plotted band"}],
+            "vega_lite": {
+                "mark": "line",
+                "transform": [{"filter": "datum.y >= 50"}],
+                "encoding": {
+                    "x": {"field": "x", "type": "quantitative"},
+                    "y": {"field": "y", "type": "quantitative"},
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("annotation-out-of-range", _checks(findings))
+
+
+# ---------------------------------------------------------------------------
+# Filter-simulator unit tests (the safe evaluator directly).
+# ---------------------------------------------------------------------------
+
+class TestFilterSimulatorUnit(unittest.TestCase):
+
+    def _filter(self, rows, expr):
+        return render_lint._apply_filters(rows, {"transform": [{"filter": expr}]})
+
+    def test_or_and_abs_expressions_equivalent(self):
+        rows = [{"z": z} for z in (-3, -1.5, 0, 1.5, 3, -2, 2)]
+        a = self._filter(rows, "datum.z >= 2 || datum.z <= -2")
+        b = self._filter(rows, "abs(datum.z) >= 2")
+        self.assertEqual([r["z"] for r in a], [-3, 3, -2, 2])
+        self.assertEqual(a, b)
+
+    def test_string_equality_and_oneof_object(self):
+        rows = [{"region": r} for r in ("Europe", "Asia", "Africa")]
+        eq = render_lint._apply_filters(rows, {"transform": [{"filter": "datum.region == 'Asia'"}]})
+        self.assertEqual([r["region"] for r in eq], ["Asia"])
+        obj = render_lint._apply_filters(
+            rows, {"transform": [{"filter": {"field": "region", "oneOf": ["Europe", "Africa"]}}]})
+        self.assertEqual([r["region"] for r in obj], ["Europe", "Africa"])
+
+    def test_compound_and_or_not_objects(self):
+        rows = [{"a": i, "b": i % 2} for i in range(6)]
+        out = render_lint._apply_filters(rows, {"transform": [{"filter": {
+            "and": [{"field": "a", "gte": 2}, {"not": {"field": "b", "equal": 0}}]}}]})
+        self.assertEqual([r["a"] for r in out], [3, 5])
+
+    def test_range_with_open_bound(self):
+        rows = [{"v": i} for i in range(10)]
+        out = render_lint._apply_filters(
+            rows, {"transform": [{"filter": {"field": "v", "range": [None, 3]}}]})
+        self.assertEqual([r["v"] for r in out], [0, 1, 2, 3])
+
+    def test_valid_predicate(self):
+        rows = [{"v": 1.0}, {"v": None}, {}, {"v": float("nan")}]
+        out = render_lint._apply_filters(
+            rows, {"transform": [{"filter": {"field": "v", "valid": True}}]})
+        self.assertEqual(out, [{"v": 1.0}])
+
+    def test_non_filter_transforms_passthrough(self):
+        rows = [{"a": 1}, {"a": 2}]
+        out = render_lint._apply_filters(rows, {"transform": [
+            {"calculate": "datum.a * 2", "as": "double"},
+            {"filter": "datum.a >= 2"},
+            {"aggregate": [{"op": "sum", "field": "a", "as": "tot"}]},
+        ]})
+        self.assertEqual(out, [{"a": 2}])
+
+    def test_missing_field_does_not_satisfy(self):
+        rows = [{"z": 5}, {}]
+        out = self._filter(rows, "datum.z >= 2")
+        self.assertEqual(out, [{"z": 5}])
+
+    def test_unsupported_expression_raises(self):
+        with self.assertRaises(render_lint._FilterUnsupported):
+            self._filter([{"x": 1}], "someUnknownFn(datum.x)")
+        with self.assertRaises(render_lint._FilterUnsupported):
+            self._filter([{"x": 1}], "datum.x +")  # malformed
+
+    def test_no_arbitrary_code_execution(self):
+        # The evaluator never touches Python builtins/attrs: a python-ish payload is just
+        # an unknown identifier and is rejected, not executed.
+        with self.assertRaises(render_lint._FilterUnsupported):
+            self._filter([{"x": 1}], "__import__('os').system('echo hi')")
+
+
 if __name__ == "__main__":
     unittest.main()

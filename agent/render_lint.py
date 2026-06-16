@@ -36,6 +36,7 @@ Stdlib only.
 """
 
 import json
+import math
 import sys
 
 
@@ -212,10 +213,10 @@ def _coerce_number(v):
     return None
 
 
-def _column_numeric_range(ds, field):
-    """(min, max) over the numeric values of `field`, or None if no numeric values."""
+def _numeric_range(rows, field):
+    """(min, max) over the numeric values of `field` across `rows`, or None."""
     vals = []
-    for r in _rows(ds):
+    for r in rows:
         if isinstance(r, dict) and field in r:
             n = _coerce_number(r[field])
             if n is not None:
@@ -225,14 +226,489 @@ def _column_numeric_range(ds, field):
     return min(vals), max(vals)
 
 
-def _column_value_set(ds, field):
-    """Distinct raw (string-coerced) values of `field` over the rows — for matching a
-    literal annotation coordinate against an ordinal/temporal axis."""
+def _value_set(rows, field):
+    """Distinct raw (string-coerced) values of `field` across `rows`."""
     out = set()
-    for r in _rows(ds):
+    for r in rows:
         if isinstance(r, dict) and field in r and r[field] is not None:
             out.add(str(r[field]))
     return out
+
+
+def _column_numeric_range(ds, field):
+    """(min, max) over the numeric values of `field`, or None if no numeric values."""
+    return _numeric_range(_rows(ds), field)
+
+
+def _column_value_set(ds, field):
+    """Distinct raw (string-coerced) values of `field` over the rows — for matching a
+    literal annotation coordinate against an ordinal/temporal axis."""
+    return _value_set(_rows(ds), field)
+
+
+# ---------------------------------------------------------------------------
+# Vega-Lite `filter` transform simulation.
+#
+# The count/range checks below must reason about what ACTUALLY renders, not the
+# raw dataset. A defiers chart ships ~189 rows but filters to |residual_z| >= 2,
+# plotting ~11; counting raw rows cries wolf. We simulate `filter` transforms on
+# the rows here. Non-filter transform entries (calculate/aggregate/fold/...) are
+# passed through unchanged — only `filter` entries reduce rows.
+#
+# SAFETY: filter EXPRESSION strings are evaluated by a small, explicit tokenizer +
+# recursive-descent parser over a fixed grammar (datum refs, numeric/string
+# literals, comparisons, &&/||/!, parentheses, and abs()). There is NO eval/exec
+# and no attribute/name lookup into Python — an unparseable expression raises
+# _FilterUnsupported and the caller falls back to "filter present, not simulable"
+# (count checks then SKIP, never a false positive).
+# ---------------------------------------------------------------------------
+
+
+class _FilterUnsupported(Exception):
+    """Raised when a filter predicate cannot be fully/safely simulated. The caller
+    treats the visual's effective rows as unknown and skips count-based warnings."""
+
+
+def _transforms(vega_lite):
+    t = vega_lite.get("transform") if isinstance(vega_lite, dict) else None
+    return t if isinstance(t, list) else []
+
+
+def _has_filter_transform(vega_lite):
+    return any(isinstance(t, dict) and "filter" in t for t in _transforms(vega_lite))
+
+
+# --- expression filter: tokenizer + recursive-descent parser ----------------
+
+# Token kinds: NUM, STR, NAME (datum field path tail), FUNC ('abs'), and operators.
+_TWO_CHAR_OPS = (">=", "<=", "==", "===", "!=", "!==", "&&", "||")
+
+
+def _tokenize_expr(expr):
+    toks = []
+    i, n = 0, len(expr)
+    while i < n:
+        c = expr[i]
+        if c.isspace():
+            i += 1
+            continue
+        # three-char ops (===, !==) before two-char before one-char.
+        if expr[i:i + 3] in ("===", "!=="):
+            toks.append(("OP", "==" if expr[i:i + 3] == "===" else "!="))
+            i += 3
+            continue
+        two = expr[i:i + 2]
+        if two in _TWO_CHAR_OPS:
+            mapped = {"&&": "&&", "||": "||", ">=": ">=", "<=": "<=",
+                      "==": "==", "!=": "!="}[two]
+            toks.append(("OP", mapped))
+            i += 2
+            continue
+        if c in "()":
+            toks.append(("LPAREN" if c == "(" else "RPAREN", c))
+            i += 1
+            continue
+        if c in "<>!":
+            toks.append(("OP", c))
+            i += 1
+            continue
+        if c in "+-":
+            # Sign on a numeric literal (e.g. <= -2). Not general arithmetic.
+            toks.append(("SIGN", c))
+            i += 1
+            continue
+        if c in "'\"":
+            j = i + 1
+            buf = []
+            while j < n and expr[j] != c:
+                if expr[j] == "\\" and j + 1 < n:
+                    buf.append(expr[j + 1])
+                    j += 2
+                    continue
+                buf.append(expr[j])
+                j += 1
+            if j >= n:
+                raise _FilterUnsupported("unterminated string literal")
+            toks.append(("STR", "".join(buf)))
+            i = j + 1
+            continue
+        if c.isdigit() or (c == "." and i + 1 < n and expr[i + 1].isdigit()):
+            j = i
+            while j < n and (expr[j].isdigit() or expr[j] in ".eE+-"):
+                # only consume +/- as part of an exponent
+                if expr[j] in "+-" and (j == i or expr[j - 1] not in "eE"):
+                    break
+                j += 1
+            tok = expr[i:j]
+            try:
+                float(tok)
+            except ValueError:
+                raise _FilterUnsupported(f"bad numeric literal {tok!r}")
+            toks.append(("NUM", float(tok)))
+            i = j
+            continue
+        if c.isalpha() or c == "_":
+            j = i
+            while j < n and (expr[j].isalnum() or expr[j] in "_."):
+                j += 1
+            word = expr[i:j]
+            i = j
+            if word == "datum":
+                raise _FilterUnsupported("bare 'datum' without field path")
+            if word.startswith("datum."):
+                field = word[len("datum."):]
+                # nested datum.a.b paths and trailing dots are not supported (rows are flat).
+                if not field or "." in field:
+                    raise _FilterUnsupported(f"unsupported datum path {word!r}")
+                toks.append(("FIELD", field))
+                continue
+            if word == "abs":
+                toks.append(("FUNC", "abs"))
+                continue
+            if word in ("true", "false"):
+                toks.append(("BOOL", word == "true"))
+                continue
+            raise _FilterUnsupported(f"unknown identifier {word!r}")
+        raise _FilterUnsupported(f"unexpected char {c!r}")
+    return toks
+
+
+class _ExprParser:
+    """Recursive-descent parser building a tiny AST of tuples. Grammar (lowest→highest):
+        or   := and ('||' and)*
+        and  := unary ('&&' unary)*
+        unary:= '!' unary | cmp
+        cmp  := term (CMPOP term)?
+        term := NUM | STR | BOOL | FIELD | 'abs' '(' or ')' | '(' or ')'
+    """
+
+    _CMP = (">", ">=", "<", "<=", "==", "!=")
+
+    def __init__(self, toks):
+        self.toks = toks
+        self.pos = 0
+
+    def _peek(self):
+        return self.toks[self.pos] if self.pos < len(self.toks) else (None, None)
+
+    def _next(self):
+        t = self._peek()
+        self.pos += 1
+        return t
+
+    def parse(self):
+        node = self._or()
+        if self.pos != len(self.toks):
+            raise _FilterUnsupported("trailing tokens in expression")
+        return node
+
+    def _or(self):
+        node = self._and()
+        while self._peek() == ("OP", "||"):
+            self._next()
+            node = ("or", node, self._and())
+        return node
+
+    def _and(self):
+        node = self._unary()
+        while self._peek() == ("OP", "&&"):
+            self._next()
+            node = ("and", node, self._unary())
+        return node
+
+    def _unary(self):
+        if self._peek() == ("OP", "!"):
+            self._next()
+            return ("not", self._unary())
+        return self._cmp()
+
+    def _cmp(self):
+        left = self._term()
+        kind, val = self._peek()
+        if kind == "OP" and val in self._CMP:
+            self._next()
+            right = self._term()
+            return ("cmp", val, left, right)
+        return left
+
+    def _term(self):
+        kind, val = self._next()
+        if kind == "SIGN":
+            # Signed numeric literal only (e.g. -2). A sign before anything else is invalid.
+            nk, nv = self._next()
+            if nk != "NUM":
+                raise _FilterUnsupported("sign not applied to a numeric literal")
+            return ("num", -nv if val == "-" else nv)
+        if kind == "NUM":
+            return ("num", val)
+        if kind == "STR":
+            return ("str", val)
+        if kind == "BOOL":
+            return ("bool", val)
+        if kind == "FIELD":
+            return ("field", val)
+        if kind == "FUNC" and val == "abs":
+            if self._next()[0] != "LPAREN":
+                raise _FilterUnsupported("abs without '('")
+            inner = self._or()
+            if self._next()[0] != "RPAREN":
+                raise _FilterUnsupported("abs without ')'")
+            return ("abs", inner)
+        if kind == "LPAREN":
+            inner = self._or()
+            if self._next()[0] != "RPAREN":
+                raise _FilterUnsupported("unbalanced ')'")
+            return inner
+        raise _FilterUnsupported(f"unexpected token {(kind, val)!r}")
+
+
+def _parse_filter_expr(expr):
+    """Parse a Vega-Lite filter expression string into a safe AST, or raise
+    _FilterUnsupported. Parsing happens once per visual (not per row)."""
+    if not isinstance(expr, str) or not expr.strip():
+        raise _FilterUnsupported("empty expression")
+    return _ExprParser(_tokenize_expr(expr)).parse()
+
+
+def _eval_expr(node, row):
+    """Evaluate a parsed expression AST against a single row (dict). Returns a Python
+    bool for boolean nodes, or a (value, is_numeric) pair for value nodes — handled
+    inline by the comparison logic."""
+    tag = node[0]
+    if tag == "or":
+        return _eval_expr(node[1], row) or _eval_expr(node[2], row)
+    if tag == "and":
+        return _eval_expr(node[1], row) and _eval_expr(node[2], row)
+    if tag == "not":
+        return not _eval_expr(node[1], row)
+    if tag == "bool":
+        return node[1]
+    if tag == "cmp":
+        return _eval_cmp(node[1], node[2], node[3], row)
+    # A bare value node used as a boolean (e.g. `datum.flag`): truthiness of the value.
+    val, _ = _eval_value(node, row)
+    return bool(val)
+
+
+def _eval_value(node, row):
+    """Evaluate a value node to (python_value, is_numeric). Missing fields -> (None, False)."""
+    tag = node[0]
+    if tag == "num":
+        return node[1], True
+    if tag == "str":
+        return node[1], False
+    if tag == "bool":
+        return node[1], False
+    if tag == "field":
+        raw = row.get(node[1]) if isinstance(row, dict) else None
+        if raw is None:
+            return None, False
+        num = _coerce_number(raw)
+        if num is not None:
+            return num, True
+        return raw, False
+    if tag == "abs":
+        val, is_num = _eval_value(node[1], row)
+        if val is None or not is_num:
+            return None, False
+        return abs(val), True
+    # A boolean sub-expression used as a value (e.g. inside abs of a comparison) is
+    # not meaningful; treat as unsupported rather than guessing.
+    raise _FilterUnsupported("boolean expression used as a value")
+
+
+def _eval_cmp(op, left_node, right_node, row):
+    lval, lnum = _eval_value(left_node, row)
+    rval, rnum = _eval_value(right_node, row)
+    # Missing/None operand: comparison does not satisfy (except != where unknown!=x is
+    # genuinely true, but to stay conservative we treat any None side as not-satisfied;
+    # a filtered-IN row needs a real value).
+    if lval is None or rval is None:
+        return False
+    if lnum and rnum:
+        a, b = float(lval), float(rval)
+    else:
+        a, b = str(lval), str(rval)
+    if op == ">":
+        return a > b
+    if op == ">=":
+        return a >= b
+    if op == "<":
+        return a < b
+    if op == "<=":
+        return a <= b
+    if op == "==":
+        return a == b
+    if op == "!=":
+        return a != b
+    raise _FilterUnsupported(f"unknown comparison {op!r}")
+
+
+# --- field / compound predicate objects -------------------------------------
+
+def _eval_field_predicate(pred, row):
+    """Evaluate a Vega-Lite predicate OBJECT against a row. Supports field predicates
+    (equal/range/oneOf/lt/lte/gt/gte/valid) and compound and/or/not. Raises
+    _FilterUnsupported for any shape we don't model."""
+    if not isinstance(pred, dict):
+        raise _FilterUnsupported("predicate is not an object")
+
+    if "and" in pred:
+        members = pred["and"]
+        if not isinstance(members, list):
+            raise _FilterUnsupported("'and' is not a list")
+        return all(_eval_predicate(m, row) for m in members)
+    if "or" in pred:
+        members = pred["or"]
+        if not isinstance(members, list):
+            raise _FilterUnsupported("'or' is not a list")
+        return any(_eval_predicate(m, row) for m in members)
+    if "not" in pred:
+        return not _eval_predicate(pred["not"], row)
+
+    field = pred.get("field")
+    if not isinstance(field, str) or not field:
+        raise _FilterUnsupported("field predicate without a 'field'")
+    raw = row.get(field) if isinstance(row, dict) else None
+
+    if "valid" in pred:
+        want = pred["valid"]
+        # `valid` = present, non-null, and (if a float) finite. Non-float scalars and
+        # numeric strings count as valid when present.
+        if isinstance(raw, float):
+            is_valid = math.isfinite(raw)
+        else:
+            is_valid = raw is not None
+        return is_valid if want else not is_valid
+
+    if "equal" in pred:
+        return _scalar_eq(raw, pred["equal"])
+    if "oneOf" in pred:
+        opts = pred["oneOf"]
+        if not isinstance(opts, list):
+            raise _FilterUnsupported("'oneOf' is not a list")
+        return any(_scalar_eq(raw, o) for o in opts)
+    if "range" in pred:
+        rng = pred["range"]
+        if not isinstance(rng, list) or len(rng) != 2:
+            raise _FilterUnsupported("'range' must be a 2-element list")
+        return _in_range(raw, rng[0], rng[1])
+    for key, op in (("lt", "<"), ("lte", "<="), ("gt", ">"), ("gte", ">=")):
+        if key in pred:
+            return _scalar_cmp(raw, op, pred[key])
+
+    raise _FilterUnsupported(f"unsupported field predicate keys {sorted(pred.keys())!r}")
+
+
+def _eval_predicate(pred, row):
+    """Evaluate a predicate that may be an expression string OR a predicate object."""
+    if isinstance(pred, str):
+        return _eval_expr(_parse_filter_expr(pred), row)
+    return _eval_field_predicate(pred, row)
+
+
+def _scalar_eq(raw, target):
+    if raw is None:
+        return False
+    rn, tn = _coerce_number(raw), _coerce_number(target)
+    if rn is not None and tn is not None:
+        return rn == tn
+    return str(raw) == str(target)
+
+
+def _scalar_cmp(raw, op, target):
+    if raw is None:
+        return False
+    rn, tn = _coerce_number(raw), _coerce_number(target)
+    if rn is not None and tn is not None:
+        a, b = rn, tn
+    else:
+        a, b = str(raw), str(target)
+    if op == "<":
+        return a < b
+    if op == "<=":
+        return a <= b
+    if op == ">":
+        return a > b
+    if op == ">=":
+        return a >= b
+    raise _FilterUnsupported(f"unknown op {op!r}")
+
+
+def _in_range(raw, lo, hi):
+    """Inclusive range; a null bound is open on that side."""
+    if raw is None:
+        return False
+    rn = _coerce_number(raw)
+    if rn is not None and (lo is None or _coerce_number(lo) is not None) and \
+            (hi is None or _coerce_number(hi) is not None):
+        if lo is not None and rn < _coerce_number(lo):
+            return False
+        if hi is not None and rn > _coerce_number(hi):
+            return False
+        return True
+    # Non-numeric: string-compare against any provided bound.
+    s = str(raw)
+    if lo is not None and s < str(lo):
+        return False
+    if hi is not None and s > str(hi):
+        return False
+    return True
+
+
+def _apply_filters(rows, vega_lite):
+    """Return the rows that survive every `filter` transform in `vega_lite`. Raises
+    _FilterUnsupported if any filter predicate cannot be fully simulated.
+
+    For expression-string filters, the AST is parsed ONCE up front (failing fast on an
+    unsupported expression) and then evaluated per row."""
+    surviving = rows
+    for t in _transforms(vega_lite):
+        if not isinstance(t, dict) or "filter" not in t:
+            continue  # calculate/aggregate/fold/etc. — pass rows through unchanged.
+        pred = t["filter"]
+        if isinstance(pred, str):
+            ast = _parse_filter_expr(pred)  # raises _FilterUnsupported up front
+            surviving = [r for r in surviving
+                         if isinstance(r, dict) and _eval_expr(ast, r)]
+        else:
+            # Field/compound object: a malformed member raises before we trust a count.
+            for r in surviving:
+                if isinstance(r, dict):
+                    _eval_field_predicate(pred, r)  # probe shape on first applicable row
+                break
+            surviving = [r for r in surviving
+                         if isinstance(r, dict) and _eval_field_predicate(pred, r)]
+    return surviving
+
+
+def _effective_rows(ds, vega_lite):
+    """The rows that ACTUALLY render for this visual, accounting for `filter` transforms.
+
+    Returns (rows, simulable):
+      - No filter transform present -> (full rows, True): behavior unchanged.
+      - All filters simulable        -> (filtered rows, True): count/range against these.
+      - A filter present but NOT fully simulable -> (full rows, False): the caller must
+        SKIP count-based warnings (we cannot prove crowding -> no false positive)."""
+    rows = _rows(ds)
+    if not _has_filter_transform(vega_lite):
+        return rows, True
+    try:
+        return _apply_filters(rows, vega_lite), True
+    except _FilterUnsupported:
+        return rows, False
+
+
+def _effective_value_set(ds, vega_lite, field):
+    """(distinct value set, simulable) for `field` over the effective (filtered) rows."""
+    rows, simulable = _effective_rows(ds, vega_lite)
+    return _value_set(rows, field), simulable
+
+
+def _effective_numeric_range(ds, vega_lite, field):
+    """((min,max) or None, simulable) for `field` over the effective (filtered) rows."""
+    rows, simulable = _effective_rows(ds, vega_lite)
+    return _numeric_range(rows, field), simulable
 
 
 # ---------------------------------------------------------------------------
@@ -244,7 +720,10 @@ def _check_point_label_crowding(bundle, vis, where, findings):
     if not isinstance(vl, dict):
         return
     ds = _dataset_by_id(bundle, vis.get("dataset_id"))
-    n_rows = len(_rows(ds))
+    rows, simulable = _effective_rows(ds, vl)
+    if not simulable:
+        return  # filter present but not simulable — can't prove crowding, skip.
+    n_rows = len(rows)
     if n_rows == 0:
         return
 
@@ -296,7 +775,19 @@ def _check_too_many_series(bundle, vis, where, findings):
         if ch_name == "color" and ctype not in ("nominal", "ordinal", None):
             continue  # quantitative/temporal color = continuous scale, not a legend list
         ds = _dataset_by_id(bundle, vis.get("dataset_id"))
-        distinct = len(_column_value_set(ds, field))
+        values, simulable = _effective_value_set(ds, vl, field)
+        if not simulable:
+            # A filter is present but not fully simulable — we can't prove the legend
+            # crowds, so don't cry wolf. Note it as advisory (matching existing style).
+            findings.append(Finding(
+                "too-many-series", "advisory",
+                f"{ch_name} series field {field!r} sits behind a filter transform this "
+                f"lint can't simulate, so the rendered category count is unknown — "
+                f"skipping the crowding check. Eyeball the legend on verify.",
+                where,
+            ))
+            return
+        distinct = len(values)
         if distinct > MAX_COLOR_SERIES:
             findings.append(Finding(
                 "too-many-series", SEVERITY["too-many-series"],
@@ -331,6 +822,11 @@ def _check_annotation_range(bundle, vis, where, findings):
         return
     x_field = _axis_field(vis, "x")
     y_field = _axis_field(vis, "y")
+    # Validate annotation coordinates against the ACTUALLY-PLOTTED range — i.e. the rows
+    # surviving the visual's `filter` transforms. (If a filter can't be simulated we fall
+    # back to the full rows; an out-of-range annotation is a real authoring error either
+    # way, and the full range is the looser/safer bound.)
+    rows, _ = _effective_rows(ds, vis.get("vega_lite"))
 
     for i, ann in enumerate(annotations):
         if not isinstance(ann, dict):
@@ -339,8 +835,8 @@ def _check_annotation_range(bundle, vis, where, findings):
         loc = f"{where}.annotations[{i}]"
         # point: literal (x, y); threshold/band: a single axis value/start/end.
         if atype == "point":
-            _flag_coord_if_oob(ds, x_field, ann.get("x"), "x", atype, loc, findings)
-            _flag_coord_if_oob(ds, y_field, ann.get("y"), "y", atype, loc, findings)
+            _flag_coord_if_oob(rows, x_field, ann.get("x"), "x", atype, loc, findings)
+            _flag_coord_if_oob(rows, y_field, ann.get("y"), "y", atype, loc, findings)
         elif atype in ("x-threshold", "x-band", "y-threshold", "y-band"):
             axis = atype[0]  # 'x' or 'y'
             field = x_field if axis == "x" else y_field
@@ -349,16 +845,16 @@ def _check_annotation_range(bundle, vis, where, findings):
                 # legitimately sits outside the current data — e.g. an SDG target the
                 # series hasn't reached. Treat it like a band edge: allow up to one data
                 # span of overhang, only flag a line stranded absurdly far off-axis.
-                _flag_coord_if_oob(ds, field, ann.get("value"), axis, atype, loc, findings,
+                _flag_coord_if_oob(rows, field, ann.get("value"), axis, atype, loc, findings,
                                    band_edge="value")
             else:  # band: start/end
-                _flag_coord_if_oob(ds, field, ann.get("start"), axis, atype, loc, findings,
+                _flag_coord_if_oob(rows, field, ann.get("start"), axis, atype, loc, findings,
                                    band_edge="start")
-                _flag_coord_if_oob(ds, field, ann.get("end"), axis, atype, loc, findings,
+                _flag_coord_if_oob(rows, field, ann.get("end"), axis, atype, loc, findings,
                                    band_edge="end")
 
 
-def _flag_coord_if_oob(ds, field, coord, axis, atype, where, findings, band_edge=None):
+def _flag_coord_if_oob(rows, field, coord, axis, atype, where, findings, band_edge=None):
     """Flag a literal annotation coordinate that falls OUTSIDE the plotted range of the
     referenced column. Numeric coords are checked against [min,max]; string coords
     against the set of values present on an ordinal/temporal axis."""
@@ -370,7 +866,7 @@ def _flag_coord_if_oob(ds, field, coord, axis, atype, where, findings, band_edge
     # strictly outside the data range.
     num = _coerce_number(coord)
     if num is not None:
-        rng = _column_numeric_range(ds, field)
+        rng = _numeric_range(rows, field)
         if rng is None:
             return
         lo, hi = rng
@@ -405,7 +901,7 @@ def _flag_coord_if_oob(ds, field, coord, axis, atype, where, findings, band_edge
                 ))
         return
     # Non-numeric (ordinal/temporal) coordinate: must be a value present in the column.
-    values = _column_value_set(ds, field)
+    values = _value_set(rows, field)
     if values and str(coord) not in values:
         sample = sorted(values)[:4]
         findings.append(Finding(
@@ -430,7 +926,10 @@ def _check_scatter_overplot(bundle, vis, where, findings):
     if _is_connected_scatter(vl):
         return  # handled by the crowding check
     ds = _dataset_by_id(bundle, vis.get("dataset_id"))
-    n = len(_rows(ds))
+    rows, simulable = _effective_rows(ds, vl)
+    if not simulable:
+        return  # filter present but not simulable — can't prove overplot, skip.
+    n = len(rows)
     if n > SCATTER_OVERPLOT_ADVISORY:
         findings.append(Finding(
             "scatter-overplot", SEVERITY["scatter-overplot"],
@@ -452,7 +951,10 @@ def _check_bar_categories(bundle, vis, where, findings):
         ch = _channel(enc, axis)
         if ch.get("type") in ("nominal", "ordinal") and isinstance(ch.get("field"), str):
             ds = _dataset_by_id(bundle, vis.get("dataset_id"))
-            n_cat = len(_column_value_set(ds, ch["field"]))
+            values, simulable = _effective_value_set(ds, vl, ch["field"])
+            if not simulable:
+                return  # filter present but not simulable — can't prove crowding, skip.
+            n_cat = len(values)
             if n_cat > 30:
                 findings.append(Finding(
                     "bar-too-many-categories", SEVERITY["bar-too-many-categories"],
