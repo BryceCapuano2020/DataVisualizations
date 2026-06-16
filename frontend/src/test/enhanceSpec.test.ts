@@ -233,6 +233,41 @@ describe('enhanceSpec — area charts get a hover crosshair + tooltip', () => {
   });
 });
 
+// ── Layered specs get default hover tooltips ───────────────────────────────
+
+describe('enhanceSpec — layered/composite marks get a default tooltip', () => {
+  it('adds tooltip:true to leaf data-marks that lack one (dumbbell-style layer)', () => {
+    const spec = {
+      encoding: { x: { field: 'rank', type: 'quantitative' }, y: { field: 'country', type: 'nominal' } },
+      layer: [
+        { mark: { type: 'line', color: '#bbb' }, encoding: { detail: { field: 'country' } } },
+        { mark: { type: 'point', size: 140 }, encoding: { color: { field: 'metric', type: 'nominal' } } },
+      ],
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const layers = enhanced.layer as Record<string, unknown>[];
+    for (const l of layers) {
+      expect((l.mark as Record<string, unknown>).tooltip).toBe(true);
+    }
+  });
+
+  it('does NOT overwrite an agent-authored tooltip on a faceted spec', () => {
+    const spec = {
+      mark: 'bar',
+      encoding: {
+        x: { field: 'band', type: 'nominal' },
+        y: { field: 'val', type: 'quantitative' },
+        column: { field: 'tier', type: 'nominal' },
+        tooltip: [{ field: 'val', type: 'quantitative' }],
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const enc = enhanced.encoding as Record<string, unknown>;
+    // the authored tooltip array survives; no mark.tooltip:true was forced on top
+    expect(Array.isArray(enc.tooltip)).toBe(true);
+  });
+});
+
 // ── Annotation band draws exactly once (no per-row stacking) ───────────────
 
 describe('annotateSpec — x-band draws a single rect, not one per data row', () => {

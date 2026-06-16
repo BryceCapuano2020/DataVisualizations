@@ -839,6 +839,36 @@ function dropRedundantColorLegend(spec: AnyRec): AnyRec {
   return { ...spec, encoding: { ...enc, color: { ...enc.color, legend: null } } };
 }
 
+// Composite (layered/faceted/concat) specs skip the per-mark enhancers, so unless
+// the agent hand-authored a tooltip their marks have NO hover feedback at all (the
+// dumbbell rank chart was inert on hover). Give every leaf data-mark a default
+// `tooltip: true` — Vega-Lite then surfaces that mark's encoded fields (including
+// inherited top-level x/y) on hover. We never overwrite an existing tooltip, and
+// skip purely decorative marks (text/rule).
+const TOOLTIP_MARKS = new Set(['point', 'circle', 'square', 'bar', 'rect', 'area', 'line', 'tick', 'arc']);
+
+function addLayerTooltips(spec: AnyRec): AnyRec {
+  if (!spec || typeof spec !== 'object') return spec;
+  let next = spec;
+  if (spec.mark && spec.encoding) {
+    const mt = markType(spec);
+    const markIsObj = typeof spec.mark === 'object';
+    const hasTooltip =
+      spec.encoding.tooltip !== undefined || (markIsObj && spec.mark.tooltip !== undefined);
+    if (mt && TOOLTIP_MARKS.has(mt) && !hasTooltip) {
+      const markObj = markIsObj ? { ...spec.mark } : { type: spec.mark };
+      markObj.tooltip = true;
+      next = { ...spec, mark: markObj };
+    }
+  }
+  for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
+    const arr = (next as AnyRec)[key];
+    if (Array.isArray(arr)) next = { ...next, [key]: arr.map(addLayerTooltips) };
+  }
+  if ((next as AnyRec).spec) next = { ...next, spec: addLayerTooltips((next as AnyRec).spec) };
+  return next;
+}
+
 // Tooltips show a field's `title` if set, else its raw name — so a title-less
 // snake_case column renders as an ugly "MEAN_LIFE_EXPECTANCY" key (and, with no
 // spaces to wrap on, gets clipped). Humanize any tooltip field that lacks a title.
@@ -889,8 +919,9 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
   const responsive = tidyAxesInView(makeResponsive(spec as AnyRec), rows);
 
   // Composite (faceted/concat/repeat) views skip the per-mark enhancers, but a
-  // redundant color legend on them is the most common clip — drop it here.
-  if (!isSimpleView(responsive)) return dropRedundantColorLegend(responsive);
+  // redundant color legend on them is the most common clip — drop it here, and
+  // give their otherwise-inert marks a default hover tooltip.
+  if (!isSimpleView(responsive)) return addLayerTooltips(dropRedundantColorLegend(responsive));
 
   const mt = markType(responsive);
   const enc: AnyRec = (responsive as AnyRec).encoding ?? {};
