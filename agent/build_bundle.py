@@ -910,7 +910,11 @@ class BundleBuilder:
                 f"joint fit, not any one coefficient."
             )
 
-        # Actual-vs-predicted scatter with a 45-degree reference rule (layered).
+        # Actual-vs-predicted scatter with a 45-degree reference line (layered). The
+        # reference is a LINE mark over (predicted, predicted): plotting y=x against the
+        # same x sweep draws the diagonal an exactly-explained entity would sit on; points
+        # off it are the defiers. (A `rule` mark cannot draw a diagonal — it only does
+        # horizontal/vertical reference lines — so this must be a line.)
         point_layer = {
             "mark": {"type": "circle", "opacity": 0.75, "size": 70},
             "encoding": {
@@ -926,8 +930,9 @@ class BundleBuilder:
                 ],
             },
         }
-        rule_layer = {
-            "mark": {"type": "rule", "color": "#888", "strokeDash": [4, 4]},
+        ref_layer = {
+            "mark": {"type": "line", "color": "#888", "strokeDash": [4, 4],
+                     "opacity": 0.7, "point": False, "tooltip": False},
             "encoding": {
                 "x": {"field": "predicted", "type": "quantitative"},
                 "y": {"field": "predicted", "type": "quantitative"},
@@ -935,7 +940,7 @@ class BundleBuilder:
         }
         spec = {
             "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
-            "layer": [rule_layer, point_layer],
+            "layer": [ref_layer, point_layer],
         }
         vid = self.add_visual(
             new_id, caption, spec, visual_id=visual_id,
