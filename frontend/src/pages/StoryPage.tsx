@@ -9,6 +9,24 @@ import { RelatedArticles } from '../components/RelatedArticles';
 import { FindingReveal } from '../components/FindingReveal';
 import exampleStory from '../data/example-story.json';
 
+/** Residual columns that mark a "defiers" (residuals-as-subject) dataset. */
+const DEFIER_COLUMNS = ['predicted', 'residual', 'residual_z'];
+
+/**
+ * A story is "structure-first" (typology or defiers) — not a belief-flip — when
+ * any dataset either declares a `cluster` label column, or declares all of the
+ * residual columns (`predicted`, `residual`, `residual_z`). These shapes ADD
+ * texture to a flat prior rather than overturning a wrong belief, so the
+ * FindingReveal should not strike the expectation.
+ */
+export function isStructureFirstStory(story: Story): boolean {
+  return story.datasets.some(d => {
+    const names = new Set(d.columns.map(c => c.name));
+    if (names.has('cluster')) return true;
+    return DEFIER_COLUMNS.every(c => names.has(c));
+  });
+}
+
 export const StoryPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const [story, setStory] = useState<Story | null>(null);
@@ -53,6 +71,7 @@ export const StoryPage: React.FC = () => {
   }
 
   const datasetMap = Object.fromEntries(story.datasets.map(d => [d.id, d]));
+  const structureFirst = isStructureFirstStory(story);
 
   return (
     <article className="mx-auto max-w-3xl px-4 py-12 sm:px-6 sm:py-16">
@@ -68,7 +87,11 @@ export const StoryPage: React.FC = () => {
         </div>
       )}
       <StoryHeader story={story} />
-      <FindingReveal finding={story.finding} expectation={story.expectation} />
+      <FindingReveal
+        finding={story.finding}
+        expectation={story.expectation}
+        variant={structureFirst ? 'structure' : 'flip'}
+      />
       {story.visuals.map(visual => {
         const dataset = datasetMap[visual.dataset_id];
         if (!dataset) return null;

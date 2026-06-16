@@ -49,13 +49,45 @@ export type VisualAnnotation =
   | { type: 'x-band'; start: number | string; end: number | string; label?: string }
   | { type: 'y-band'; start: number | string; end: number | string; label?: string };
 
+/** One predictor row in a multivariate regression `model` badge. */
+export interface ModelPredictor {
+  name: string;
+  /** Standardized regression coefficient (z-scored predictor & outcome). */
+  beta_std: number;
+  /** Functional form applied to the raw column before fitting. */
+  transform: 'raw' | 'log';
+  /** Partial correlation with the outcome, controlling for the other predictors. */
+  partial_r?: number;
+  /** Variance inflation factor (collinearity diagnostic); null when undefined. */
+  vif?: number | null;
+}
+
+/**
+ * A multi-predictor OLS fit — the multivariate analogue of a single `pearson_r`.
+ * Mirrors what catalog/derive.py::multi_regress emits and the integrity gate
+ * recomputes. Descriptive only: a model fit, not proof of cause.
+ */
+export interface RegressionModel {
+  outcome: string;
+  predictors: ModelPredictor[];
+  r2: number;
+  adj_r2?: number;
+  n: number;
+  /** True when the rows pool a multi-year panel (n double-counts entities). */
+  pooled?: boolean;
+}
+
 /**
  * Honest "curiosity, not causation" statistics for a relationship chart. Part of
- * the editorial voice — surfaced as a deliberate badge near the caption.
+ * the editorial voice — surfaced as a deliberate badge near the caption. A
+ * `correlation` carries a single bivariate `pearson_r`; a `regression` carries a
+ * multi-predictor `model`. Both are descriptive, never causal.
  */
 export interface VisualStats {
-  relationship: 'correlation';
+  relationship: 'correlation' | 'regression';
   pearson_r?: number;
+  /** Multivariate OLS fit, present for `relationship === 'regression'`. */
+  model?: RegressionModel;
   n?: number;
   ci_low?: number;
   ci_high?: number;

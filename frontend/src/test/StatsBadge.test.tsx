@@ -1,0 +1,77 @@
+/**
+ * Tests for StatsBadge — verifies that:
+ *  1. A correlation badge renders r and n.
+ *  2. A regression `model` badge renders R²/n/predictors and a VIF collinearity flag.
+ *  3. A regression badge survives a missing field without crashing.
+ */
+
+import { describe, it, expect } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import { StatsBadge } from '../components/StatsBadge';
+import type { VisualStats } from '../types/story';
+
+describe('StatsBadge', () => {
+  it('renders a correlation badge with r and n', () => {
+    const stats: VisualStats = { relationship: 'correlation', pearson_r: 0.62, n: 40 };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText('Correlation')).toBeInTheDocument();
+    // r = 0.62 (the value lives in a nested span)
+    expect(screen.getByText('0.62')).toBeInTheDocument();
+    expect(screen.getByText('40')).toBeInTheDocument();
+    expect(
+      screen.getByText(/association, not proof of cause/i),
+    ).toBeInTheDocument();
+  });
+
+  it('renders a regression model badge with R², n, predictors and a VIF flag', () => {
+    const stats: VisualStats = {
+      relationship: 'regression',
+      model: {
+        outcome: 'life_expectancy',
+        r2: 0.71,
+        adj_r2: 0.68,
+        n: 120,
+        predictors: [
+          { name: 'gdp_per_capita', beta_std: 0.42, transform: 'log', partial_r: 0.55, vif: 1.8 },
+          { name: 'health_spend', beta_std: -0.18, transform: 'raw', vif: 6.4 },
+        ],
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+
+    expect(screen.getByText('Multivariate model')).toBeInTheDocument();
+    expect(screen.getByText('0.71')).toBeInTheDocument(); // R²
+    expect(screen.getByText('0.68')).toBeInTheDocument(); // adj R²
+    expect(screen.getByText('120')).toBeInTheDocument(); // n
+    expect(screen.getByText('gdp_per_capita')).toBeInTheDocument();
+    expect(screen.getByText('health_spend')).toBeInTheDocument();
+    expect(screen.getByText('+0.42')).toBeInTheDocument();
+    expect(screen.getByText('−0.18')).toBeInTheDocument();
+
+    // Collinearity flag only on the high-VIF predictor. The text node is split
+    // by the {fmt(vif)} interpolation, so match the SPAN by its own textContent.
+    const spanText = (substr: string) => (_c: string, el: Element | null) =>
+      el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
+    expect(screen.getByText(spanText('collinear (VIF 6.4)'))).toBeInTheDocument();
+    expect(screen.queryByText(spanText('collinear (VIF 1.8)'))).not.toBeInTheDocument();
+
+    // Honesty reminder adapted for a model fit.
+    expect(screen.getByText(/a model fit, not proof of cause/i)).toBeInTheDocument();
+  });
+
+  it('renders a regression badge without crashing when predictors are missing fields', () => {
+    const stats = {
+      relationship: 'regression',
+      model: {
+        outcome: 'y',
+        r2: 0.5,
+        n: 10,
+        // predictor missing beta_std / vif on purpose
+        predictors: [{ name: 'x', transform: 'raw' }],
+      },
+    } as unknown as VisualStats;
+    expect(() => render(<StatsBadge stats={stats} />)).not.toThrow();
+    expect(screen.getByText('Multivariate model')).toBeInTheDocument();
+    expect(screen.getByText('x')).toBeInTheDocument();
+  });
+});

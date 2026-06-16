@@ -1,22 +1,132 @@
 import React from 'react';
-import type { VisualStats } from '../types/story';
+import type { VisualStats, RegressionModel } from '../types/story';
 
 interface StatsBadgeProps {
   stats: VisualStats;
 }
 
 function fmt(n: number): string {
-  // Keep a clean two-decimal correlation read, trimming a trailing zero pair.
+  // Keep a clean two-decimal read, trimming a trailing zero pair.
   const s = n.toFixed(2);
   return s.replace(/\.00$/, '');
 }
 
+/** Signed standardized beta, e.g. "+0.42" / "-0.18". */
+function fmtBeta(n: number): string {
+  const s = Math.abs(n).toFixed(2);
+  return `${n < 0 ? '−' : '+'}${s}`;
+}
+
+const VIF_COLLINEAR = 5;
+
+/**
+ * Multivariate regression badge — the multi-predictor analogue of the
+ * correlation read. Shows R² (and adj R² if present), n, and each predictor's
+ * standardized beta, flagging collinear predictors (VIF ≥ 5) so the read stays
+ * honest. Descriptive only: a model fit, not proof of cause.
+ */
+const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> = ({
+  stats,
+  model,
+}) => {
+  const hasR2 = typeof model.r2 === 'number';
+  const hasAdjR2 = typeof model.adj_r2 === 'number';
+  const n = typeof model.n === 'number' ? model.n : stats.n;
+  const hasN = typeof n === 'number';
+  const predictors = Array.isArray(model.predictors) ? model.predictors : [];
+
+  return (
+    <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
+          <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
+          Multivariate model
+        </span>
+        {hasR2 && (
+          <span className="font-serif text-[15px] text-ink">
+            R²&nbsp;=&nbsp;
+            <span className="font-semibold tabular-nums">{fmt(model.r2)}</span>
+          </span>
+        )}
+        {hasAdjR2 && (
+          <span className="font-serif text-[15px] text-ink-light">
+            adj&nbsp;R²&nbsp;=&nbsp;
+            <span className="tabular-nums">{fmt(model.adj_r2 as number)}</span>
+          </span>
+        )}
+        {hasN && (
+          <span className="font-serif text-[15px] text-ink-light">
+            n&nbsp;=&nbsp;<span className="tabular-nums">{n}</span>
+          </span>
+        )}
+        {model.pooled && (
+          <span className="text-[12px] text-ink-muted">pooled panel</span>
+        )}
+      </div>
+      {typeof model.outcome === 'string' && model.outcome && (
+        <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-muted">
+          <span className="font-semibold text-ink-light">Outcome:</span> {model.outcome}
+        </p>
+      )}
+      {predictors.length > 0 && (
+        <ul className="mt-1.5 space-y-1">
+          {predictors.map((p, i) => {
+            const beta = typeof p.beta_std === 'number' ? p.beta_std : null;
+            const collinear = typeof p.vif === 'number' && p.vif >= VIF_COLLINEAR;
+            return (
+              <li
+                key={p.name ?? i}
+                className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink-light"
+              >
+                <span className="text-ink">{p.name}</span>
+                {p.transform === 'log' && (
+                  <span className="text-[11px] text-ink-muted">(log)</span>
+                )}
+                {beta !== null && (
+                  <span className="font-serif tabular-nums text-ink">
+                    β&nbsp;=&nbsp;<span className="font-semibold">{fmtBeta(beta)}</span>
+                  </span>
+                )}
+                {typeof p.partial_r === 'number' && (
+                  <span className="text-[12px] text-ink-muted">
+                    partial&nbsp;r&nbsp;<span className="tabular-nums">{fmt(p.partial_r)}</span>
+                  </span>
+                )}
+                {collinear && (
+                  <span className="text-[11.5px] italic text-ink-muted">
+                    collinear (VIF {(p.vif as number).toFixed(1)})
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {stats.robustness && (
+        <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">
+          <span className="font-semibold text-ink-light">Robustness:</span> {stats.robustness}
+        </p>
+      )}
+      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
+        A model fit, not proof of cause — these predictors track the outcome together, but the
+        fit does not establish that any one of them drives it.
+      </p>
+    </div>
+  );
+};
+
 /**
  * "Curiosity, not causation" — a deliberate editorial badge for a relationship
- * chart. Surfaces the correlation, sample size, optional 95% CI, a robustness
- * note, and an honest reminder that this is an association, not a cause.
+ * chart. A `correlation` surfaces Pearson r, n, optional 95% CI, and a
+ * robustness note; a `regression` surfaces a multivariate model badge. Both
+ * carry an honest reminder that this is an association, not a cause.
  */
 export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
+  if (stats.relationship === 'regression' || stats.model) {
+    if (!stats.model) return null;
+    return <RegressionBadge stats={stats} model={stats.model} />;
+  }
+
   const hasR = typeof stats.pearson_r === 'number';
   const hasN = typeof stats.n === 'number';
   const hasCi = typeof stats.ci_low === 'number' && typeof stats.ci_high === 'number';
