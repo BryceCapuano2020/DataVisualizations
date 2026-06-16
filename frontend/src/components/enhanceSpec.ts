@@ -745,6 +745,60 @@ function enhanceScatter(spec: AnyRec): AnyRec {
   return { ...rest, layer: layers };
 }
 
+// STRIP / BEESWARM: a point chart with ONE categorical axis and one quantitative
+// axis — "every entity is a dot" along the value axis, grouped by category. The
+// give-away of a distribution view, but raw points pile onto the category line.
+// We add the canonical Vega-Lite gaussian-jitter (Box–Muller in a calculate) and
+// spread the dots along the categorical band via x/yOffset, so the shape of the
+// distribution emerges. Distinct from a metric-space scatter (both axes quant).
+function isStripPlot(spec: AnyRec): boolean {
+  const enc: AnyRec = spec.encoding ?? {};
+  const xCat = enc.x?.type === 'nominal' || enc.x?.type === 'ordinal';
+  const yCat = enc.y?.type === 'nominal' || enc.y?.type === 'ordinal';
+  const xQ = enc.x?.type === 'quantitative';
+  const yQ = enc.y?.type === 'quantitative';
+  return (xCat && yQ) || (yCat && xQ);
+}
+
+function enhanceStrip(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const markBase = typeof spec.mark === 'object' ? spec.mark : {};
+  const markName = typeof spec.mark === 'string' ? spec.mark : (spec.mark?.type ?? 'circle');
+  const tooltip = enc.tooltip ?? defaultTooltip(enc);
+  const color = enc.color?.field ? undefined : seriesColor(spec, palette().accent);
+
+  // Jitter ALONG the categorical band (offset on the categorical channel).
+  const catIsX = enc.x?.type === 'nominal' || enc.x?.type === 'ordinal';
+  const offsetChannel = catIsX ? 'xOffset' : 'yOffset';
+  const jitter = { calculate: 'sqrt(-2*log(random()))*cos(2*PI*random())', as: '__jitter' };
+  const transform = [...(Array.isArray(spec.transform) ? spec.transform : []), jitter];
+
+  // Like a box plot, a strip shows spread — drop the forced zero baseline on the
+  // value (quantitative) axis so the clusters fill the space.
+  const valueCh = catIsX ? 'y' : 'x';
+  const encoding: AnyRec = { ...enc, [offsetChannel]: { field: '__jitter', type: 'quantitative' }, tooltip };
+  if (enc[valueCh] && enc[valueCh].scale === undefined) {
+    encoding[valueCh] = { ...enc[valueCh], scale: { zero: false } };
+  }
+
+  const { mark: _m, encoding: _e, transform: _t, ...rest } = spec;
+  return {
+    ...rest,
+    transform,
+    mark: {
+      ...markBase,
+      type: markName === 'point' || markName === 'square' ? markName : 'circle',
+      filled: true,
+      size: enc.size ? undefined : 55,
+      opacity: 0.7,
+      stroke: cssBackground(),
+      strokeWidth: 0.4,
+      ...(color ? { color } : {}),
+    },
+    encoding,
+  };
+}
+
 // BOX PLOT (mark:"boxplot"): a native Vega-Lite composite mark that computes the
 // quartiles from raw rows — the platform's first true DISTRIBUTION view ("the mean
 // is a lie"). We only theme its sub-marks for the dark scheme: a soft accent box,
@@ -1020,7 +1074,9 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
     return makeResponsive(series ? enhanceMultiSeriesBar(responsive) : enhanceBar(responsive));
   }
   if (mt === 'point' || mt === 'circle' || mt === 'square') {
-    return makeResponsive(enhanceScatter(responsive));
+    // One categorical + one quantitative axis ⇒ a strip/beeswarm distribution;
+    // both quantitative ⇒ an ordinary metric-space scatter.
+    return makeResponsive(isStripPlot(responsive) ? enhanceStrip(responsive) : enhanceScatter(responsive));
   }
   if (mt === 'boxplot') {
     return makeResponsive(enhanceBoxplot(responsive));

@@ -326,6 +326,40 @@ describe('annotateSpec — x-band draws a single rect, not one per data row', ()
   });
 });
 
+// ── Strip / beeswarm gets jitter ───────────────────────────────────────────
+
+describe('enhanceSpec — strip/beeswarm (point + one categorical axis)', () => {
+  it('adds gaussian jitter via xOffset and drops the zero baseline', () => {
+    const spec = {
+      mark: 'circle',
+      encoding: {
+        x: { field: 'region', type: 'nominal' },
+        y: { field: 'value', type: 'quantitative' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    // jitter transform present
+    expect(JSON.stringify(enhanced.transform)).toContain('__jitter');
+    const enc = enhanced.encoding as Record<string, Record<string, unknown>>;
+    // offset along the categorical (x) band
+    expect((enc.xOffset as Record<string, unknown>).field).toBe('__jitter');
+    expect((enc.y.scale as Record<string, unknown>).zero).toBe(false);
+  });
+
+  it('leaves a both-quantitative scatter alone (still a regression scatter, no jitter)', () => {
+    const spec = {
+      mark: 'circle',
+      encoding: {
+        x: { field: 'gdp', type: 'quantitative' },
+        y: { field: 'life', type: 'quantitative' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    expect(JSON.stringify(enhanced)).not.toContain('__jitter');
+    expect(Array.isArray(enhanced.layer)).toBe(true); // scatter path (point + regression layers)
+  });
+});
+
 // ── Box plot is themed + drops the zero baseline ───────────────────────────
 
 describe('enhanceSpec — box plot (distribution view)', () => {
