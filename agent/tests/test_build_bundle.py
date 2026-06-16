@@ -199,6 +199,124 @@ class TestBuildStructure(unittest.TestCase):
 
 
 @unittest.skipUnless(_HAS_DATA, "catalog data not materialised")
+class TestScaffoldingParentTrimming(unittest.TestCase):
+    """The 2-MiB-cap fix: scaffolding parents default-trim to the story year; a parent
+    pre-added full is preserved; a real year conflict is surfaced loudly."""
+
+    def _rows(self, b, ds_id):
+        return len(b._dataset(ds_id)["rows"])
+
+    def test_year_conflict_guard_raises_on_conflicting_years(self):
+        """Two NON-None years for the same id is a real conflict -> ValueError (closes the
+        old silent-overwrite where the second add was ignored)."""
+        b = BundleBuilder("s", "t", "d", topic_tags=["x"])
+        b.add_catalog_dataset(_ID_A, year=2017)
+        with self.assertRaises(ValueError) as cm:
+            b.add_catalog_dataset(_ID_A, year=2018)
+        msg = str(cm.exception)
+        self.assertIn("2017", msg)
+        self.assertIn("2018", msg)
+        self.assertIn("pre-add", msg)
+        # The first add is untouched (single year), not overwritten.
+        self.assertEqual(self._rows(b, _ID_A),
+                         len([r for r in build_bundle._read_catalog_csv(_ID_A)[1]
+                              if r.get("year") == "2017"]))
+
+    def test_same_year_readd_is_idempotent_noop(self):
+        b = BundleBuilder("s", "t", "d", topic_tags=["x"])
+        b.add_catalog_dataset(_ID_A, year=2018)
+        n = self._rows(b, _ID_A)
+        b.add_catalog_dataset(_ID_A, year=2018)  # no-op
+        self.assertEqual(sum(1 for d in b._datasets if d["id"] == _ID_A), 1)
+        self.assertEqual(self._rows(b, _ID_A), n)
+
+    def test_preadded_full_parent_is_preserved_when_helper_requests_a_year(self):
+        """An agent who pre-adds a parent FULL (year=None) for a trend beat keeps the full
+        panel even though the helper later requests a single year (full covers that year)."""
+        b = BundleBuilder("s", "t", "d", topic_tags=["x"])
+        b.add_catalog_dataset(_ID_B)                  # FULL panel, pre-added
+        full_rows = self._rows(b, _ID_B)
+        b.add_derived_join(_ID_A, _ID_B, year=_YEAR)  # helper requests _ID_B for one year
+        # The pre-added full panel is preserved (NOT trimmed) — superset wins, no conflict.
+        self.assertEqual(self._rows(b, _ID_B), full_rows)
+        self.assertGreater(full_rows,
+                           len([r for r in build_bundle._read_catalog_csv(_ID_B)[1]
+                                if r.get("year") == str(_YEAR)]))
+
+    def test_explicit_year_preserved_over_later_full_request(self):
+        """Existing add is year=Y; a later year=None (full) request keeps the year=Y add."""
+        b = BundleBuilder("s", "t", "d", topic_tags=["x"])
+        b.add_catalog_dataset(_ID_A, year=_YEAR)
+        n = self._rows(b, _ID_A)
+        b.add_catalog_dataset(_ID_A)  # full request -> kept as the earlier single-year add
+        self.assertEqual(self._rows(b, _ID_A), n)
+
+    def test_helper_default_trims_scaffolding_parent_to_story_year(self):
+        """add_derived_join trims its auto-added parents to the story year by default, so a
+        scaffolding parent ships only that year's rows (small bundle)."""
+        b, ds = _build_real()  # add_derived_join(_ID_A, _ID_B, year=_YEAR)
+        year_rows_a = len([r for r in build_bundle._read_catalog_csv(_ID_A)[1]
+                           if r.get("year") == str(_YEAR)])
+        year_rows_b = len([r for r in build_bundle._read_catalog_csv(_ID_B)[1]
+                           if r.get("year") == str(_YEAR)])
+        self.assertEqual(self._rows(b, _ID_A), year_rows_a)
+        self.assertEqual(self._rows(b, _ID_B), year_rows_b)
+        # And the trimmed parents are STRICTLY smaller than their full panels.
+        self.assertLess(year_rows_a, len(build_bundle._read_catalog_csv(_ID_A)[1]))
+
+    def test_trimmed_parent_keeps_blank_key_cell_verbatim(self):
+        """A blank m49 cell is shipped as "" (not None), so it round-trips to the catalog's
+        own blank cell for the integrity row-provenance key."""
+        b = BundleBuilder("s", "t", "d", topic_tags=["x"])
+        b.add_catalog_dataset(_ID_A, year=_YEAR)
+        ds = b._dataset(_ID_A)
+        if "m49" not in {c["name"] for c in ds["columns"]}:
+            self.skipTest("dataset has no m49 column")
+        for row in ds["rows"]:
+            self.assertNotEqual(row.get("m49"), None,
+                                "blank key cell must ship as '' not None")
+
+
+@unittest.skipUnless(_HAS_DATA, "catalog data not materialised")
+class TestBuildSizeGuard(unittest.TestCase):
+    """build() fails just under the server's 2 MiB cap with an actionable message naming
+    the largest datasets, instead of letting the agent hit a mystery HTTP 413."""
+
+    def test_oversized_bundle_raises_with_helpful_message(self):
+        b, _ = _build_real()
+        # Monkeypatch the soft limit DOWN so we trip the guard on a normal small bundle
+        # rather than constructing a real 2 MiB payload.
+        orig = build_bundle._SOFT_BUNDLE_BYTES
+        build_bundle._SOFT_BUNDLE_BYTES = 64
+        try:
+            with self.assertRaises(ValueError) as cm:
+                b.build()
+        finally:
+            build_bundle._SOFT_BUNDLE_BYTES = orig
+        msg = str(cm.exception)
+        self.assertIn("MiB", msg)
+        self.assertIn("POST cap", msg)
+        self.assertIn("year=", msg)
+        # Names a real shipped dataset id as one of the largest.
+        shipped_ids = {d["id"] for d in b._datasets}
+        self.assertTrue(any(repr(i) in msg for i in shipped_ids),
+                        "message should name a largest dataset by id")
+
+    def test_normal_bundle_under_limit_builds(self):
+        b, _ = _build_real()
+        bundle = b.build()  # must NOT raise
+        size = len(build_bundle._compact_bytes(bundle))
+        self.assertLessEqual(size, build_bundle._SOFT_BUNDLE_BYTES)
+
+    def test_largest_datasets_orders_by_bytes(self):
+        b, _ = _build_real()
+        ranked = build_bundle._largest_datasets(b._datasets, top=2)
+        self.assertLessEqual(len(ranked), 2)
+        if len(ranked) == 2:
+            self.assertGreaterEqual(ranked[0][2], ranked[1][2])  # bytes descending
+
+
+@unittest.skipUnless(_HAS_DATA, "catalog data not materialised")
 class TestEndToEndAgainstRealValidators(unittest.TestCase):
     """The invariant: a builder bundle passes the REAL gates on the first try."""
 

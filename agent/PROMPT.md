@@ -509,6 +509,17 @@ the first try. Read the module docstring for the API
 (`python3 -c "import agent.build_bundle; print(agent.build_bundle.__doc__)"`); `add_visual(...)`
 is the escape hatch for any mark without a helper.
 
+**Stay under the 2 MiB POST cap.** The API rejects a request body over 2 MiB (HTTP 413), and
+a full catalog panel is ~200 entities × 50+ years. The builder handles this for you: the
+helpers (`add_derived_join` / `add_regression` / `add_residual_plot` / `add_typology`) DEFAULT
+to trimming their scaffolding parent datasets to your story's single year, so a normal
+multi-predictor cross-section stays small. Passing `year=` (or `year="auto"`) to the helpers is
+the norm. You only pre-add a parent FULL — `add_catalog_dataset(id)` with no year, BEFORE the
+helper — when you plot that parent as a **multi-year TREND beat** (the full panel is kept; the
+helper's later single-year request does not trim it). If you still exceed the cap, `build()`
+and `submit.py` (including `--dry-run`) now fail early with a clear message naming the three
+largest datasets and the single-year fix — no more mystery 413.
+
 **Core fields**
 - `slug`: lowercase, hyphen-separated, URL-safe, new.
 - `title`: evocative but precise; the surprise can live here.
@@ -864,6 +875,10 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 - [ ] Every dataset has `source_url`, `publisher`, `license`, `retrieved_at`.
 - [ ] Any `derived_from` lists only ids that exist in this story (not itself) with a
       `methodology_note` describing the join and match count.
+- [ ] The bundle is **under the 2 MiB POST cap**: helpers were called with `year=` so
+      scaffolding parents are trimmed to the story year; a parent is pre-added full (no year)
+      ONLY where a multi-year trend beat plots it. `submit.py --dry-run` did not trip the size
+      gate.
 - [ ] The bundle is an ordered **narrative arc** of **at least 5 visuals** (aim 5–7) on ONE
       throughline; array order is reading order; no two adjacent beats show the same metric the
       same way; at least one beat closes on a normalized/per-capita consequence.

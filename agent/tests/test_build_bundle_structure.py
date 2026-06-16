@@ -205,6 +205,11 @@ def test_combined_bundle_passes_submit_dry_run_strict(tmp_path):
                       topic_tags=["health", "economy"])
     b.set_expectation("We expected the joint model to explain most countries and the "
                       "population to form no clean groups.")
+    # gdp-per-capita is a parent of BOTH the residual plot and the typology, whose auto
+    # years differ. Pre-add it FULL so add_catalog_dataset's year precedence keeps one full
+    # panel (a superset covering both years) instead of two helpers fighting to trim the
+    # same id to different single years (which the conflict guard would reject).
+    b.add_catalog_dataset("gdp-per-capita")
     b.add_residual_plot(_OUTCOME, _PREDS, year="auto")
     b.add_typology(_FEATURES, year="auto")
     bundle = b.build()

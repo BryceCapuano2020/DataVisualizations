@@ -89,6 +89,14 @@ _CATALOG_DIR = os.path.join(_REPO_ROOT, "catalog")
 _DATA_DIR = os.path.join(_CATALOG_DIR, "data")
 _MANIFEST = os.path.join(_CATALOG_DIR, "manifest.json")
 
+# The API server rejects a POST body over 2 MiB (internal/api/api.go:151,
+# http.MaxBytesReader(... 2<<20)). build() fails a touch BELOW that so the agent
+# gets a friendly, actionable message naming the largest datasets instead of a
+# mystery HTTP 413 at submit time. _SOFT leaves headroom for the few bytes of
+# JSON framing submit.py adds (it serializes with default separators, not compact).
+_MAX_BUNDLE_BYTES = 2 << 20                       # the hard server cap (2 MiB)
+_SOFT_BUNDLE_BYTES = int(1.9 * (1 << 20))         # builder fails here, just under the cap
+
 # Key columns shared with the catalog CSVs (strings, never coerced — they must match
 # the catalog cell-for-cell so row-provenance keys line up). Everything else is a value.
 _KEY_COLS = ("iso3", "m49", "fips", "year")
@@ -199,6 +207,16 @@ def _typed_cell(value, col_type):
     return value
 
 
+def _key_cell(value):
+    """Ship a join-key cell (iso3/m49/fips/year) VERBATIM as a string. Unlike _typed_cell,
+    an empty cell stays "" (not None) so the integrity row-provenance key — built as
+    str(cell).strip() over both the shipped row and the catalog CSV — matches the catalog's
+    own blank cell rather than becoming the literal "None"."""
+    if value is None:
+        return ""
+    return value
+
+
 # ---------------------------------------------------------------------------
 # Small helpers.
 # ---------------------------------------------------------------------------
@@ -222,6 +240,50 @@ def _round_or_none(v, places=6):
     if v is None:
         return None
     return round(float(v), places)
+
+
+def _compact_bytes(obj):
+    """Serialize `obj` the way the size guard measures it: compact JSON, UTF-8 bytes.
+    This is the smallest a json.dumps of the bundle can be, so the guard is conservative
+    (the server's own decode of submit.py's slightly-larger framing fails at the same cap)."""
+    return json.dumps(obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def _largest_datasets(datasets, top=3):
+    """Return up to `top` (id, row_count, approx_bytes) tuples, biggest by bytes first.
+
+    approx_bytes is the compact-JSON size of that dataset object alone — the per-dataset
+    contribution to the POST body — so the over-cap message can name the real culprits."""
+    sized = []
+    for ds in datasets:
+        if not isinstance(ds, dict):
+            continue
+        rows = ds.get("rows")
+        n = len(rows) if isinstance(rows, list) else 0
+        sized.append((ds.get("id"), n, len(_compact_bytes(ds))))
+    sized.sort(key=lambda t: t[2], reverse=True)
+    return sized[:top]
+
+
+def _oversize_message(total_bytes, datasets):
+    """Friendly, actionable over-cap message: the size, the cap, the three largest
+    datasets, and the fix. Shared in spirit with submit.py's 413 guidance."""
+    mib = total_bytes / (1 << 20)
+    lines = [
+        f"bundle is {mib:.2f} MiB serialized — over the {_MAX_BUNDLE_BYTES / (1 << 20):.0f} MiB "
+        "API POST cap (the server returns HTTP 413).",
+        "Largest datasets (by serialized bytes):",
+    ]
+    for ds_id, n, b in _largest_datasets(datasets):
+        lines.append(f"    - {ds_id!r}: {n} rows, ~{b / (1 << 20):.2f} MiB")
+    lines.append(
+        "Fix: ship a single-year cross-section. Pass year= to the helper "
+        "(add_derived_join / add_regression / add_residual_plot / add_typology), or "
+        "add_catalog_dataset(id, year=YYYY). The helpers DEFAULT to trimming scaffolding "
+        "parents to your story year; pre-add a parent full (no year) ONLY for a multi-year "
+        "trend beat."
+    )
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------------------
@@ -249,6 +311,7 @@ class BundleBuilder:
         self.published_at = None
         self._datasets = []          # list[dict] (story datasets)
         self._dataset_ids = set()
+        self._dataset_years = {}     # ds_id -> the year it was added with (None == full panel)
         self._visuals = []
         self._articles = []
         self._robustness = {}        # dataset_id -> auto robustness sentence (from join diagnostics)
@@ -298,10 +361,35 @@ class BundleBuilder:
         against the same CSV with a 1e-6 tolerance) passes by construction. Optionally
         filter to a single `year`. Returns the dataset id (== ds_id) for use as dataset_id.
 
-        Idempotent: adding the same id twice returns the existing one.
+        Idempotent, with year precedence (this is how a normal multi-predictor run stays
+        small without breaking the legitimate multi-year-trend case):
+          * Same id + SAME year already added -> return the existing one (no-op).
+          * Existing add is FULL (year=None) and this requests a specific year -> KEEP the
+            existing full panel and return early (no error): a full panel is a superset
+            that already passes provenance for the requested year. This is what lets an
+            agent pre-add a parent FULL for a trend beat, then have a helper request that
+            parent for a single year — the full panel wins.
+          * Existing add is year=Y and this requests None (full) -> KEEP existing year=Y
+            and return early (the earlier explicit single-year add is honored).
+          * Both years are non-None and DIFFER -> raise ValueError (a real conflict the
+            agent must resolve; this closes a silent-overwrite bug where the second add
+            with a different year used to be ignored).
         """
         if ds_id in self._dataset_ids:
-            return ds_id
+            prev = self._dataset_years.get(ds_id)
+            if prev == year:
+                return ds_id
+            if prev is None or year is None:
+                # One side is a full panel (superset). Keep whatever is already shipped;
+                # a full panel covers any specific year, and an explicit single-year add
+                # is honored over a later "full" request.
+                return ds_id
+            raise ValueError(
+                f"{ds_id!r} already added with year={prev!r}; re-adding with year={year!r}. "
+                "Add it once with the year your story needs (pre-add it full — year=None — "
+                "BEFORE the helper if you plot it as a multi-year trend; otherwise let the "
+                "helper trim it)."
+            )
         headers, raw = _read_catalog_csv(ds_id)
         if year is not None:
             if "year" not in headers:
@@ -309,7 +397,16 @@ class BundleBuilder:
             raw = [r for r in raw if str(r.get("year", "")).strip() == str(year)]
         types = {h: _infer_type(h, raw) for h in headers}
         columns = [{"name": h, "type": types[h]} for h in headers]
-        rows = [{h: _typed_cell(r.get(h), types[h]) for h in headers} for r in raw]
+        # Key columns are shipped as the VERBATIM catalog string — including an empty cell as
+        # "" (NOT None) — so the integrity row-provenance key built from them
+        # (str(cell).strip()) matches the catalog's own empty cell. Coercing an empty key to
+        # None would ship "None" and mis-key any entity with a blank m49/fips (e.g. dependent
+        # territories), which trimming to a single year can pull into the provenance sample.
+        rows = [
+            {h: (_key_cell(r.get(h)) if h in _KEY_COLS else _typed_cell(r.get(h), types[h]))
+             for h in headers}
+            for r in raw
+        ]
 
         meta = _load_meta(ds_id)
         self._datasets.append({
@@ -322,6 +419,7 @@ class BundleBuilder:
             "retrieved_at": meta["retrieved_at"],
         })
         self._dataset_ids.add(ds_id)
+        self._dataset_years[ds_id] = year
         return ds_id
 
     def add_derived_join(self, id_a, id_b, year=None, on=None,
@@ -337,11 +435,20 @@ class BundleBuilder:
 
         Both underlying catalog datasets are auto-added (verbatim) as the derived_from
         parents so the cross-field rule resolves. Returns the new derived dataset id.
+
+        Scaffolding-parent trimming: an auto-added parent is SCAFFOLDING (it only has to
+        resolve derived_from + pass row-provenance for this story's year), so it is added
+        TRIMMED to `year` by default — a normal single-year run stays well under the 2 MiB
+        POST cap. If you pre-added a parent FULL (year=None) to plot it as a multi-year
+        TREND beat, add_catalog_dataset's year precedence KEEPS that full panel (a superset
+        covers this year), so the trend beat is preserved. When `year is None` (pooled) the
+        parents are added full, unchanged.
         """
         # Ensure the parents are shipped verbatim so derived_from resolves and they each
-        # pass their own row-provenance check.
-        self.add_catalog_dataset(id_a)
-        self.add_catalog_dataset(id_b)
+        # pass their own row-provenance check. Trim to the story year by default; a parent
+        # pre-added full (year=None) is kept full by add_catalog_dataset's year precedence.
+        self.add_catalog_dataset(id_a, year=year)
+        self.add_catalog_dataset(id_b, year=year)
 
         res = inner_join(id_a, id_b, on=on, value_a=value_a, value_b=value_b,
                          data_dir=_DATA_DIR, year=year)
@@ -540,6 +647,12 @@ class BundleBuilder:
         |beta_std|). `year='auto'` chooses the year maximizing joined n. Returns the
         visual id; the derived dataset id is available as the returned visual's
         `source_dataset_id` (also stored on self for chaining via the last call).
+
+        Scaffolding-parent trimming: the outcome + predictor catalog parents are auto-added
+        TRIMMED to the RESOLVED single year (res['year']) by default, so a multi-predictor
+        run stays under the 2 MiB POST cap. A parent you pre-added FULL (year=None) for a
+        separate trend beat is KEPT full by add_catalog_dataset's year precedence. When the
+        fit is pooled (res['year'] is None) the parents are added full, unchanged.
         """
         res = multi_regress(outcome_id, predictor_ids, year=year, on=on,
                             log_skewed=log_skewed, data_dir=_DATA_DIR)
@@ -554,8 +667,11 @@ class BundleBuilder:
         pred_stats = stats_block["predictors"]
 
         # Ship the parents verbatim so derived_from resolves (each passes row-provenance).
+        # Trim to the RESOLVED story year by default (small bundle); a parent pre-added full
+        # (year=None) is kept full by add_catalog_dataset's year precedence for a trend beat.
+        parent_year = res.get("year")
         for pid in [outcome_id] + list(predictor_ids):
-            self.add_catalog_dataset(pid)
+            self.add_catalog_dataset(pid, year=parent_year)
 
         # --- Build the derived dataset id + columns from the engine's raw rows. ---
         year_tag = res.get("year")
@@ -781,6 +897,12 @@ class BundleBuilder:
         points farthest off the line are the defiers the story headlines. `top` controls
         how many over- and under-performers the caption names (by |residual_z|). Returns
         the visual id; the derived dataset id is stored on self._last_residual_plot.
+
+        Scaffolding-parent trimming: the outcome + predictor catalog parents are auto-added
+        TRIMMED to the RESOLVED single year (res['year']) by default, so the bundle stays
+        under the 2 MiB POST cap. A parent pre-added FULL (year=None) for a separate trend
+        beat is KEPT full by add_catalog_dataset's year precedence. A pooled fit (res['year']
+        is None) adds the parents full, unchanged.
         """
         res = multi_regress(outcome_id, predictor_ids, year=year, on=on,
                             log_skewed=log_skewed, data_dir=_DATA_DIR)
@@ -795,10 +917,11 @@ class BundleBuilder:
         pred_stats = stats_block["predictors"]
 
         # Ship the parents verbatim so derived_from resolves (each passes row-provenance).
-        for pid in [outcome_id] + list(predictor_ids):
-            self.add_catalog_dataset(pid)
-
+        # Trim to the RESOLVED story year by default; a parent pre-added full (year=None) is
+        # kept full by add_catalog_dataset's year precedence for a trend beat.
         year_tag = res.get("year")
+        for pid in [outcome_id] + list(predictor_ids):
+            self.add_catalog_dataset(pid, year=year_tag)
         new_id = ds_id or (
             f"{outcome_id}-residuals-" + "-".join(predictor_ids)
             + (f"-{year_tag}" if year_tag is not None else "")
@@ -968,17 +1091,29 @@ class BundleBuilder:
         stats badge — a typology ships as data, within contract. Caption describes each
         profile from its per-cluster feature means. Returns the visual id; the dataset id
         is stored on self._last_typology.
+
+        Scaffolding-parent trimming: the feature catalog parents are auto-added TRIMMED to
+        the RESOLVED cross-section year by default (small bundle, under the 2 MiB POST cap);
+        a parent pre-added FULL (year=None) for a separate trend beat is KEPT full by
+        add_catalog_dataset's year precedence. Non-year-panel features are added full.
         """
         feature_ids = [f for f in (feature_ids or []) if f]
         if len(feature_ids) < 2:
             raise ValueError("add_typology needs >= 2 feature datasets.")
-        for fid in feature_ids:
-            self.add_catalog_dataset(fid)
 
         # --- Build the cross-section join + pick k, mirroring screen_typology EXACTLY so
-        # the shipped clustering is the same deterministic partition the gate recomputes. ---
+        # the shipped clustering is the same deterministic partition the gate recomputes.
+        # (Done BEFORE adding the parents so we can trim them to the resolved year.) ---
         rows, feat_fields, ekey, chosen_year, label_lookup = self._typology_join(
             feature_ids, year)
+
+        # Ship the feature parents verbatim so derived_from resolves. Trim to the RESOLVED
+        # cross-section year by default (small bundle); a parent pre-added full (year=None)
+        # is kept full by add_catalog_dataset's year precedence for a trend beat. When the
+        # features are not a year panel (chosen_year is None) the parents are added full.
+        for fid in feature_ids:
+            self.add_catalog_dataset(fid, year=chosen_year)
+
         n = len(rows)
         if n < max(min_n, 2):
             raise ValueError(
@@ -1392,6 +1527,15 @@ class BundleBuilder:
             bundle["finding"] = self.finding
         if self.expectation:
             bundle["expectation"] = self.expectation
+
+        # Pre-flight size guard: fail HERE (with a message naming the largest datasets)
+        # rather than at submit with a mystery HTTP 413. One O(bundle) compact-serialize;
+        # negligible on a normal single-year bundle. The soft limit sits just under the
+        # server's 2 MiB cap so submit.py's slightly larger framing still fits.
+        size = len(_compact_bytes(bundle))
+        if size > _SOFT_BUNDLE_BYTES:
+            raise ValueError(_oversize_message(size, self._datasets))
+
         return bundle
 
     def to_json(self, indent=2):
