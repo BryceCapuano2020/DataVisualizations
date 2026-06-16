@@ -612,6 +612,13 @@ padding; a distribution or a second decomposition is a real beat):
    chart whose partition is the finding). A typology beat ships **no stats badge** — it
    communicates through the `cluster` data column. On collinear data the structure-first core
    is the honest analytical core (directive 7); reach for it over a single-beta scatter.
+   **The analytical core can be MORE than one lens.** Certification is per-visual, so a single
+   throughline may layer two or more structural lenses as consecutive beats — e.g. a **defiers**
+   beat ("who breaks the joint fit?") followed by a **typology** beat ("the defiers themselves
+   fall into N profiles"), or a structural cross-section followed by a within-entity **time**
+   beat. Each lens certifies independently against its own shipped rows; together they go deeper
+   on the SAME question than any single number could. This multi-lens depth is the richest
+   honest shape (see "Land a multi-lens arc" below) — not more predictors in one badge.
 5. **Land the consequence** — close on the "so what" as a normalized / per-capita fact that
    turns the pattern into a human-scale number. `callout` it.
 
@@ -619,6 +626,12 @@ Rules for the arc:
 - **One throughline.** Every beat must earn its place — but a real arc runs **at least 5**
   visuals. If you can't sustain 5 genuine beats on one throughline, the topic is too thin; fix
   that by sharpening each beat, never by dropping below 5.
+- **Land a multi-lens arc when the question can carry it (rewarded).** "More complex" must mean
+  **more structural lenses on a population**, NEVER more numbers in one badge (directive 7). A
+  story that puts 2+ certifiable structural devices on ONE throughline — defiers AND typology
+  AND a within-entity time beat, each recomputed from its own shipped rows — is the deepest
+  honest shape and scores at the top of Synthesis (`scoring.md`). Layer lenses that interrogate
+  the same throughline from different angles; do not pad with a second view of the same metric.
 - **No repeats.** Each beat adds a new dimension (a new time span, geography, metric, or
   normalization). Don't show the same metric two ways back to back.
 - **Captions are the connective tissue** — one factual sentence each; read top-to-bottom they

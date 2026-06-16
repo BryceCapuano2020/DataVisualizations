@@ -101,6 +101,15 @@ move on collinear data is structure-first: report the joint model's fit plus its
 (`--defiers` / `add_residual_plot`), or a **typology** (`--typology` / `add_typology`). Those
 score 3.
 
+**Multi-lens depth (the top of the band).** Because certification is per-visual, a single
+throughline can carry **two or more** structural lenses as consecutive beats — e.g. defiers +
+typology + a within-entity time beat — each recomputed from its own shipped rows. Layering
+structural lenses on ONE population is the richest honest synthesis and sits at the top of the
+3 band; "more complex" means **more structural lenses**, never more predictors crammed into one
+badge. A single structure-first device still scores 3; stacking complementary lenses that
+interrogate the same question from different angles is what distinguishes a deep arc from a
+competent one.
+
 ## Composite and hard gates
 
 **Hard gates (apply first — a gate failure disqualifies the candidate no matter how high `r` or the
