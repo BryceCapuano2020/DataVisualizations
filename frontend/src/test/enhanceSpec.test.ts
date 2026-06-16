@@ -326,6 +326,54 @@ describe('annotateSpec — x-band draws a single rect, not one per data row', ()
   });
 });
 
+// ── Bump chart (rank over time) ────────────────────────────────────────────
+
+describe('enhanceSpec — bump chart (multi-series line on a rank field)', () => {
+  it('reverses the rank axis, drops zero, hides the legend, adds end labels', () => {
+    const spec = {
+      mark: { type: 'line' },
+      encoding: {
+        x: { field: 'year', type: 'quantitative' },
+        y: { field: 'rank', type: 'quantitative' },
+        color: { field: 'team', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const layers = enhanced.layer as Record<string, unknown>[];
+    expect(Array.isArray(layers)).toBe(true);
+    // find a layer carrying the y encoding
+    const yScale = layers
+      .map(l => (l.encoding as Record<string, Record<string, Record<string, unknown>>> | undefined)?.y?.scale)
+      .find(Boolean) as Record<string, unknown>;
+    expect(yScale.reverse).toBe(true);
+    expect(yScale.zero).toBe(false);
+    // legend hidden on the colored line layer
+    const colorLegend = layers
+      .map(l => (l.encoding as Record<string, Record<string, unknown>> | undefined)?.color)
+      .find(Boolean) as Record<string, unknown>;
+    expect(colorLegend.legend).toBe(null);
+    // an end-label text layer exists
+    expect(layers.some(l => (l.mark as Record<string, unknown>)?.type === 'text')).toBe(true);
+  });
+
+  it('does not treat an ordinary value time-series as a bump chart', () => {
+    const spec = {
+      mark: 'line',
+      encoding: {
+        x: { field: 'year', type: 'quantitative' },
+        y: { field: 'gdp', type: 'quantitative' },
+        color: { field: 'country', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const layers = enhanced.layer as Record<string, unknown>[];
+    const yScale = layers
+      .map(l => (l.encoding as Record<string, Record<string, Record<string, unknown>>> | undefined)?.y?.scale)
+      .find(Boolean) as Record<string, unknown> | undefined;
+    expect(yScale?.reverse).not.toBe(true); // not flipped — it's a normal line chart
+  });
+});
+
 // ── Strip / beeswarm gets jitter ───────────────────────────────────────────
 
 describe('enhanceSpec — strip/beeswarm (point + one categorical axis)', () => {

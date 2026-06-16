@@ -418,6 +418,67 @@ function hasSeries(enc: AnyRec): boolean {
   return !!(enc.color?.field || enc.detail?.field);
 }
 
+// BUMP CHART: rank-over-time. A multi-series line whose y is a RANK (1 = best).
+// The "leaderboard inverts" view. We detect it by the y field name so it doesn't
+// hijack ordinary time-series lines, then flip the y-axis (rank 1 on top), force
+// integer ticks, emphasize each rank node, and label each series at its last x.
+function isBumpChart(spec: AnyRec): boolean {
+  const enc: AnyRec = spec.encoding ?? {};
+  const series = !!(enc.color?.field || enc.detail?.field);
+  const yField = enc.y?.field;
+  const yRank = typeof yField === 'string' && /(^|[_\s])(rank|position|place|standing)s?([_\s]|$)/i.test(yField);
+  const xOk = ['temporal', 'quantitative', 'ordinal'].includes(enc.x?.type);
+  return series && yRank && xOk;
+}
+
+function enhanceBump(spec: AnyRec): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const series = enc.color ?? enc.detail;
+  const labelField = series?.field;
+  const xField = enc.x?.field;
+  const font = '"Libre Franklin", system-ui, sans-serif';
+
+  // Flip the rank axis so #1 sits at the TOP, drop the 0 baseline (ranks start at
+  // 1), and keep ticks on whole ranks.
+  const yEnc: AnyRec = {
+    ...enc.y,
+    scale: { ...(enc.y?.scale ?? {}), reverse: true, zero: false },
+    axis: { format: 'd', tickMinStep: 1, ...(enc.y?.axis ?? {}) },
+  };
+  // The end labels identify each line, so the color legend is redundant clutter
+  // (and collides with the labels) — hide it but keep the colors.
+  const colorEnc = enc.color ? { ...enc.color, legend: null } : enc.color;
+  const baseEnc: AnyRec = { x: enc.x, y: yEnc, color: colorEnc, detail: enc.detail };
+  const tooltip = enc.tooltip ?? defaultTooltip(enc);
+
+  const layers: AnyRec[] = [
+    {
+      mark: { type: 'line', interpolate: 'monotone', strokeWidth: 2.5, strokeCap: 'round', strokeJoin: 'round' },
+      encoding: baseEnc,
+    },
+    {
+      mark: { type: 'point', filled: true, size: 62, stroke: cssBackground(), strokeWidth: 1 },
+      encoding: { ...baseEnc, tooltip },
+    },
+  ];
+
+  // Label each series at its final x (so the lines are identifiable without a
+  // legend). joinaggregate max → robust to row order.
+  if (labelField && xField) {
+    layers.push({
+      transform: [
+        { joinaggregate: [{ op: 'max', field: xField, as: '__maxX' }], groupby: [labelField] },
+        { filter: `datum[${JSON.stringify(xField)}] === datum.__maxX` },
+      ],
+      mark: { type: 'text', align: 'left', baseline: 'middle', dx: 8, font, fontSize: 10.5, fontWeight: 600 },
+      encoding: { ...baseEnc, text: { field: labelField } },
+    });
+  }
+
+  const { mark: _m, encoding: _e, ...rest } = spec;
+  return { ...rest, layer: layers };
+}
+
 // CONNECTED SCATTERPLOT: a line whose BOTH axes are quantitative metrics and
 // whose point order comes from a time field (encoding.order, or a temporal
 // detail/key). The path traces a trajectory through metric-space, so we mute
@@ -1056,6 +1117,9 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
     // scatterplot lives in metric-space (both axes quantitative, time-ordered);
     // a slope chart is a categorical two-period line per series. If neither
     // matches, fall back to the existing single/multi-series line handling.
+    if (series && isBumpChart(responsive)) {
+      return makeResponsive(enhanceBump(responsive));
+    }
     if (isConnectedScatter(responsive)) {
       return makeResponsive(enhanceConnectedScatter(responsive));
     }
