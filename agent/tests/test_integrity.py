@@ -330,6 +330,45 @@ class TestRowProvenance(unittest.TestCase):
         self.assertIn("row-provenance-unverifiable", checks)
         self.assertEqual(_fatals(findings), [])
 
+    def _bundle_with_m49(self, rows):
+        """Bundle whose shipped columns include m49, so m49 becomes a join key and
+        a blank m49 exercises the key-normalization path."""
+        cols = [{"name": "iso3", "type": "string"}, {"name": "m49", "type": "string"},
+                {"name": "year", "type": "number"},
+                {"name": "co2_per_capita", "type": "number"}]
+        b = self._bundle(rows)
+        b["datasets"][0]["columns"] = cols
+        return b
+
+    def test_blank_m49_territory_passes_provenance(self):
+        """A territory with no UN M49 code ships a blank m49 that matches the
+        catalog CSV's own blank m49 cell — the blank key component must NOT cause a
+        false row-provenance failure (defense-in-depth for entities Fix A leaves
+        unmapped)."""
+        # Catalog CSV: a row whose m49 cell is blank (no code for this entity).
+        with open(os.path.join(integrity._CATALOG_DATA_DIR, "co2-per-capita.csv"),
+                  "w", encoding="utf-8") as f:
+            f.write("iso3,m49,country,year,co2_per_capita\n")
+            f.write("USA,840,United States,2020,13.0\n")
+            f.write("ZZZ,,Madeup Territory,2020,2.0\n")  # blank m49 cell
+        # Shipped row has a blank m49 for the same entity.
+        rows = [{"iso3": "ZZZ", "m49": "", "year": 2020, "co2_per_capita": 2.0}]
+        findings = integrity.run_integrity_checks(self._bundle_with_m49(rows))
+        prov = [f for f in findings if f.check.startswith("row-provenance")]
+        self.assertEqual(prov, [], msg=[repr(f) for f in prov])
+
+    def test_none_m49_matches_blank_catalog_cell(self):
+        """A shipped row whose m49 is None (not just "") must still match a blank
+        catalog cell — None and "" are normalized identically in the key tuple."""
+        with open(os.path.join(integrity._CATALOG_DATA_DIR, "co2-per-capita.csv"),
+                  "w", encoding="utf-8") as f:
+            f.write("iso3,m49,country,year,co2_per_capita\n")
+            f.write("ZZZ,,Madeup Territory,2020,2.0\n")
+        rows = [{"iso3": "ZZZ", "m49": None, "year": 2020, "co2_per_capita": 2.0}]
+        findings = integrity.run_integrity_checks(self._bundle_with_m49(rows))
+        prov = [f for f in findings if f.check.startswith("row-provenance")]
+        self.assertEqual(prov, [], msg=[repr(f) for f in prov])
+
 
 # ---------------------------------------------------------------------------
 # All four shipped examples pass submit.py --dry-run --strict.

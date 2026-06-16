@@ -123,6 +123,17 @@ ISO3_TO_M49 = {
     "TTO":"780","TUN":"788","TUR":"792","TKM":"795","TUV":"798","UGA":"800","UKR":"804","ARE":"784",
     "GBR":"826","USA":"840","URY":"858","UZB":"860","VUT":"548","VEN":"862","VNM":"704","YEM":"887",
     "ZMB":"894","ZWE":"716","PSE":"275","XKX":"412","HKG":"344","MAC":"446",
+    # Inhabited dependent territories & special entities OWID emits as their own
+    # ISO3 rows. Official UN M49 numeric codes (ISO 3166-1 numeric), verified
+    # against the UN M49 standard via the ISO-3166 crosswalk and cross-checked
+    # against world-atlas geometry ids. Mapping these lets those rows join a world
+    # choropleth and keeps integrity's row-provenance key non-blank.
+    "ABW":"533","AIA":"660","ASM":"16","BES":"535","BLM":"652","BMU":"60","COK":"184",
+    "CUW":"531","CYM":"136","ESH":"732","FLK":"238","FRO":"234","GGY":"831","GIB":"292",
+    "GLP":"312","GRL":"304","GUF":"254","GUM":"316","IMN":"833","JEY":"832","MAF":"663",
+    "MNP":"580","MSR":"500","MTQ":"474","MYT":"175","NCL":"540","NIU":"570","PRI":"630",
+    "PYF":"258","REU":"638","SHN":"654","SPM":"666","SXM":"534","TCA":"796","TKL":"772",
+    "VAT":"336","VGB":"92","VIR":"850","WLF":"876",
 }
 
 

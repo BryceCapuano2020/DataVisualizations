@@ -1105,10 +1105,19 @@ def _check_row_provenance(bundle, findings):
             ))
             continue
 
+        # Normalize each key component so None and an empty string are identical on
+        # BOTH the catalog and shipped sides. A territory with no UN M49 code ships a
+        # blank m49 and the catalog CSV has a blank m49 cell too — without this, one
+        # side keying as "None" and the other as "" would mismatch and trigger a false
+        # provenance failure. This only normalizes the KEY tuple; value comparisons
+        # (handled by _values_match) are untouched.
+        def _keypart(v):
+            return "" if v is None else str(v).strip()
+
         cat_index = {}
         for r in cat_rows:
             try:
-                cat_index[tuple(str(r[k]).strip() for k in key_cols)] = r
+                cat_index[tuple(_keypart(r[k]) for k in key_cols)] = r
             except (KeyError, TypeError):
                 continue
 
@@ -1122,7 +1131,7 @@ def _check_row_provenance(bundle, findings):
             if not isinstance(row, dict):
                 continue
             try:
-                key = tuple(str(row[k]).strip() for k in key_cols)
+                key = tuple(_keypart(row[k]) for k in key_cols)
             except (KeyError, TypeError):
                 continue
             cat_row = cat_index.get(key)

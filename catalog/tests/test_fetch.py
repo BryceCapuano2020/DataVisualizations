@@ -475,5 +475,58 @@ class TestFetchCountryEntry(unittest.TestCase):
         self.assertEqual(rows[0][0], "DEU")
 
 
+# ---------------------------------------------------------------------------
+# Test 7: inhabited dependent territories now carry their UN M49 code
+# ---------------------------------------------------------------------------
+
+class TestDependentTerritoryM49(unittest.TestCase):
+    """OWID emits inhabited dependent territories (Puerto Rico, Greenland, Aruba,
+    etc.) as their own ISO3 rows. They must map to their official UN M49 numeric
+    code so they (a) join a world choropleth and (b) keep integrity's row-provenance
+    key non-blank. Codes verified against the UN M49 / ISO-3166 numeric standard."""
+
+    # (iso3, expected M49 as stored in the dict, expected zero-padded emit form)
+    SAMPLE = [
+        ("PRI", "630", "630"),   # Puerto Rico
+        ("GRL", "304", "304"),   # Greenland
+        ("ABW", "533", "533"),   # Aruba
+        ("ASM", "16", "016"),    # American Samoa (M49 < 100 -> padded)
+        ("BMU", "60", "060"),    # Bermuda
+        ("VGB", "92", "092"),    # British Virgin Islands
+        ("GUM", "316", "316"),   # Guam
+        ("FRO", "234", "234"),   # Faroe Islands
+        ("NCL", "540", "540"),   # New Caledonia
+    ]
+
+    def test_dict_contains_verified_codes(self):
+        for iso3, stored, _ in self.SAMPLE:
+            self.assertIn(iso3, fetch.ISO3_TO_M49,
+                          f"{iso3} should now be mapped in ISO3_TO_M49")
+            self.assertEqual(fetch.ISO3_TO_M49[iso3], stored,
+                             f"{iso3} should map to UN M49 {stored}")
+
+    def test_fetch_country_entry_emits_padded_m49_for_territories(self):
+        """fetch_country_entry must emit a non-blank, zero-padded 3-digit m49 for
+        a dependent-territory row."""
+        entry = _minimal_entry(value_header="Life expectancy", value_col="life_expectancy")
+        raw = _make_owid_csv("Life expectancy", [
+            ["Puerto Rico", "PRI", "2020", "80.0"],
+            ["American Samoa", "ASM", "2020", "73.0"],
+            ["Greenland", "GRL", "2020", "71.0"],
+        ])
+        headers, rows, coverage = fetch.fetch_country_entry(entry, raw)
+        iso3_col = headers.index("iso3")
+        m49_col = headers.index("m49")
+        emitted = {r[iso3_col]: r[m49_col] for r in rows}
+        self.assertEqual(emitted["PRI"], "630")
+        self.assertEqual(emitted["ASM"], "016")  # padded from 16
+        self.assertEqual(emitted["GRL"], "304")
+        # Every emitted m49 here is non-blank and 3 chars wide.
+        for iso3, m49 in emitted.items():
+            self.assertTrue(m49 and len(m49) == 3,
+                            f"{iso3} emitted blank/short m49 {m49!r}")
+        self.assertEqual(coverage["m49_unmapped"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
