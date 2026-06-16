@@ -18,7 +18,11 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from catalog.screen import screen_typology, silhouette_verdict, _print_typology
+from catalog.screen import (
+    screen_typology, silhouette_verdict, _print_typology,
+    _cluster_sizes, _is_nontrivial_partition,
+    TYPOLOGY_MIN_CLUSTER_FRAC, TYPOLOGY_MIN_K_NONTRIVIAL,
+)
 from catalog.derive import same_partition
 
 
@@ -211,6 +215,136 @@ class TestPrintTypologyVerdict(unittest.TestCase):
             self.assertIn("mean silhouette", out)
             # Crisp blobs -> clear separation, printed in parentheses next to the number.
             self.assertIn(silhouette_verdict(res["silhouette"], res["k_method"]), out)
+
+
+def _two_near_one_far(td, near_gap, far, per, spread):
+    """Two TIGHT near blobs (centers 0 and `near_gap`) plus one TIGHT blob at `far`, all
+    along the feat1==feat2 diagonal with a tiny within-blob `spread`. The huge near/far ratio
+    makes the global silhouette best the k=2 merge {near-pair} vs {far} (trivial, a bare
+    2-split), while the genuine 3-type structure is the lower-scoring non-trivial k=3."""
+    f1, f2 = {}, {}
+    idx = 0
+    for cx in (0, near_gap):
+        for j in range(per):
+            iso = f"C{idx:03d}"
+            f1[iso] = cx + (j / per) * spread
+            f2[iso] = cx + (j / per) * spread
+            idx += 1
+    for j in range(per):
+        iso = f"C{idx:03d}"
+        f1[iso] = far
+        f2[iso] = far
+        idx += 1
+    _series(td, "feat1", f1)
+    _series(td, "feat2", f2)
+
+
+class TestTypologyNonTrivial(unittest.TestCase):
+    """The additive `auto_k` report surfaces BOTH the global silhouette best AND the best
+    NON-TRIVIAL partition, without changing which k the function selects."""
+
+    def test_global_trivial_2split_surfaces_nontrivial_k3(self):
+        """Two near blobs + one far blob (per=40 => n=120): the global silhouette best is the
+        trivial k=2 merge {80 near} vs {40 far}; the best non-trivial partition is the real
+        k=3 (three ~40-member types). auto_k surfaces both; the selected k is untouched."""
+        with tempfile.TemporaryDirectory() as td:
+            _two_near_one_far(td, near_gap=5, far=200, per=40, spread=2.0)
+            res = screen_typology(["feat1", "feat2"], k=None, year="auto",
+                                  min_n=10, data_dir=td)
+            self.assertNotIn("error", res, res.get("error"))
+            # The returned/selected k is the global silhouette pick (k=2 here); the feature
+            # is purely additive and does not change it.
+            self.assertEqual(res["k"], 2)
+            self.assertEqual(res["k_method"], "silhouette")
+
+            auto_k = res["auto_k"]
+            self.assertIsNotNone(auto_k)
+            self.assertEqual(auto_k["global"]["k"], 2)
+            self.assertTrue(auto_k["global"]["trivial"])
+            # cluster sizes reported sorted descending.
+            self.assertEqual(auto_k["global"]["cluster_sizes"], [80, 40])
+
+            nt = auto_k["nontrivial"]
+            self.assertIsNotNone(nt)
+            self.assertEqual(nt["k"], 3)
+            self.assertGreaterEqual(min(nt["cluster_sizes"]),
+                                    TYPOLOGY_MIN_CLUSTER_FRAC * 120)
+            # The summary mentions both the trivial global and the non-trivial k=3.
+            self.assertIn("trivial (2-split)", auto_k["summary"])
+            self.assertIn("non-trivial k=3", auto_k["summary"])
+
+    def test_global_already_nontrivial(self):
+        """Three crisp separable blobs: the global best is k=3 and is itself non-trivial, so
+        nontrivial == global and the summary reads "(non-trivial)"."""
+        with tempfile.TemporaryDirectory() as td:
+            _blobs(td, [(0, 0), (100, 100), (0, 100)], per=14)
+            res = screen_typology(["feat1", "feat2"], k=None, year="auto",
+                                  min_n=10, data_dir=td)
+            self.assertNotIn("error", res, res.get("error"))
+            auto_k = res["auto_k"]
+            self.assertIsNotNone(auto_k)
+            self.assertEqual(auto_k["global"]["k"], 3)
+            self.assertFalse(auto_k["global"]["trivial"])
+            self.assertIsNotNone(auto_k["nontrivial"])
+            self.assertEqual(auto_k["nontrivial"]["k"], 3)
+            self.assertIn("(non-trivial)", auto_k["summary"])
+
+    def test_explicit_k_has_no_auto_k(self):
+        """When k is given explicitly no auto-pick runs, so auto_k is None (but present)."""
+        with tempfile.TemporaryDirectory() as td:
+            _blobs(td, [(0, 0), (100, 100), (0, 100)], per=14)
+            res = screen_typology(["feat1", "feat2"], k=3, year="auto",
+                                  min_n=10, data_dir=td)
+            self.assertIn("auto_k", res)
+            self.assertIsNone(res["auto_k"])
+
+    def test_printer_advises_nontrivial_k(self):
+        """On the trivial-global case the printer prints the auto-k line AND a recommendation
+        to consider the non-trivial k for a real typology."""
+        import io
+        import contextlib
+        with tempfile.TemporaryDirectory() as td:
+            _two_near_one_far(td, near_gap=5, far=200, per=40, spread=2.0)
+            res = screen_typology(["feat1", "feat2"], k=None, year="auto",
+                                  min_n=10, data_dir=td)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                _print_typology(res)
+            out = buf.getvalue()
+            self.assertIn("auto-k:", out)
+            self.assertIn("consider --k 3", out)
+
+
+class TestTypologyHelpers(unittest.TestCase):
+    """Unit tests for the trivial/degenerate-partition helpers, no clustering geometry."""
+
+    def test_cluster_sizes_counts_per_label(self):
+        cl = {"labels": [0, 0, 1, 2, 2, 2]}
+        self.assertEqual(_cluster_sizes(cl, 3), [2, 1, 3])
+        # An empty trailing cluster id reports 0.
+        self.assertEqual(_cluster_sizes({"labels": [0, 1]}, 3), [1, 1, 0])
+
+    def test_bare_two_split_is_trivial(self):
+        # k=2 is trivial regardless of how balanced the sizes are.
+        cl = {"labels": [0] * 60 + [1] * 60}
+        self.assertFalse(_is_nontrivial_partition(cl, 2, 120))
+
+    def test_balanced_k3_is_nontrivial(self):
+        cl = {"labels": [0] * 40 + [1] * 40 + [2] * 40}
+        self.assertTrue(_is_nontrivial_partition(cl, 3, 120))
+
+    def test_tiny_outlier_k3_is_degenerate(self):
+        # A 109-vs-11-style tiny outlier: 11/120 < 10% floor -> degenerate, not a type.
+        cl = {"labels": [0] * 100 + [1] * 9 + [2] * 11}
+        self.assertEqual(len(cl["labels"]), 120)
+        self.assertLess(11, TYPOLOGY_MIN_CLUSTER_FRAC * 120)  # 11 < 12
+        self.assertFalse(_is_nontrivial_partition(cl, 3, 120))
+
+    def test_min_k_constant_boundary(self):
+        # Exactly at the floor (12 = 10% of 120) is allowed; just below is not.
+        at_floor = {"labels": [0] * 12 + [1] * 12 + [2] * 96}
+        self.assertTrue(_is_nontrivial_partition(at_floor, 3, 120))
+        self.assertEqual(TYPOLOGY_MIN_K_NONTRIVIAL, 3)
 
 
 if __name__ == "__main__":

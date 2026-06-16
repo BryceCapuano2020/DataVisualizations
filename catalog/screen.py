@@ -730,6 +730,100 @@ def screen_defiers(outcome_id, predictor_ids=None, year="auto", min_n=20, top=15
 
 TYPOLOGY_K_RANGE = range(2, 7)   # the k values the auto-pick scans (2..6 inclusive).
 
+# A real typology has at least this many distinct types; a bare k=2 split is usually the
+# trivial rich/poor (or one-outlier-vs-rest) axis, not a population structure. Tunable.
+TYPOLOGY_MIN_K_NONTRIVIAL = 3
+# ...and no degenerate tiny-outlier cluster: the smallest cluster must hold at least this
+# FRACTION of the n entities. A 109-vs-11 split (11/120 ~= 9%) is a tiny-outlier clump,
+# not a type. Tunable.
+TYPOLOGY_MIN_CLUSTER_FRAC = 0.10
+
+
+def _cluster_sizes(cl, k):
+    """Count members per cluster label for a partition `cl` ({"labels": [...]}) over `k`
+    clusters. Returns a list of length k where index == cluster id (0..k-1); a cluster with
+    no members has count 0. Deterministic."""
+    sizes = [0] * k
+    for lab in cl["labels"]:
+        sizes[lab] += 1
+    return sizes
+
+
+def _is_nontrivial_partition(cl, k, n):
+    """Whether partition `cl` over `k` clusters of `n` entities is a REAL population
+    typology rather than a trivial/degenerate split.
+
+    Trivial: k < TYPOLOGY_MIN_K_NONTRIVIAL — a bare 2-split is the rich/poor (or
+    one-outlier-vs-rest) axis, not a population structure.
+    Degenerate: the smallest cluster holds fewer than TYPOLOGY_MIN_CLUSTER_FRAC * n
+    entities — a tiny-outlier clump (e.g. a 109-vs-11 split), not a type.
+    Otherwise non-trivial -> True."""
+    if k < TYPOLOGY_MIN_K_NONTRIVIAL:
+        return False
+    if min(_cluster_sizes(cl, k)) < TYPOLOGY_MIN_CLUSTER_FRAC * n:
+        return False
+    return True
+
+
+def _trivial_reason(k, sizes_desc):
+    """Human phrase for WHY a global-best partition is trivial: a bare 2-split, or a
+    tiny-outlier clump named by its sorted sizes (e.g. "109-vs-11 tiny-outlier")."""
+    if k < TYPOLOGY_MIN_K_NONTRIVIAL:
+        return f"trivial ({k}-split)"
+    return f"{'-vs-'.join(str(s) for s in sizes_desc)} tiny-outlier"
+
+
+def _build_auto_k(candidates, best_k, n):
+    """Additive auto-k report from the scanned `candidates` [(k, silhouette, sizes), ...]:
+    the GLOBAL best (== the chosen `best_k`) and the best NON-TRIVIAL partition (highest
+    silhouette where _is_nontrivial_partition holds; ties -> smallest k). Cluster sizes are
+    reported sorted descending. Returns a plain (JSON-serializable) dict."""
+    by_k = {cand_k: (sil, sizes) for cand_k, sil, sizes in candidates}
+    g_sil, g_sizes = by_k[best_k]
+    g_sizes_desc = sorted(g_sizes, reverse=True)
+    g_trivial = not _is_nontrivial_partition({"labels": _labels_from_sizes(g_sizes)},
+                                             best_k, n)
+    global_block = {"k": best_k, "silhouette": g_sil,
+                    "cluster_sizes": g_sizes_desc, "trivial": g_trivial}
+
+    # Best non-trivial candidate: scan k ascending so ties keep the smallest k.
+    nontrivial_block = None
+    best_nt_sil = None
+    for cand_k, sil, sizes in candidates:
+        if not _is_nontrivial_partition({"labels": _labels_from_sizes(sizes)},
+                                        cand_k, n):
+            continue
+        if best_nt_sil is None or sil > best_nt_sil:
+            best_nt_sil = sil
+            nontrivial_block = {"k": cand_k, "silhouette": sil,
+                                "cluster_sizes": sorted(sizes, reverse=True)}
+
+    summary = _auto_k_summary(global_block, nontrivial_block)
+    return {"global": global_block, "nontrivial": nontrivial_block, "summary": summary}
+
+
+def _labels_from_sizes(sizes):
+    """Synthesize a labels list consistent with per-cluster `sizes` (cluster id i repeated
+    sizes[i] times), so _is_nontrivial_partition can be reused without re-clustering."""
+    labels = []
+    for cid, size in enumerate(sizes):
+        labels.extend([cid] * size)
+    return labels
+
+
+def _auto_k_summary(global_block, nontrivial_block):
+    """Human one-liner mirroring the owner's phrasing for the auto-k report."""
+    g_k, g_sil = global_block["k"], global_block["silhouette"]
+    head = f"best k={g_k} @ {g_sil:+.2f}"
+    if not global_block["trivial"]:
+        return f"{head} (non-trivial)"
+    reason = _trivial_reason(g_k, global_block["cluster_sizes"])
+    if nontrivial_block is not None:
+        nt_k, nt_sil = nontrivial_block["k"], nontrivial_block["silhouette"]
+        return (f"{head} but {reason}; best non-trivial k={nt_k} @ {nt_sil:+.2f}")
+    return (f"{head} but {reason}; no non-trivial "
+            f"(k>={TYPOLOGY_MIN_K_NONTRIVIAL}, no tiny cluster) partition found")
+
 
 def _silhouette(points, labels, k):
     """Mean silhouette score of a labeling over standardized `points` (squared-Euclidean
@@ -892,11 +986,15 @@ def screen_typology(feature_ids, k=None, year="auto", min_n=20, data_dir=None):
     # --- Resolve k: explicit, else deterministic silhouette pick over 2..6. ---
     k_method = "explicit"
     silhouette = None
+    auto_k = None  # additive reporting; only populated on a real silhouette auto-pick.
     if k is None:
         if n < 2:
             return {"error": f"n={n} too small to cluster", "features": feature_ids,
                     "n": n}
         best_k, best_sil = None, None
+        # Record every valid candidate so we can additionally surface the best NON-TRIVIAL
+        # partition alongside the global best (without changing which k is chosen).
+        candidates = []  # list of (cand_k, sil, cluster_sizes)
         for cand_k in TYPOLOGY_K_RANGE:
             if cand_k > n:
                 break
@@ -907,6 +1005,7 @@ def screen_typology(feature_ids, k=None, year="auto", min_n=20, data_dir=None):
             sil = _silhouette(pts, cl["labels"], cand_k)
             if sil is None:
                 continue
+            candidates.append((cand_k, sil, _cluster_sizes(cl, cand_k)))
             # Strict > keeps the SMALLEST k on a tie (we scan k ascending).
             if best_sil is None or sil > best_sil:
                 best_sil, best_k = sil, cand_k
@@ -916,6 +1015,7 @@ def screen_typology(feature_ids, k=None, year="auto", min_n=20, data_dir=None):
         else:
             k_method = "silhouette"
             silhouette = best_sil
+            auto_k = _build_auto_k(candidates, best_k, n)
         k = best_k
 
     if n < k:
@@ -956,6 +1056,7 @@ def screen_typology(feature_ids, k=None, year="auto", min_n=20, data_dir=None):
         "mode": "typology", "features": list(feature_ids),
         "year": chosen_year, "on": [ekey], "n": n, "k": k,
         "transforms": transforms, "k_method": k_method, "silhouette": silhouette,
+        "auto_k": auto_k,
         "clusters": clusters, "labels_by_entity": labels_by_entity,
     }
 
@@ -1906,6 +2007,13 @@ def _print_typology(result):
         print(f"  mean silhouette: {sil:+.3f}  ({verdict})")
     else:
         print(f"  silhouette: none — degenerate partition ({verdict})")
+    auto_k = result.get("auto_k")
+    if auto_k:
+        print(f"  auto-k: {auto_k['summary']}")
+        nt = auto_k.get("nontrivial")
+        if nt and nt["k"] != result["k"]:
+            print(f"  -> the auto-picked k={result['k']} looks trivial; "
+                  f"consider --k {nt['k']} for a real typology.")
     print("  each cluster's centroid_summary is the per-feature mean in RAW units.")
     print("=" * 78)
     for c in result["clusters"]:
