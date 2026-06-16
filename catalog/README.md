@@ -20,6 +20,7 @@ catalog/
   manifest.json        registry of datasets (id, domain, join_keys, source_url, license, ...)
   fetch.py             download raw bytes -> parse -> tidy long CSV + provenance meta
   join.py              inner_join(id_a, id_b) -> joined rows + Pearson r with robustness
+  derive.py            synthesis primitives: multi-join, per-capita/ratio/index, residualize
   README.md            this file
   data/                materialized outputs (created by fetch.py)
     <id>.raw           the exact bytes fetched (OWID CSV; FRED entries store a marker)
@@ -127,6 +128,56 @@ Use `result["rows"]` as the **derived** scatter dataset for the relate beat, and
 `"Pearson r = +0.45, n = 10022, CO2 per capita vs daily meat per capita"`.
 The two robustness numbers guard against a correlation that hinges on one outlier
 (`pearson_r_drop_extreme`) or on scale (`pearson_r_log`).
+
+## Synthesis primitives (`derive.py`) — beyond a single pairwise r
+
+`join.py` answers one question: *do A and B move together?* `derive.py` is the next
+analytic layer — the cross-dataset and confounder-control moves the agent previously
+hand-rolled in throwaway scripts, now as named, reusable operations. Every builder reuses
+`join.py`'s pure-Python Pearson and its **duplicate-key guard** on each input, so the
+integrity gate recomputes identical numbers. Stdlib only.
+
+Importable API:
+```python
+from catalog.derive import multi_join, per_capita, ratio, index_to_base, residualize
+```
+
+CLI (each prints copy-paste-ready numbers; add `--json` for the full derived dataset):
+```
+python3 catalog/derive.py multi-join   <id_a> <id_b> <id_c> [...]   [--on iso3,year]
+python3 catalog/derive.py per-capita   <id_x> <id_pop>
+python3 catalog/derive.py ratio        <id_x> <id_y>   [--label name]
+python3 catalog/derive.py per-dollar   <id_x> <id_dollars>          # X per $ of Y (intensity)
+python3 catalog/derive.py index-to-base <id_x> --base-year 1965 [--by iso3]
+python3 catalog/derive.py residualize  <id_outcome> <id_predictor> <id_control>
+```
+
+- **`multi_join`** — inner-join 3+ datasets on the shared key (e.g. oil × GDP × CO₂). Each
+  output row carries one value column per input (named by dataset id) plus the key columns.
+- **`per_capita` / `ratio` / `per_dollar` / `index_to_base`** — the normalization moves:
+  X/pop, X/Y, X per dollar of Y, and rebasing a series to `base_year = 100` (per-entity for
+  panel data via `--by`). Each emits a shippable **derived dataset** (rows + columns).
+- **`residualize` (the marquee primitive)** — control for a confounder. It runs a pure-Python
+  OLS to partial the control out of BOTH the outcome and the predictor, then correlates the
+  residuals. It prints **`raw r` vs `partial r`**: a high raw r that collapses to ~0 is the
+  confound (the link was the control all along); a raw r that survives is a genuinely novel
+  finding. This is the honest "does the relationship survive the wealth confound?" test that
+  powers the Synthesis axis of `agent/scoring.md`. Real catalog example:
+  ```
+  $ python3 catalog/derive.py residualize life-expectancy meat-consumption gdp-per-capita
+    raw   r(predictor, outcome):           +0.6872
+    partial r (control removed from both): +0.4296
+    r(control, outcome):                   +0.6577
+    caption-ready: "raw r(meat-consumption, life-expectancy) = +0.69; after controlling for
+                    gdp-per-capita, partial r = +0.43 (the link weakens but survives …)"
+  ```
+  The returned dataset adds `resid_outcome` / `resid_predictor` columns; ship it as the
+  `derived_from` Dataset for the relate beat and put `partial_r` (and `raw_r`) in the caption.
+
+> The numbers `derive.py` prints are **exact** (copy them verbatim into captions / `stats`
+> badges); the integrity gate recomputes them from the rows you ship, so a typo fails the
+> bundle. `partial_r` equals `Pearson(resid_predictor, resid_outcome)` over the residual
+> columns the dataset carries.
 
 ## Adding a dataset
 

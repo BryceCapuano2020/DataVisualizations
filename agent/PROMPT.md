@@ -293,6 +293,33 @@ the surviving candidates by composite order rather than forcing a gate-failed on
 `stats` (r, n, drop-extreme, log) — you will put these in the `stats` badge and the caption.
 Carry each entry's provenance through unchanged.
 
+**Synthesis primitives (`catalog/derive.py`) — go beyond a single pairwise r.** `join.py`
+answers "do A and B move together?"; `derive.py` is the next analytic layer, and it is where
+real synthesis depth comes from (the Synthesis axis in `agent/scoring.md`). Each subcommand
+prints copy-paste-ready numbers AND can emit the full derived dataset (`--json`) you ship as
+a `derived_from` Dataset. All reuse `join.py`'s Pearson and duplicate-key guard, so the
+integrity gate recomputes identical numbers.
+- **`residualize <outcome> <predictor> <control>` — the marquee move; reach for it whenever
+  you suspect the wealth confound.** It runs a pure-Python OLS to partial a confounder out of
+  BOTH series and prints `raw r` vs `partial r`. A high raw r that collapses to ~0 *is* the
+  confound; a raw r that survives *is* a genuinely novel finding. This is how you turn the
+  disqualified ecological-fallacy chestnut into a publishable result — instead of shipping
+  "meat tracks longevity (r=+0.69)", you ship "after controlling for GDP/capita the link is
+  the wealth confound" (or "it survives — which nobody expects"). Example, real catalog data:
+  ```
+  $ python3 catalog/derive.py residualize life-expectancy meat-consumption gdp-per-capita
+    raw   r(predictor, outcome):           +0.6872
+    partial r (control removed from both): +0.4296
+    caption-ready: "raw r(meat-consumption, life-expectancy) = +0.69; after controlling for
+                    gdp-per-capita, partial r = +0.43 (the link weakens but survives …)"
+  ```
+- **`multi-join <id_a> <id_b> <id_c> …`** — inner-join 3+ datasets on the shared key (e.g.
+  oil × GDP × CO₂), preserving the dup-key guard on every input.
+- **`per-capita <X> <pop>`**, **`ratio`/`per-dollar <X> <Y>`** (e.g. CO₂ per $ GDP — an
+  "intensity"), **`index-to-base <X> --base-year 1965 --by iso3`** (series → base = 100) —
+  the normalization/derived-metric moves the insight-shape menu calls for, as named ops
+  instead of hand-rolled arithmetic.
+
 **Fresh-fetch path (when the catalog can't cover the angle):**
 - **Pull the raw bytes and parse them yourself — never transcribe values from a summary.**
   A page-summarising fetch (e.g. WebFetch) runs data through a small model and returns prose
@@ -444,6 +471,12 @@ values are looked up onto it. Include a **join-key column that matches the geome
    joined rows** — never by eye. On the `stats` badge set `source_dataset_id` to the derived
    join's id and `value_columns` to the two correlated columns so the integrity gate can
    recompute and verify it.
+5. **If a confounder (usually wealth) could explain the link, control for it with
+   `catalog/derive.py residualize <outcome> <predictor> <control>`** and make whether the link
+   *survives or collapses* the relate beat's finding — ship the residualized derived dataset
+   (`--json`) and report `partial r` alongside `raw r`. That confounder-controlled cut is the
+   single highest-value synthesis move and what lifts a pair off `scoring.md`'s textbook-trap
+   floor.
 
 **Articles** (2–3): real, publicly-accessible URLs that motivate or corroborate the
 question. Include `title`, `url`, `publisher`, `published_at` (RFC3339). No blurbs.
@@ -474,6 +507,29 @@ This runs schema/structural checks **and** the integrity gate. The gate will:
 **Do not submit unless this exits 0.** If it fails: read the finding, fix the specific field
 (recompute the number, add the `expectation`, reword the caption), and re-run until clean.
 Running with `--strict` here is recommended — it holds you to the full bar.
+
+**Then lint render legibility (catch chart clutter before it renders):**
+
+```
+python3 agent/render_lint.py --strict bundle.json
+```
+
+`submit.py` proves the spec is structurally valid; it does NOT prove the chart will draw
+legibly. `render_lint.py` statically inspects each visual's `vega_lite` together with its
+dataset rows and flags the legibility tells that otherwise only surface in a browser
+screenshot — so you don't author a spec that renders badly. It catches:
+- **point-label crowding** — a connected scatter (or a point/line with a text-label layer)
+  plotting too many points (the real 57-year case the frontend auto-labels into "an
+  unreadable mess"). Fix: label only a few anchor points via `annotations`, sample, or split.
+- **too many color/category series** — a nominal color/detail channel with >8 distinct values
+  (unreadable legend, indistinct colors). Fix: top-N + "Other", facet, or a heatmap.
+- **annotation out of range** — a literal `point`/band/threshold coordinate outside the
+  referenced column's plotted data range (orphan marker / stretched axis). Fix: move it onto a
+  real coordinate inside the range (reference *target* lines get some legitimate overhang).
+- advisories for dense scatter overplot / many-category bars.
+
+Warnings (the strong tells) **block under `--strict`**; advisories are coaching. **Do not
+submit unless this exits 0** — fix the named visual and re-run.
 
 ### Stage 6.5 — Red-team the surprise (be your own hostile editor)
 
@@ -582,6 +638,8 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 - [ ] No `narrative_md`, no prose paragraphs, no article blurbs.
 - [ ] `status` is `"draft"`, `published_at` is `null`, `slug` is new.
 - [ ] `python3 agent/submit.py --dry-run --strict bundle.json` exited 0.
+- [ ] `python3 agent/render_lint.py --strict bundle.json` exited 0 (no point-label crowding,
+      no >8-series legend, no out-of-range annotation).
 - [ ] `ANTHROPIC_API_KEY` is NOT set in the environment.
 
 ---

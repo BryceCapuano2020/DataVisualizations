@@ -17,6 +17,7 @@ hypothesis — the agent never picks an angle from memory and then searches to c
 | `submit.py` | Helper script: validates a Story bundle JSON file against `schema/story.schema.json`, then POSTs it to the API. Supports `--dry-run` to validate without POSTing. **A bad bundle never reaches the API** — the script exits nonzero on any validation failure. |
 | `news.py` | Discovery script (the news analog of the data catalog): harvests **current headlines** from a curated set of agent-fetchable RSS/Atom feeds (Al Jazeera, Google News, BBC, Guardian, NPR, PBS, CNBC) and prints them structured (headline / source / url / date), with a `--json` mode. The agent runs it FIRST (Stage 1) to **observe what is actually in the news** and extract candidate themes — instead of guessing an angle from memory and searching to confirm it. Stdlib-only; fails gracefully per source; exits nonzero only if every source fails. |
 | `critique.py` | Helper script (the **editorial sibling** of the statistical-integrity gate): a deterministic "hostile editor" that runs over a finished `bundle.json` and attacks the `scoring.md` rubric axes — flags **overclaim-on-a-weak-r** (strong/reversal wording over `\|r\| < 0.3`), **textbook patterns** (ecological-fallacy "both track wealth" chestnuts), **circularity candidates** (true-by-construction findings), **low-synthesis** (single famous series, no join), and **evergreen-without-peg**. Severity-tagged + actionable. `--strict` promotes warnings to fatal (advisories never block). Used in Stage 6.5. Stdlib-only; clean exit codes. |
+| `render_lint.py` | Helper script (the **render sibling** of the integrity gate): statically inspects each visual's `vega_lite` spec **together with its dataset rows** and flags chart-legibility tells BEFORE a browser render — **point-label crowding** (the 57-point connected-scatter case the frontend auto-labels into a mess), **too-many-series** (>8 nominal color/detail categories), **annotation-out-of-range** (a literal point/band/threshold coordinate outside the plotted data), plus advisories (scatter overplot, many-category bars). Mirrors `enhanceSpec.ts` so it predicts the rendered mark, not just the literal JSON. `--strict` promotes warnings to fatal; `--json` for a findings array. Used in Stage 6. Stdlib-only; clean exit codes. |
 | `check_dedupe.py` | Helper script: fetches `GET /api/stories` and prints existing published slugs + titles, so the agent knows what topics to avoid repeating. |
 | `SCHEDULE.md` | Operator documentation: how to register the twice-weekly schedule, required env vars, billing/auth constraints, and the human review workflow. |
 | `README.md` | This file. |
@@ -36,6 +37,7 @@ Agent fetches real data     (Stage 4, via web/API fetches)
 Agent builds bundle.json    (Stage 5)
      ↓
 submit.py --dry-run bundle.json   →   validates schema + integrity (Stage 6)
+render_lint.py --strict bundle.json →  lints chart legibility before render (Stage 6)
      ↓
 critique.py --strict bundle.json  →   red-teams the finding editorially (Stage 6.5)
      ↓
@@ -51,7 +53,8 @@ Human reviews /api/admin/drafts   →   approves or rejects (Stage 7 handoff)
 ### 1. Check Python compiles
 
 ```bash
-python3 -m py_compile agent/submit.py agent/check_dedupe.py agent/news.py agent/critique.py
+python3 -m py_compile agent/submit.py agent/check_dedupe.py agent/news.py \
+  agent/critique.py agent/render_lint.py
 echo "Compile: OK"
 ```
 
@@ -83,6 +86,17 @@ python3 agent/critique.py --strict schema/examples/example-story-annotated.json
 Expected: `Clean — the finding survived the red-team pass`, exit 0. Run it on your own
 `bundle.json` in Stage 6.5; warnings (overclaim-on-a-weak-r, textbook pattern) block under
 `--strict`. Add `--json` for a machine-readable findings array.
+
+### 4b. Lint chart legibility (no server needed)
+
+```bash
+python3 agent/render_lint.py --strict schema/examples/example-story-annotated.json
+```
+
+Expected: `Clean — no render-legibility tells`, exit 0. Run it on your own `bundle.json` in
+Stage 6; it flags point-label crowding (the 57-point connected-scatter mess), >8-series
+legends, and out-of-range annotations before they ever reach a browser. Warnings block under
+`--strict`; advisories are coaching. Add `--json` for a findings array.
 
 ### 5. Check dedupe against a running server
 
