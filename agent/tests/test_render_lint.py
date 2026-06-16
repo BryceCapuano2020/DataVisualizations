@@ -1,0 +1,432 @@
+#!/usr/bin/env python3
+"""Tests for agent/render_lint.py — the render-quality (legibility) lint.
+
+Run from the repo root with either:
+
+    python3 -m unittest discover -s agent
+    python3 -m unittest agent.tests.test_render_lint
+
+Covers the legibility tells the lint exists to catch BEFORE a browser verify:
+  - point-label crowding: the 57-point connected scatter flagged; a small one is not;
+  - too-many-series: a >8-category color legend flagged; <=8 is not;
+  - annotation-out-of-range: a literal point/band coordinate outside the data flagged;
+    an in-range annotation is not;
+  - a clean small chart raises NOTHING;
+  - severities + --strict exit-code discipline via the CLI;
+  - the four schema/examples do not false-alarm (no warn/fatal; advisories allowed).
+
+Stdlib only (mirrors the scheduled-agent env — no pip), no network.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_AGENT_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(_AGENT_DIR)
+for p in (_AGENT_DIR, _REPO_ROOT):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import render_lint  # noqa: E402
+
+EXAMPLES_DIR = os.path.join(_REPO_ROOT, "schema", "examples")
+EXAMPLE_FILES = [
+    "example-story.json",
+    "example-story-annotated.json",
+    "comparison-story.json",
+    "map-comparison-story.json",
+]
+
+
+# ---------------------------------------------------------------------------
+# Fixture builders.
+# ---------------------------------------------------------------------------
+
+def _ds(ds_id, columns, rows):
+    return {
+        "id": ds_id, "columns": columns, "rows": rows,
+        "source_url": "https://ourworldindata.org/x", "publisher": "OWID",
+        "license": "CC BY 4.0", "retrieved_at": "2026-06-14T00:00:00Z",
+    }
+
+
+def _bundle(datasets, visuals):
+    return {
+        "slug": "t", "title": "T", "dek": "d", "finding": "f",
+        "expectation": "e", "topic_tags": ["t"], "status": "draft",
+        "published_at": None, "datasets": datasets, "visuals": visuals,
+        "articles": [],
+    }
+
+
+def _connected_scatter_visual(ds_id):
+    """A connected scatter (line, both axes quantitative, ordered by a time field) —
+    the frontend labels every point. This is the 57-point shape."""
+    return {
+        "id": "v1", "dataset_id": ds_id, "caption": "Trajectory of gdp vs co2 over time.",
+        "vega_lite": {
+            "mark": "line",
+            "encoding": {
+                "x": {"field": "gdp", "type": "quantitative"},
+                "y": {"field": "co2", "type": "quantitative"},
+                "order": {"field": "year"},
+            },
+        },
+    }
+
+
+def _checks(findings):
+    return {f.check for f in findings}
+
+
+def _by_check(findings, check):
+    return [f for f in findings if f.check == check]
+
+
+# ---------------------------------------------------------------------------
+# Check 1: point-label crowding (the 57-point case).
+# ---------------------------------------------------------------------------
+
+class TestPointLabelCrowding(unittest.TestCase):
+
+    def test_57_point_connected_scatter_flagged(self):
+        rows = [{"year": 1965 + i, "gdp": 1000 + i, "co2": 5 + i * 0.1} for i in range(57)]
+        ds = _ds("traj", [
+            {"name": "year", "type": "number"},
+            {"name": "gdp", "type": "number"},
+            {"name": "co2", "type": "number"},
+        ], rows)
+        b = _bundle([ds], [_connected_scatter_visual("traj")])
+        findings = render_lint.run_render_checks(b)
+        self.assertIn("point-label-crowding", _checks(findings))
+        f = _by_check(findings, "point-label-crowding")[0]
+        self.assertEqual(f.severity, "warn")
+        self.assertIn("57", f.message)
+
+    def test_small_connected_scatter_not_flagged(self):
+        rows = [{"year": 2010 + i, "gdp": 1000 + i, "co2": 5 + i} for i in range(8)]
+        ds = _ds("traj", [
+            {"name": "year", "type": "number"},
+            {"name": "gdp", "type": "number"},
+            {"name": "co2", "type": "number"},
+        ], rows)
+        b = _bundle([ds], [_connected_scatter_visual("traj")])
+        findings = render_lint.run_render_checks(b)
+        self.assertNotIn("point-label-crowding", _checks(findings))
+
+    def test_explicit_text_layer_over_many_points_flagged(self):
+        rows = [{"x": i, "y": i, "lbl": f"p{i}"} for i in range(40)]
+        ds = _ds("pts", [
+            {"name": "x", "type": "number"}, {"name": "y", "type": "number"},
+            {"name": "lbl", "type": "string"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "pts", "caption": "Forty labelled points.",
+            "vega_lite": {
+                "layer": [
+                    {"mark": "point",
+                     "encoding": {"x": {"field": "x", "type": "quantitative"},
+                                  "y": {"field": "y", "type": "quantitative"}}},
+                    {"mark": "text",
+                     "encoding": {"x": {"field": "x"}, "y": {"field": "y"},
+                                  "text": {"field": "lbl"}}},
+                ]
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("point-label-crowding", _checks(findings))
+
+    def test_plain_time_line_not_flagged(self):
+        """An ordinary time-series line (x is temporal/ordinal, no quant-quant) is NOT a
+        connected scatter and gets no per-point labels — so no crowding finding."""
+        rows = [{"year": str(1965 + i), "v": i} for i in range(57)]
+        ds = _ds("series", [
+            {"name": "year", "type": "date"}, {"name": "v", "type": "number"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "series", "caption": "A long time series.",
+            "vega_lite": {"mark": "line",
+                          "encoding": {"x": {"field": "year", "type": "temporal"},
+                                       "y": {"field": "v", "type": "quantitative"}}},
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("point-label-crowding", _checks(findings))
+
+
+# ---------------------------------------------------------------------------
+# Check 2: too many color/category series.
+# ---------------------------------------------------------------------------
+
+class TestTooManySeries(unittest.TestCase):
+
+    def test_more_than_8_series_flagged(self):
+        # 12 distinct countries on the color channel.
+        rows = []
+        for c in range(12):
+            for yr in range(3):
+                rows.append({"year": 2000 + yr, "v": c + yr, "country": f"C{c}"})
+        ds = _ds("multi", [
+            {"name": "year", "type": "number"}, {"name": "v", "type": "number"},
+            {"name": "country", "type": "string"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "multi", "caption": "Twelve country lines.",
+            "vega_lite": {"mark": "line",
+                          "encoding": {"x": {"field": "year", "type": "quantitative"},
+                                       "y": {"field": "v", "type": "quantitative"},
+                                       "color": {"field": "country", "type": "nominal"}}},
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("too-many-series", _checks(findings))
+        self.assertEqual(_by_check(findings, "too-many-series")[0].severity, "warn")
+
+    def test_8_series_not_flagged(self):
+        rows = []
+        for c in range(8):
+            for yr in range(3):
+                rows.append({"year": 2000 + yr, "v": c + yr, "country": f"C{c}"})
+        ds = _ds("multi", [
+            {"name": "year", "type": "number"}, {"name": "v", "type": "number"},
+            {"name": "country", "type": "string"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "multi", "caption": "Eight country lines.",
+            "vega_lite": {"mark": "line",
+                          "encoding": {"x": {"field": "year", "type": "quantitative"},
+                                       "y": {"field": "v", "type": "quantitative"},
+                                       "color": {"field": "country", "type": "nominal"}}},
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("too-many-series", _checks(findings))
+
+    def test_quantitative_color_not_flagged(self):
+        """A quantitative color is a continuous scale (no legend list) — never flagged
+        even with many distinct values."""
+        rows = [{"x": i, "y": i, "heat": float(i)} for i in range(50)]
+        ds = _ds("heat", [
+            {"name": "x", "type": "number"}, {"name": "y", "type": "number"},
+            {"name": "heat", "type": "number"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "heat", "caption": "A heatmap.",
+            "vega_lite": {"mark": "rect",
+                          "encoding": {"x": {"field": "x", "type": "ordinal"},
+                                       "y": {"field": "y", "type": "ordinal"},
+                                       "color": {"field": "heat", "type": "quantitative"}}},
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("too-many-series", _checks(findings))
+
+
+# ---------------------------------------------------------------------------
+# Check 3: annotation out of range.
+# ---------------------------------------------------------------------------
+
+class TestAnnotationRange(unittest.TestCase):
+
+    def _line_ds_and_visual(self, annotations):
+        rows = [{"year": 2000 + i, "v": 10 + i} for i in range(10)]  # year 2000..2009, v 10..19
+        ds = _ds("series", [
+            {"name": "year", "type": "number"}, {"name": "v", "type": "number"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "series", "caption": "A short series.",
+            "annotations": annotations,
+            "vega_lite": {"mark": "line",
+                          "encoding": {"x": {"field": "year", "type": "quantitative"},
+                                       "y": {"field": "v", "type": "quantitative"}}},
+        }
+        return ds, vis
+
+    def test_point_annotation_outside_x_range_flagged(self):
+        # year 1950 is before the series starts (2000) -> orphan marker / axis stretch.
+        ds, vis = self._line_ds_and_visual([
+            {"type": "point", "x": 1950, "y": 15, "text": "way too early"},
+        ])
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("annotation-out-of-range", _checks(findings))
+        self.assertEqual(_by_check(findings, "annotation-out-of-range")[0].severity, "warn")
+
+    def test_point_annotation_outside_y_range_flagged(self):
+        ds, vis = self._line_ds_and_visual([
+            {"type": "point", "x": 2005, "y": 999, "text": "off the top"},
+        ])
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("annotation-out-of-range", _checks(findings))
+
+    def test_in_range_point_annotation_not_flagged(self):
+        ds, vis = self._line_ds_and_visual([
+            {"type": "point", "x": 2005, "y": 15, "text": "right in the middle"},
+        ])
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("annotation-out-of-range", _checks(findings))
+
+    def test_threshold_in_range_not_flagged(self):
+        ds, vis = self._line_ds_and_visual([
+            {"type": "y-threshold", "value": 18, "label": "target"},
+        ])
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("annotation-out-of-range", _checks(findings))
+
+    def test_reference_threshold_modestly_below_data_not_flagged(self):
+        # A target line just below the data (an unmet SDG goal) is a legitimate
+        # reference line, not an orphan marker — the example-story-annotated case.
+        ds, vis = self._line_ds_and_visual([
+            {"type": "y-threshold", "value": 5, "label": "target (not yet reached)"},
+        ])  # data v in [10,19]; 5 is < one span (9) below -> allowed
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("annotation-out-of-range", _checks(findings))
+
+    def test_reference_threshold_absurdly_far_flagged(self):
+        ds, vis = self._line_ds_and_visual([
+            {"type": "y-threshold", "value": -500, "label": "stranded line"},
+        ])
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("annotation-out-of-range", _checks(findings))
+
+    def test_band_far_outside_flagged(self):
+        # data x in [2000,2009]; a band running to 2200 stretches the axis badly.
+        ds, vis = self._line_ds_and_visual([
+            {"type": "x-band", "start": 2005, "end": 2200, "label": "future"},
+        ])
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("annotation-out-of-range", _checks(findings))
+
+    def test_band_slight_overhang_not_flagged(self):
+        # A band that overhangs the data by less than one data-span is fine (shading an era).
+        ds, vis = self._line_ds_and_visual([
+            {"type": "x-band", "start": 2000, "end": 2012, "label": "era"},
+        ])
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("annotation-out-of-range", _checks(findings))
+
+    def test_ordinal_annotation_off_axis_flagged(self):
+        rows = [{"cat": c, "v": i} for i, c in enumerate(["A", "B", "C"])]
+        ds = _ds("bars", [
+            {"name": "cat", "type": "string"}, {"name": "v", "type": "number"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "bars", "caption": "Three bars.",
+            "annotations": [{"type": "point", "x": "Z", "y": 1, "text": "no such cat"}],
+            "vega_lite": {"mark": "bar",
+                          "encoding": {"x": {"field": "cat", "type": "nominal"},
+                                       "y": {"field": "v", "type": "quantitative"}}},
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("annotation-out-of-range", _checks(findings))
+
+
+# ---------------------------------------------------------------------------
+# Clean chart: nothing fires.
+# ---------------------------------------------------------------------------
+
+class TestCleanChart(unittest.TestCase):
+
+    def test_clean_small_chart_raises_nothing(self):
+        rows = [{"gdp": 1000 * i, "life": 60 + i, "region": "EU" if i % 2 else "AS"}
+                for i in range(10)]
+        ds = _ds("scatter", [
+            {"name": "gdp", "type": "number"}, {"name": "life", "type": "number"},
+            {"name": "region", "type": "string"},
+        ], rows)
+        vis = {
+            "id": "v1", "dataset_id": "scatter",
+            "caption": "Life expectancy against GDP per capita across ten countries.",
+            "annotations": [{"type": "point", "x": 5000, "y": 65, "text": "midpoint"}],
+            "vega_lite": {"mark": "point",
+                          "encoding": {"x": {"field": "gdp", "type": "quantitative"},
+                                       "y": {"field": "life", "type": "quantitative"},
+                                       "color": {"field": "region", "type": "nominal"}}},
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertEqual(findings, [])
+
+
+# ---------------------------------------------------------------------------
+# Examples must not false-alarm.
+# ---------------------------------------------------------------------------
+
+class TestExamplesNoFalseAlarm(unittest.TestCase):
+
+    def test_examples_have_no_warn_or_fatal(self):
+        for fn in EXAMPLE_FILES:
+            with open(os.path.join(EXAMPLES_DIR, fn), "r", encoding="utf-8") as f:
+                bundle = json.load(f)
+            findings = render_lint.run_render_checks(bundle)
+            non_advisory = [f for f in findings if f.severity != "advisory"]
+            self.assertEqual(
+                non_advisory, [],
+                f"{fn} unexpectedly raised non-advisory render findings: "
+                f"{[repr(f) for f in non_advisory]}",
+            )
+
+    def test_examples_pass_strict_cli(self):
+        for fn in EXAMPLE_FILES:
+            path = os.path.join(EXAMPLES_DIR, fn)
+            proc = subprocess.run(
+                [sys.executable, os.path.join(_AGENT_DIR, "render_lint.py"),
+                 "--strict", path],
+                capture_output=True, text=True,
+            )
+            self.assertEqual(proc.returncode, 0,
+                             f"{fn} failed render_lint --strict:\n{proc.stdout}\n{proc.stderr}")
+
+
+# ---------------------------------------------------------------------------
+# CLI / severity discipline.
+# ---------------------------------------------------------------------------
+
+class TestCLI(unittest.TestCase):
+
+    def _run(self, bundle, *flags):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as tf:
+            json.dump(bundle, tf)
+            path = tf.name
+        try:
+            return subprocess.run(
+                [sys.executable, os.path.join(_AGENT_DIR, "render_lint.py"), *flags, path],
+                capture_output=True, text=True,
+            )
+        finally:
+            os.unlink(path)
+
+    def test_warning_does_not_fail_without_strict(self):
+        rows = [{"year": 1965 + i, "gdp": 1000 + i, "co2": 5 + i * 0.1} for i in range(57)]
+        ds = _ds("traj", [
+            {"name": "year", "type": "number"}, {"name": "gdp", "type": "number"},
+            {"name": "co2", "type": "number"},
+        ], rows)
+        b = _bundle([ds], [_connected_scatter_visual("traj")])
+        proc = self._run(b)
+        self.assertEqual(proc.returncode, 0)  # warning, but no --strict -> exit 0
+        self.assertIn("point-label-crowding", proc.stdout)
+
+    def test_warning_fails_under_strict(self):
+        rows = [{"year": 1965 + i, "gdp": 1000 + i, "co2": 5 + i * 0.1} for i in range(57)]
+        ds = _ds("traj", [
+            {"name": "year", "type": "number"}, {"name": "gdp", "type": "number"},
+            {"name": "co2", "type": "number"},
+        ], rows)
+        b = _bundle([ds], [_connected_scatter_visual("traj")])
+        proc = self._run(b, "--strict")
+        self.assertEqual(proc.returncode, 1)  # --strict promotes the warning to fatal
+
+    def test_json_output(self):
+        rows = [{"year": 1965 + i, "gdp": 1000 + i, "co2": 5 + i * 0.1} for i in range(57)]
+        ds = _ds("traj", [
+            {"name": "year", "type": "number"}, {"name": "gdp", "type": "number"},
+            {"name": "co2", "type": "number"},
+        ], rows)
+        b = _bundle([ds], [_connected_scatter_visual("traj")])
+        proc = self._run(b, "--json")
+        payload = json.loads(proc.stdout)
+        self.assertTrue(any(f["check"] == "point-label-crowding" for f in payload["findings"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
