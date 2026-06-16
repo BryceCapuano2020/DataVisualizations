@@ -155,6 +155,22 @@ class TestOverclaimWeakR(unittest.TestCase):
                     caption="x vs y (Pearson r = 0.90, n = 40).")
         self.assertNotIn("overclaim-weak-r", _checks(critique.run_critique_checks(b)))
 
+    def test_negated_tight_coupling_on_weak_r_not_flagged(self):
+        # A NEGATED tight-coupling phrase asserts independence, honest on a weak r — the
+        # real oil dek case ("oil dependence no longer tracks national wealth").
+        for claim in ("Oil dependence no longer tracks national wealth.",
+                      "Across countries oil intensity barely tracks income.",
+                      "Wealth does not track footballing strength."):
+            b = _bundle(dek=claim, r=0.17, caption="x vs y (r = 0.17, n = 79).")
+            self.assertNotIn("overclaim-weak-r", _checks(critique.run_critique_checks(b)),
+                             msg=claim)
+
+    def test_unnegated_tight_coupling_on_weak_r_still_flagged(self):
+        # A bare (un-negated) tight-coupling claim on a weak r is still an overclaim.
+        b = _bundle(finding="GDP tracks happiness across 90 nations.", r=0.17,
+                    caption="x vs y (r = 0.17, n = 90).")
+        self.assertIn("overclaim-weak-r", _checks(critique.run_critique_checks(b)))
+
 
 # ---------------------------------------------------------------------------
 # Check 2: textbook / known pattern.

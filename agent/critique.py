@@ -80,10 +80,29 @@ STRONG_RELATIONSHIP_PHRASES = [
     "has no bearing",
 ]
 
-# Words whose presence in a STRONG-language match means it is a hedge, not a claim, so we
-# do not flag. (e.g. "no longer tracks" is itself a reversal claim and SHOULD flag; but
-# "does not track" as pure negation is rarer — we keep the list small and conservative.)
-# Intentionally empty for now: the phrase list above is curated to be assertive.
+# A tight-coupling phrase asserts a strong POSITIVE relationship; NEGATED in context
+# ("no longer tracks", "barely tracks", "doesn't track") it asserts INDEPENDENCE and is
+# honest precisely when r is weak — so we do NOT flag a negated tight-coupling phrase.
+# Reversal words ("vanished", "collapsed", "decoupled", ...) are inherently strong-change
+# claims and are NOT negation-exempt. No-relationship phrases are honest on a weak r.
+_TIGHT_COUPLING = {
+    "tracks", "track closely", "tracks closely", "moves in lockstep", "in lockstep",
+    "mirrors", "marches in step", "tightly linked", "closely linked",
+    "goes hand in hand", "hand in hand", "strongly predicts", "predicts",
+    "perfectly", "lockstep",
+}
+_NO_REL = {
+    "no link", "no relationship", "no correlation", "unrelated",
+    "nothing to do with", "has no bearing",
+}
+# A negator appearing just before a tight-coupling phrase (allowing up to ~2 words between,
+# e.g. "no longer closely tracks") flips the phrase to an honest independence claim.
+_NEGATOR_RE = re.compile(
+    r"(?:\bno longer\b|\bno\b|\bnot\b|n['’]t\b|\bnever\b|\bbarely\b|\bhardly\b|"
+    r"\bscarcely\b|\bdoes\s+not\b|\bfails?\s+to\b|\bstops?\b|\bstopped\b|\bceas\w*\b)"
+    r"(?:\W+\w+){0,2}\W*$",
+    re.IGNORECASE,
+)
 
 # Tautology / circularity heuristic. Pairs of word-stems that, when BOTH appear in the
 # finding/dek/title, suggest the relationship may be true by construction (one variable
@@ -312,18 +331,32 @@ def _check_overclaim(bundle, findings):
         _flag_overclaim_if_weak(cap, backing, f"visuals[{i}].caption", findings)
 
 
+def _is_negated(text, start):
+    """True if a negator immediately precedes position `start` (within ~2 words), turning a
+    tight-coupling phrase into an honest independence statement ("no longer tracks",
+    "barely tracks", "doesn't track")."""
+    window = text[max(0, start - 40):start]
+    return bool(_NEGATOR_RE.search(window))
+
+
 def _flag_overclaim_if_weak(text, backing_abs_r, where, findings):
-    """If `text` asserts a strong/reversal/no-link relationship but the r backing it is
-    weak (|r| < WEAK_R_THRESHOLD) or entirely absent, flag it."""
-    hits = [phrase for phrase, pat in _STRONG_PATTERNS if pat.search(text)]
-    if not hits:
-        return
-    # A no-relationship assertion ("no link", "unrelated") is honest precisely when r is
-    # weak, so it is NOT an overclaim. Only the tight-coupling / reversal claims overclaim
-    # on a weak r. Partition the hits.
-    no_rel = {"no link", "no relationship", "no correlation", "unrelated",
-              "nothing to do with", "has no bearing"}
-    asserts_strong = [h for h in hits if h.lower() not in no_rel]
+    """If `text` asserts a strong/reversal relationship but the r backing it is weak
+    (|r| < WEAK_R_THRESHOLD) or entirely absent, flag it. A no-relationship assertion
+    ("no link", "unrelated") and a NEGATED tight-coupling phrase ("no longer tracks") both
+    assert independence — honest precisely when r is weak — so neither is an overclaim."""
+    asserts_strong = []
+    for phrase, pat in _STRONG_PATTERNS:
+        p = phrase.lower()
+        if p in _NO_REL:
+            continue  # asserting independence is honest precisely when r is weak
+        claim_here = False
+        for m in pat.finditer(text):
+            if p in _TIGHT_COUPLING and _is_negated(text, m.start()):
+                continue  # "no longer tracks" / "barely tracks" — honest no-relationship
+            claim_here = True
+            break
+        if claim_here:
+            asserts_strong.append(phrase)
     if not asserts_strong:
         return
 
