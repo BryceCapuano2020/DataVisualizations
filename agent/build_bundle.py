@@ -232,6 +232,33 @@ def _safe_field(ds_id):
     return ds_id.replace("-", "_")
 
 
+def _demean_transform(entity_field, fields):
+    """THE single source of truth for the in-spec within-entity (fixed-effects) demean.
+
+    Returns the Vega-Lite `transform` list that, with NO Python-precomputed columns,
+    demeans each of `fields` by its mean WITHIN each entity (grouped by `entity_field`):
+
+      1. one `joinaggregate` computing the mean of every field grouped by `entity_field`,
+         into helper columns `_<field>_entity_mean`;
+      2. one `calculate` per field producing `<field>_within` = raw value − entity mean.
+
+    Output/helper column names are deterministic and collision-safe; the resulting
+    `<field>_within` columns are what a within scatter encodes (the point cloud IS the
+    within relationship — no per-entity color/detail, so it lints clean)."""
+    mean_col = lambda f: f"_{f}_entity_mean"
+    joinagg = {
+        "joinaggregate": [
+            {"op": "mean", "field": f, "as": mean_col(f)} for f in fields
+        ],
+        "groupby": [entity_field],
+    }
+    calcs = [
+        {"calculate": f"datum['{f}'] - datum['{mean_col(f)}']", "as": f"{f}_within"}
+        for f in fields
+    ]
+    return [joinagg] + calcs
+
+
 def _math_log(v):
     import math
     return math.log(v)
@@ -1102,11 +1129,16 @@ class BundleBuilder:
         integrity by construction. within fits never set `pooled`.
 
         `entities` restricts the panel to a subset of entity keys/labels BEFORE the fit (for
-        a focused within story). The default visual is a connected scatter — x = the first
-        predictor, y = the outcome, one connected path per entity — the canonical within/FE
-        trajectory plot. The caption summarizes the headline within-vs-pooled (between)
-        contrast for the top predictor. Returns the visual id; the derived dataset id is
-        stored on self._last_within.
+        a focused within story). The default visual is a DEMEANED within-transformation
+        scatter: an in-spec joinaggregate→calculate (via _demean_transform) demeans the first
+        predictor and the outcome by their entity mean, and a plain circle-mark point cloud
+        plots demeaned-predictor (x) vs demeaned-outcome (y). There is NO color/detail keyed
+        on the entity — the point cloud itself IS the within relationship — so the default
+        lints clean under render_lint --strict (no too-many-series legend). The demean lives
+        only in the spec; the shipped RAW rows carry verbatim parent values, no extra columns.
+        The caption summarizes the headline within-vs-pooled (between) contrast for the top
+        predictor. Returns the visual id; the derived dataset id is stored on
+        self._last_within.
 
         Unlike the cross-section helpers, the outcome + predictor catalog parents are auto-
         added FULL (no year trim) — the within fit needs the whole time range, not a single
@@ -1234,11 +1266,18 @@ class BundleBuilder:
                     f"holding each entity's stable level constant (fixed effects)."
                 )
 
-        # --- The within/FE trajectory visual: a connected scatter, one path per entity. ---
+        # --- The within visual: an IN-SPEC demeaned within-transformation scatter. A
+        # joinaggregate→calculate (the shared _demean_transform) demeans the first predictor
+        # and the outcome by their entity mean; the chart is a plain circle-mark point cloud
+        # of demeaned-X vs demeaned-Y. No entity color/detail (so it lints clean under
+        # --strict) — the point cloud IS the within relationship. The demean is spec-only;
+        # the shipped RAW rows are unchanged (verbatim parent values, no extra columns). ---
+        pred0 = pred_fields[0]
+        transform = _demean_transform(entity_field, [pred0, outcome_field])
         tooltip_default = [
             {"field": "country", "type": "nominal"},
             {"field": "year", "type": "ordinal"},
-            {"field": pred_fields[0], "type": "quantitative"},
+            {"field": pred0, "type": "quantitative"},
             {"field": outcome_field, "type": "quantitative"},
         ]
         if not has_year:
@@ -1246,14 +1285,13 @@ class BundleBuilder:
             tooltip_default = [t for t in tooltip_default if t["field"] != "year"]
         spec = {
             "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
-            "mark": {"type": "line", "point": True, "opacity": 0.7, "strokeWidth": 1.5},
+            "transform": transform,
+            "mark": {"type": "circle", "opacity": 0.5},
             "encoding": {
-                "x": {"field": pred_fields[0], "type": "quantitative",
-                      "title": x_title or pred_fields[0].replace("_", " ")},
-                "y": {"field": outcome_field, "type": "quantitative",
-                      "title": y_title or outcome_field.replace("_", " ")},
-                "color": {"field": "country", "type": "nominal", "title": entity_field},
-                "detail": {"field": "country", "type": "nominal"},
+                "x": {"field": f"{pred0}_within", "type": "quantitative",
+                      "title": x_title or f"{pred0.replace('_', ' ')} (within entity)"},
+                "y": {"field": f"{outcome_field}_within", "type": "quantitative",
+                      "title": y_title or f"{outcome_field.replace('_', ' ')} (within entity)"},
                 "tooltip": tooltip if tooltip is not None else tooltip_default,
             },
         }

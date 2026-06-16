@@ -5,8 +5,9 @@ effects) panel finding.
 The load-bearing promise: a within bundle the builder produces RECOMPUTE-PASSES the
 integrity gate (which demeans the shipped columns by the entity key and refits the within
 model), carries a within model badge (within=True, n_entities), declares the entity key +
-outcome + predictor columns and NO residual columns, and ships a connected line+point
-within/FE trajectory visual. Tampering the badge r2 must produce a fatal finding; a non-
+outcome + predictor columns and NO residual columns, and ships an IN-SPEC demeaned within-
+transformation scatter (a plain point cloud, no per-entity color/detail) that lints clean
+under render_lint --strict. Tampering the badge r2 must produce a fatal finding; a non-
 panel pair must raise ValueError.
 
 Mirrors test_build_bundle_structure.py's real-_DATA_DIR sourcing (gated to skip when the
@@ -28,6 +29,7 @@ for p in (_AGENT_DIR, _REPO_ROOT):
 import build_bundle  # noqa: E402
 from build_bundle import BundleBuilder  # noqa: E402
 import integrity  # noqa: E402
+import render_lint  # noqa: E402
 
 _OUTCOME = "happiness"
 _PRED = "gdp-per-capita"
@@ -98,16 +100,36 @@ def test_within_dataset_declares_keys_no_residual_columns():
 
 
 @pytest.mark.skipif(not _HAS_WITHIN, reason="catalog data not materialised")
-def test_within_visual_is_connected_line_point_scatter():
+def test_within_visual_is_demeaned_scatter():
     bundle = _within_bundle().build()
     spec = bundle["visuals"][0]["vega_lite"]
-    assert spec["mark"]["type"] == "line"
-    assert spec["mark"]["point"] is True
+    # A plain circle-mark point cloud (no connected line).
+    assert spec["mark"]["type"] == "circle"
+    # In-spec demean: a joinaggregate grouped by the entity key + calculate(s) producing
+    # the *_within fields (no Python-precomputed columns).
+    transform = spec["transform"]
+    assert isinstance(transform, list) and transform
+    joinaggs = [t for t in transform if "joinaggregate" in t]
+    assert len(joinaggs) == 1
+    assert joinaggs[0]["groupby"] == ["iso3"]   # grouped by the entity key
+    calc_as = {t["as"] for t in transform if "calculate" in t}
+    assert "gdp_per_capita_within" in calc_as
+    assert "happiness_within" in calc_as
     enc = spec["encoding"]
-    assert enc["x"]["field"] == "gdp_per_capita"
-    assert enc["y"]["field"] == "happiness"
-    assert enc["detail"]["field"] == "country"   # one connected path per entity
-    assert enc["color"]["field"] == "country"
+    assert enc["x"]["field"] == "gdp_per_capita_within"
+    assert enc["y"]["field"] == "happiness_within"
+    # NO color/detail keyed on the entity — the point cloud IS the within relationship.
+    assert "color" not in enc or enc["color"]["field"] != "country"
+    assert "detail" not in enc or enc["detail"]["field"] != "country"
+
+
+@pytest.mark.skipif(not _HAS_WITHIN, reason="catalog data not materialised")
+def test_within_default_visual_passes_render_lint_strict():
+    bundle = _within_bundle().build()
+    findings = render_lint.run_render_checks(bundle)
+    assert [f for f in findings if f.is_fatal(strict=True)] == [], (
+        "the default within visual must lint clean under render_lint --strict "
+        f"(got: {findings})")
 
 
 @pytest.mark.skipif(not _HAS_WITHIN, reason="catalog data not materialised")
