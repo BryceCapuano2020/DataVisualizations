@@ -18,6 +18,15 @@
  * OUTPUT:
  *   screenshots written to verification/ (01-home.png, 02-story.png,
  *   03-review-queue.png, 04-draft-review.png if a draft exists)
+ *   plus per-visual crops of each story figure: verification/visual-<NN>-<slug>.png
+ *
+ * PER-VISUAL MODE:
+ *   On every story page (the primary slug + any EXTRA_STORY_SLUGS) the harness
+ *   also screenshots EACH visual individually by clipping to its <figure>
+ *   container's bounding box, so a reviewer can scrutinize one chart at a time.
+ *   Each crop is asserted to have actually drawn (a non-zero-size nested
+ *   svg/canvas/img inside the figure). On by default; disable with
+ *   PER_VISUAL=0 if you only want the whole-page screenshots.
  *
  * Playwright is installed as a devDependency in frontend/node_modules.
  * The Chromium binary is cached under ~/Library/Caches/ms-playwright.
@@ -51,6 +60,8 @@ try {
 const BASE_URL = process.env.BASE_URL ?? 'http://localhost:5173';
 const ADMIN_TOKEN = process.env.ADMIN_TOKEN ?? 'testtoken';
 const VERIFICATION_DIR = path.join(projectRoot, 'verification');
+// Per-visual screenshot pass is on by default; PER_VISUAL=0 disables it.
+const PER_VISUAL = process.env.PER_VISUAL !== '0';
 
 // Ensure verification dir exists.
 fs.mkdirSync(VERIFICATION_DIR, { recursive: true });
@@ -84,6 +95,83 @@ async function visitPage(browser, url, { label, screenshotPath, setup } = {}) {
 
   await ctx.close();
   return { consoleErrors, pageErrors };
+}
+
+function slugify(text, fallback) {
+  const s = (text ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return s || fallback;
+}
+
+/**
+ * Per-visual pass: on a story page, screenshot EACH visual's <figure> container
+ * individually (clipped to its bounding box, which works even though Vega draws
+ * into a nested DOM) and assert each one actually drew a chart.
+ *
+ * Selector rationale: each visual renders as exactly one <figure> (VisualBlock),
+ * in document order, with a <figcaption> for naming. The visual id is not exposed
+ * as a DOM attribute, so we key filenames by index + slugified caption.
+ *
+ * @returns {Promise<{found:number, drew:number, blank:number, files:string[]}>}
+ */
+async function screenshotEachVisual(page, storyKey) {
+  // Pull per-figure metadata in document order.
+  const figures = await page.$$('figure');
+  const results = [];
+
+  for (let i = 0; i < figures.length; i++) {
+    const fig = figures[i];
+
+    // Caption text (for the filename) + drew/blank assertion in one eval.
+    const meta = await fig.evaluate((el) => {
+      const cap = el.querySelector('figcaption');
+      const caption = cap ? cap.innerText.trim() : '';
+      // Descend into nested svg/canvas/img — Vega renders into these.
+      let drew = false;
+      let maxArea = 0;
+      for (const node of el.querySelectorAll('svg, canvas, img')) {
+        const r = node.getBoundingClientRect();
+        const area = r.width * r.height;
+        if (area > maxArea) maxArea = area;
+        if (r.width > 20 && r.height > 20) drew = true;
+      }
+      return { caption, drew, maxArea: Math.round(maxArea) };
+    });
+
+    const idx = String(i + 1).padStart(2, '0');
+    const slug = slugify(meta.caption, `${slugify(storyKey, 'story')}-${idx}`);
+    const file = path.join(VERIFICATION_DIR, `visual-${idx}-${slug}.png`);
+
+    // Element-clipped screenshot (works for the nested Vega DOM).
+    let shotOk = true;
+    try {
+      await fig.screenshot({ path: file });
+    } catch (e) {
+      shotOk = false;
+      log(`  ! could not screenshot figure #${i + 1}: ${e.message}`);
+    }
+
+    results.push({ idx, slug, file, drew: meta.drew, shotOk });
+
+    const status = meta.drew ? 'drew' : 'BLANK';
+    const mark = meta.drew ? '✔' : '✘';
+    log(`  ${mark} visual #${i + 1} [${status}] → ${file}`);
+    log(`      caption: ${meta.caption.slice(0, 70) || '(none)'}`);
+    if (!meta.drew) {
+      log(`      WARNING: no non-zero svg/canvas/img inside this figure (max area ${meta.maxArea}px²)`);
+    }
+  }
+
+  const drew = results.filter((r) => r.drew).length;
+  return {
+    found: results.length,
+    drew,
+    blank: results.length - drew,
+    files: results.map((r) => r.file),
+  };
 }
 
 // ── main ─────────────────────────────────────────────────────────────────────
@@ -189,8 +277,25 @@ let chartFailed = false;
 
   await page.screenshot({ path: path.join(VERIFICATION_DIR, '02-story.png'), fullPage: true });
   log(`  Screenshot saved: ${path.join(VERIFICATION_DIR, '02-story.png')}`);
+
+  let perVisual = null;
+  if (PER_VISUAL) {
+    log('  ── Per-visual pass (clip each <figure> individually):');
+    perVisual = await screenshotEachVisual(page, 'global-child-mortality-decline');
+    log(`  Per-visual: ${perVisual.found} visual(s) found, ${perVisual.drew} drew, ${perVisual.blank} blank`);
+    if (perVisual.found === 0) {
+      chartFailed = fail('Story page per-visual: no <figure> visuals found') || true;
+      anyFailed = true;
+    } else if (perVisual.blank > 0) {
+      chartFailed = fail(`Story page per-visual: ${perVisual.blank} visual(s) rendered blank`) || true;
+      anyFailed = true;
+    } else {
+      pass(`Story page per-visual: all ${perVisual.found} visual(s) drew`);
+    }
+  }
+
   const errs = consoleErrors.length + pageErrors.length;
-  summary.push({ page: 'Story', consoleErrors: consoleErrors.length, pageErrors: pageErrors.length, chartPassed: !chartFailed });
+  summary.push({ page: 'Story', consoleErrors: consoleErrors.length, pageErrors: pageErrors.length, chartPassed: !chartFailed, perVisual });
   if (errs > 0) {
     log(`  Console errors: ${consoleErrors.join(' | ')}`);
     log(`  Page errors:    ${pageErrors.join(' | ')}`);
@@ -247,8 +352,25 @@ for (const slug of extraSlugs) {
   const shot = path.join(VERIFICATION_DIR, `0${extraIndex}-${slug}.png`);
   await page.screenshot({ path: shot, fullPage: true });
   log(`  Screenshot saved: ${shot}`);
+
+  let perVisual = null;
+  if (PER_VISUAL) {
+    log('  ── Per-visual pass (clip each <figure> individually):');
+    perVisual = await screenshotEachVisual(page, slug);
+    log(`  Per-visual: ${perVisual.found} visual(s) found, ${perVisual.drew} drew, ${perVisual.blank} blank`);
+    if (perVisual.found === 0) {
+      thisChartFailed = fail(`${slug} per-visual: no <figure> visuals found`) || thisChartFailed;
+      anyFailed = true;
+    } else if (perVisual.blank > 0) {
+      thisChartFailed = fail(`${slug} per-visual: ${perVisual.blank} visual(s) rendered blank`) || thisChartFailed;
+      anyFailed = true;
+    } else {
+      pass(`${slug} per-visual: all ${perVisual.found} visual(s) drew`);
+    }
+  }
+
   const errs = consoleErrors.length + pageErrors.length;
-  summary.push({ page: `Story ${slug}`, consoleErrors: consoleErrors.length, pageErrors: pageErrors.length, chartPassed: !thisChartFailed });
+  summary.push({ page: `Story ${slug}`, consoleErrors: consoleErrors.length, pageErrors: pageErrors.length, chartPassed: !thisChartFailed, perVisual });
   if (errs > 0) {
     log(`  Console errors: ${consoleErrors.join(' | ')}`);
     log(`  Page errors:    ${pageErrors.join(' | ')}`);
@@ -339,7 +461,10 @@ log('');
 log('═══════════════════ SUMMARY ═══════════════════');
 for (const row of summary) {
   const chartStr = 'chartPassed' in row ? ` | Charts: ${row.chartPassed ? 'PASS' : 'FAIL'}` : '';
-  log(`  ${row.page}: console_errors=${row.consoleErrors} page_errors=${row.pageErrors}${chartStr}`);
+  const pv = row.perVisual
+    ? ` | Visuals: ${row.perVisual.found} (${row.perVisual.drew} drew, ${row.perVisual.blank} blank)`
+    : '';
+  log(`  ${row.page}: console_errors=${row.consoleErrors} page_errors=${row.pageErrors}${chartStr}${pv}`);
 }
 log('');
 if (anyFailed) {
