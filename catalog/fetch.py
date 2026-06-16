@@ -306,7 +306,7 @@ def fetch_country_entry(entry: dict, raw_bytes: bytes) -> tuple[list, list, dict
 
 def _annual_reduce(observations, reduce_mean: bool):
     """observations: list of (year:str, value:float). Return dict year-> annual value.
-    If reduce_mean, average all obs in a year (monthly series); else last/only value."""
+    If reduce_mean, average all obs in a year (sub-annual series); else last/only value."""
     by_year = {}
     for year, val in observations:
         by_year.setdefault(year, []).append(val)
@@ -319,7 +319,11 @@ def _annual_reduce(observations, reduce_mean: bool):
 def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
     url_template = entry["source_url"]          # contains {STATE}
     out_value_col = entry["value_columns"][0]
-    reduce_mean = entry["id"] == "us-state-unemployment"  # monthly -> annual mean
+    # How a sub-annual FRED series collapses to one value per state-year is declared in the
+    # manifest entry, not hardcoded: annual_reduction="mean" averages all obs in a year (the
+    # conventional annualization for a monthly/quarterly rate, level, or index), else the
+    # last/only value is kept. An already-annual series can omit the field (last-of-one == it).
+    reduce_mean = entry.get("annual_reduction", "last") == "mean"
 
     out_headers = ["fips", "state", "year", out_value_col]
     out_rows = []

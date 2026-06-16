@@ -130,6 +130,22 @@ class TestDatasetEntries(unittest.TestCase):
                 f"{eid}: country_year entry needs a non-empty value_header",
             )
 
+    def test_us_state_source_url_has_state_placeholder(self):
+        """us_state entries are FRED-templated: fetch.py substitutes a 2-letter
+        USPS code for the literal '{STATE}' token in source_url for each of the
+        50 states + DC. An entry without the placeholder would fetch the same
+        (broken) URL 51 times, so require the token explicitly."""
+        for entry in self.datasets:
+            if entry["entity_grain"] != "us_state":
+                continue
+            eid = entry["id"]
+            url = entry["source_url"]
+            self.assertIn(
+                "{STATE}", url,
+                f"{eid}: us_state source_url must contain the '{{STATE}}' "
+                f"placeholder fetch.py substitutes per state, got {url!r}",
+            )
+
     def test_country_year_uses_owid_grapher_url(self):
         """Country-year entries are served by the generic OWID-grapher path, so
         their source_url must be a grapher .csv (guards against accidentally

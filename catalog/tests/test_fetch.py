@@ -261,6 +261,33 @@ class TestCoverageThreshold(unittest.TestCase):
         self.assertEqual(coverage["states_ok"], len(fetch.USPS_TO_FIPS))
         self.assertGreater(len(rows), 0)
 
+    def test_annual_reduction_mean_averages_subannual_obs(self):
+        """annual_reduction='mean' averages all of a year's sub-annual obs; absent it keeps
+        the last value. Drives off the manifest field, not a hardcoded id."""
+        # Two quarters in 2020 (10, 20) and one obs in 2021 (8).
+        fred = _make_fred_csv(
+            "XXHPI", [["2020-03-01", "10"], ["2020-09-01", "20"], ["2021-06-01", "8"]])
+        base = {
+            "id": "us-state-subannual-test",
+            "entity_grain": "us_state",
+            "source_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id={STATE}HPI",
+            "value_columns": ["v"],
+            "cadence": "quarterly",
+        }
+        with patch("catalog.fetch.http_get", return_value=fred), \
+             patch.object(fetch, "COVERAGE_THRESHOLD_PCT", 0.90):
+            mean_entry = dict(base, annual_reduction="mean")
+            _, mean_rows, _ = fetch.fetch_us_state_entry(mean_entry)
+            last_rows = fetch.fetch_us_state_entry(dict(base))[1]  # default: last value
+
+        def _val(rows, year):
+            return next(r[3] for r in rows if r[2] == year)
+
+        # mean: 2020 -> (10+20)/2 = 15.0 (rounded 2dp); last: 2020 -> 20 (last quarter)
+        self.assertEqual(_val(mean_rows, "2020"), 15.0)
+        self.assertEqual(_val(last_rows, "2020"), 20.0)
+        self.assertEqual(_val(mean_rows, "2021"), 8.0)
+
     def test_main_exits_nonzero_on_failed_entry(self):
         """main() must exit with code 1 if any entry fails."""
         entry = _minimal_entry("failing-entry")

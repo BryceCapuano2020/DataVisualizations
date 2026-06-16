@@ -354,7 +354,8 @@
       "license": "Public domain (US Government work); FRED terms of use",
       "value_columns": ["unemployment_rate"],
       "cadence": "monthly (fetch.py reduces to annual mean per state-year)",
-      "notes": "One FRED series per state, id pattern '<STATE>UR' where STATE is the 2-letter USPS code (e.g. CAUR, NYUR). fetch.py iterates all 50 states + DC, maps each to zero-padded FIPS, averages the monthly values to an annual rate, and emits tidy long [fips, state, year, unemployment_rate]. source_url in the per-row meta records the templated pattern."
+      "annual_reduction": "mean",
+      "notes": "One FRED series per state, id pattern '<STATE>UR' where STATE is the 2-letter USPS code (e.g. CAUR, NYUR). fetch.py iterates all 50 states + DC, maps each to zero-padded FIPS, averages the monthly values to an annual rate (annual_reduction='mean'), and emits tidy long [fips, state, year, unemployment_rate]. source_url in the per-row meta records the templated pattern."
     },
     {
       "id": "us-state-gdp",
@@ -381,6 +382,47 @@
       "value_columns": ["population_thousands"],
       "cadence": "annual",
       "notes": "FRED id pattern '<STATE>POP' (e.g. CAPOP). Annual. fetch.py maps USPS code to zero-padded FIPS and emits tidy long [fips, state, year, population_thousands]. Enables per-capita normalization of the other US-state series."
+    },
+    {
+      "id": "us-state-personal-income-per-capita",
+      "title": "US state per-capita personal income (current dollars)",
+      "domain": "economy",
+      "entity_grain": "us_state",
+      "join_keys": ["fips", "year"],
+      "source_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id={STATE}PCPI",
+      "publisher": "FRED (St. Louis Fed) / BEA",
+      "license": "Public domain (US Government work); FRED terms of use",
+      "value_columns": ["personal_income_per_capita"],
+      "cadence": "annual",
+      "notes": "FRED id pattern '<STATE>PCPI' (e.g. CAPCPI, NYPCPI, TXPCPI, DCPCPI). Annual, current dollars, ~1929-present. fetch.py iterates all 50 states + DC, maps each USPS code to zero-padded FIPS, and emits tidy long [fips, state, year, personal_income_per_capita]; the series is already annual so the annual reduction keeps one value per state-year. Verified for CA/NY/TX/DC this session (2025 latest). Joins to us-state-gdp and us-state-population on [fips, year]."
+    },
+    {
+      "id": "us-state-house-price-index",
+      "title": "US state all-transactions house price index (1980 Q1 = 100)",
+      "domain": "economy",
+      "entity_grain": "us_state",
+      "join_keys": ["fips", "year"],
+      "source_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id={STATE}STHPI",
+      "publisher": "FRED (St. Louis Fed) / FHFA",
+      "license": "Public domain (US Government work); FRED terms of use",
+      "value_columns": ["house_price_index"],
+      "cadence": "quarterly (fetch.py reduces to annual mean per state-year)",
+      "annual_reduction": "mean",
+      "notes": "FRED id pattern '<STATE>STHPI' (e.g. CASTHPI, NYSTHPI, TXSTHPI, DCSTHPI). FHFA All-Transactions House Price Index, quarterly, index value normalized to 1980 Q1 = 100, ~1975 Q1-present. fetch.py iterates all 50 states + DC, maps each USPS code to zero-padded FIPS, and reduces the quarterly observations to the annual mean per state-year (annual_reduction='mean'), emitting tidy long [fips, state, year, house_price_index]. Verified for CA/NY/TX/DC this session. Because it is an index (not a dollar level), it is comparable WITHIN a state over time, not in absolute levels across states."
+    },
+    {
+      "id": "us-state-nonfarm-employment",
+      "title": "US state total nonfarm employment (all employees, thousands)",
+      "domain": "economy",
+      "entity_grain": "us_state",
+      "join_keys": ["fips", "year"],
+      "source_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id={STATE}NA",
+      "publisher": "FRED (St. Louis Fed) / BLS CES",
+      "license": "Public domain (US Government work); FRED terms of use",
+      "value_columns": ["nonfarm_employment_thousands"],
+      "cadence": "monthly (fetch.py reduces to annual mean per state-year)",
+      "annual_reduction": "mean",
+      "notes": "FRED id pattern '<STATE>NA' (e.g. CANA, NYNA, TXNA, DCNA). BLS Current Employment Statistics, all employees on nonfarm payrolls, thousands of persons, monthly, 1990-01-present. fetch.py iterates all 50 states + DC, maps each USPS code to zero-padded FIPS, and reduces the monthly observations to the annual mean per state-year (annual_reduction='mean'), emitting tidy long [fips, state, year, nonfarm_employment_thousands]. Verified for CA/NY/TX/DC this session. Joins to us-state-population on [fips, year] for an employment-to-population view."
     }
   ],
   "classification_conventions": {
