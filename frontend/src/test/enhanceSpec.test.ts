@@ -233,6 +233,33 @@ describe('enhanceSpec — area charts get a hover crosshair + tooltip', () => {
   });
 });
 
+// ── Choropleth: missing-data countries render as grey, not holes ───────────
+
+describe('enhanceSpec — choropleth fills unmatched countries grey', () => {
+  it('layers a no-data base under the data layer and filters unmatched lookups', () => {
+    const spec = {
+      data: { url: 'https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json', format: { type: 'topojson', feature: 'countries' } },
+      projection: { type: 'equalEarth' },
+      transform: [{ lookup: 'id', from: { data: { name: 'source' }, key: 'm49', fields: ['fertility_rate'] } }],
+      mark: { type: 'geoshape', stroke: '#fff', strokeWidth: 0.3 },
+      encoding: { color: { field: 'fertility_rate', type: 'quantitative' } },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const layers = enhanced.layer as Record<string, unknown>[];
+    expect(Array.isArray(layers)).toBe(true);
+    expect(layers.length).toBe(2);
+    // base layer: a solid grey fill, NO transform (draws the whole geometry)
+    const baseMark = layers[0].mark as Record<string, unknown>;
+    expect(baseMark.type).toBe('geoshape');
+    expect(typeof baseMark.fill).toBe('string');
+    expect(layers[0].transform).toBeUndefined();
+    // data layer: keeps the lookup AND filters out unmatched (isValid) rows
+    const dataTransforms = JSON.stringify(layers[1].transform);
+    expect(dataTransforms).toContain('lookup');
+    expect(dataTransforms).toContain('isValid');
+  });
+});
+
 // ── Layered specs get default hover tooltips ───────────────────────────────
 
 describe('enhanceSpec — layered/composite marks get a default tooltip', () => {

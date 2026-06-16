@@ -777,22 +777,39 @@ function enhanceHeatmap(spec: AnyRec): AnyRec {
 // it gives a quantitative color channel a sequential scheme, draws hairline
 // region borders, adds a hover emphasis, and guarantees the map has a height
 // (a geoshape with no height collapses, since width is responsive).
+// A muted slate for regions with no value — clearly LAND (lighter than the dark
+// ocean/background) but receding next to the colored, data-bearing regions.
+const NO_DATA_FILL = '#39414f';
+
 function enhanceGeoshape(spec: AnyRec): AnyRec {
   const enc: AnyRec = spec.encoding ?? {};
   const markBase = typeof spec.mark === 'object' ? spec.mark : {};
   const tooltip = enc.tooltip ?? [enc.color, enc.detail].filter(Boolean);
+  const bg = cssBackground();
 
   const color = { ...(enc.color ?? {}) };
   if (color.field && color.type === 'quantitative' && !color.scale) {
     color.scale = { scheme: 'yelloworangered' };
   }
 
-  return {
-    ...spec,
-    // A full-width world map is ~2:1, so ~360px tall avoids the large vertical
-    // dead-band a taller box leaves (the projection fits to width, then centers
-    // vertically). Agent-set heights win.
-    height: spec.height ?? 360,
+  // The values arrive via a lookup against the FULL geometry, so any country
+  // absent from the dataset gets an undefined value and would render as a hole —
+  // looks like missing land. Draw the whole geometry in a flat "no data" gray
+  // FIRST, then the choropleth on top with only the matched regions (filter out
+  // the unmatched lookups). Gaps then read as grey land, not missing land.
+  const colorField: string | undefined = enc.color?.field;
+  const { mark: _m, encoding: _e, transform, ...rest } = spec;
+  const transforms: AnyRec[] = Array.isArray(transform) ? transform : [];
+  const dataTransforms = colorField
+    ? [...transforms, { filter: `isValid(datum[${JSON.stringify(colorField)}])` }]
+    : transforms;
+
+  const baseLayer: AnyRec = {
+    // No transform → every country in the geometry, painted "no data" gray.
+    mark: { ...markBase, type: 'geoshape', fill: NO_DATA_FILL, stroke: bg, strokeWidth: 0.5 },
+  };
+  const dataLayer: AnyRec = {
+    ...(dataTransforms.length ? { transform: dataTransforms } : {}),
     params: [{ name: 'geohover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
     mark: { ...markBase, type: 'geoshape' },
     encoding: {
@@ -800,9 +817,18 @@ function enhanceGeoshape(spec: AnyRec): AnyRec {
       color,
       tooltip,
       // Hairline borders between regions; thicken + darken the hovered one.
-      stroke: { condition: { param: 'geohover', empty: false, value: palette().ink }, value: cssBackground() },
+      stroke: { condition: { param: 'geohover', empty: false, value: palette().ink }, value: bg },
       strokeWidth: { condition: { param: 'geohover', empty: false, value: 1.4 }, value: 0.5 },
     },
+  };
+
+  return {
+    ...rest,
+    // A full-width world map is ~2:1, so ~360px tall avoids the large vertical
+    // dead-band a taller box leaves (the projection fits to width, then centers
+    // vertically). Agent-set heights win.
+    height: spec.height ?? 360,
+    layer: [baseLayer, dataLayer],
   };
 }
 
