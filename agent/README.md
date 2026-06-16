@@ -1,8 +1,10 @@
 # DataViz Pipeline Agent
 
-This directory contains the scheduled agent pipeline that anchors each run to a current
-news story, builds a sourced Story bundle giving the data-driven context behind it, and
-submits it to the DataViz API as a draft for human review.
+This directory contains the scheduled agent pipeline. Each run **starts by observing the
+live news** (harvesting real headlines), extracts candidate themes from what is actually
+there, finds a true-but-surprising data finding about one of them, builds a sourced Story
+bundle, and submits it to the DataViz API as a draft for human review. Observation precedes
+hypothesis — the agent never picks an angle from memory and then searches to confirm it.
 
 ---
 
@@ -13,6 +15,7 @@ submits it to the DataViz API as a draft for human review.
 | `PROMPT.md` | The operating prompt given to the scheduled Claude agent on each run. Encodes the 8 pipeline stages, source constraints, billing hygiene, and hard validation checklist. |
 | `scoring.md` | The candidate **scoring rubric** (value function) the agent applies in Stage 2/3: four 0–3 axes (Novelty-to-informed-reader, Timeliness, Non-circularity, Synthesis depth) with bands, hard gates, and worked examples. A durable artifact a later automated critic stage can attack. |
 | `submit.py` | Helper script: validates a Story bundle JSON file against `schema/story.schema.json`, then POSTs it to the API. Supports `--dry-run` to validate without POSTing. **A bad bundle never reaches the API** — the script exits nonzero on any validation failure. |
+| `news.py` | Discovery script (the news analog of the data catalog): harvests **current headlines** from a curated set of agent-fetchable RSS/Atom feeds (Al Jazeera, Google News, BBC, Guardian, NPR, PBS, CNBC) and prints them structured (headline / source / url / date), with a `--json` mode. The agent runs it FIRST (Stage 1) to **observe what is actually in the news** and extract candidate themes — instead of guessing an angle from memory and searching to confirm it. Stdlib-only; fails gracefully per source; exits nonzero only if every source fails. |
 | `check_dedupe.py` | Helper script: fetches `GET /api/stories` and prints existing published slugs + titles, so the agent knows what topics to avoid repeating. |
 | `SCHEDULE.md` | Operator documentation: how to register the twice-weekly schedule, required env vars, billing/auth constraints, and the human review workflow. |
 | `README.md` | This file. |
@@ -22,9 +25,10 @@ submits it to the DataViz API as a draft for human review.
 ## Run flow (one pipeline execution)
 
 ```
-check_dedupe.py          →   prints existing slugs (Stage 1)
+news.py                  →   harvests live headlines → themes (Stage 1, observe)
+check_dedupe.py          →   prints existing slugs (Stage 1, dedupe)
      ↓
-Agent discovers + vets      (Stages 2–3, internal to the agent prompt)
+Agent turns themes into candidates + vets   (Stages 2–3, internal to the agent prompt)
      ↓
 Agent fetches real data     (Stage 4, via web/API fetches)
      ↓
@@ -44,11 +48,22 @@ Human reviews /api/admin/drafts   →   approves or rejects (Stage 7 handoff)
 ### 1. Check Python compiles
 
 ```bash
-python3 -m py_compile agent/submit.py agent/check_dedupe.py
+python3 -m py_compile agent/submit.py agent/check_dedupe.py agent/news.py
 echo "Compile: OK"
 ```
 
-### 2. Validate the example story (no server needed)
+### 2. Harvest live headlines (Stage 1 observe)
+
+```bash
+python3 agent/news.py            # human-readable, grouped by source
+python3 agent/news.py --json     # machine-readable for the agent
+```
+
+Expected: current headlines from at least one feed; exit 0 (nonzero only if every
+source is blocked). The unit tests (`python3 -m unittest discover -s agent`) mock all
+HTTP, so they run without network.
+
+### 3. Validate the example story (no server needed)
 
 ```bash
 python3 agent/submit.py --dry-run schema/examples/example-story.json
@@ -56,7 +71,7 @@ python3 agent/submit.py --dry-run schema/examples/example-story.json
 
 Expected: `VALIDATION PASSED`, exit 0.
 
-### 3. Check dedupe against a running server
+### 4. Check dedupe against a running server
 
 ```bash
 # Start the server first (from the project root):
@@ -65,7 +80,7 @@ export API_BASE=http://localhost:8080
 python3 agent/check_dedupe.py
 ```
 
-### 4. Submit the example story as a real draft (server must be running)
+### 5. Submit the example story as a real draft (server must be running)
 
 ```bash
 export API_BASE=http://localhost:8080
@@ -75,7 +90,7 @@ python3 agent/submit.py schema/examples/example-story.json
 
 Expected: HTTP 201 with `{"id": "...", "slug": "global-child-mortality-decline"}`.
 
-### 5. Run the full agent pipeline interactively
+### 6. Run the full agent pipeline interactively
 
 Open Claude Code and paste the contents of `agent/PROMPT.md` as your prompt, with the
 working directory set to the project root. The agent will run all 8 stages and call

@@ -30,15 +30,25 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    the hard gates, and a worked negative example live in **`agent/scoring.md`**; Stage 2 scores
    every candidate against it and Stage 3 selects by the composite.
 
-2. **Real data only.** Every number in every dataset row must come from a source you
+2. **Observe before you hypothesize — and never search to confirm an angle you already
+   picked (anti-confirmation).** Start every run by *reading what is actually in the news*
+   (`agent/news.py`, Stage 1), and let the candidate themes emerge from those real
+   headlines. Every search or fetch you do in discovery must be to **find what is there**,
+   never to **validate a conclusion you already want**. Motivated queries like "news this
+   week confirming <my angle>" are banned: they retrieve only agreement and launder a guess
+   into a fact. If you catch yourself googling to back up a topic you chose from memory,
+   stop — that is the failure mode this pipeline exists to prevent. The news-first harvest is
+   the *structural* fix: you read the front page first, so there is nothing to confirm.
+
+3. **Real data only.** Every number in every dataset row must come from a source you
    fetched (or a catalog entry materialised) during this run. Never recall, estimate, or
    invent data from memory. If you cannot get real data, abandon the topic.
 
-3. **Full provenance on every dataset.** No dataset is valid without all four:
+4. **Full provenance on every dataset.** No dataset is valid without all four:
    `source_url`, `publisher`, `license`, `retrieved_at` (RFC3339). Omitting any is a hard
    error. Catalog entries carry these through unchanged — preserve them verbatim.
 
-4. **Compute every statistic; never hand-write one.** Any number in a caption, `finding`,
+5. **Compute every statistic; never hand-write one.** Any number in a caption, `finding`,
    `callout`, or `stats` badge — a correlation, slope, ratio, difference, count, extreme —
    must be **computed in code this run from the actual rows you ship**, not eyeballed or
    recalled. A `pearson_r` you typed by hand is prose. **Whenever you ship a
@@ -53,26 +63,26 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    fabricated. Use `catalog/join.py` to compute correlations and robustness; copy the
    numbers it prints.
 
-5. **Correlation is a fact; causation is prose (hard guardrail).** State relationships as
+6. **Correlation is a fact; causation is prose (hard guardrail).** State relationships as
    measured numbers, never as explanations. The words **because, due to, driven by, leads
    to, leading to, causes, caused by, results in, suggesting, as a result of, thanks to**
    are banned from `dek`, `finding`, and every caption — the integrity gate fails on a
    hit. A loose correlation is presented honestly as a *curiosity*, with its `stats` badge
    and a robustness note; let the reader judge.
 
-6. **Do NOT write narrative prose.** No analysis paragraphs, no "why this matters"
+7. **Do NOT write narrative prose.** No analysis paragraphs, no "why this matters"
    sections, no article blurbs, no `narrative_md`. The story communicates through the
    *selection* of data, the *order* of visuals, **factual** captions, the `finding`/
    `expectation` one-liners, the `callout` numbers, dataset provenance, and links to real
    articles. If you are writing an explanatory paragraph, stop and delete it.
 
-7. **Tell ONE story — an ordered narrative arc, not a chart dump.** Pick a **throughline**
+8. **Tell ONE story — an ordered narrative arc, not a chart dump.** Pick a **throughline**
    (one question) and make every visual a *beat* that advances it. The narrative is
    carried **structurally** — by which datasets you pick, the order the visuals appear in,
    the annotations that point at the surprise, and the factual caption on each — never by
    prose. See "Stage 5 — Build the narrative arc".
 
-8. **Do NOT set or use `ANTHROPIC_API_KEY`.** The scheduled routine authenticates via
+9. **Do NOT set or use `ANTHROPIC_API_KEY`.** The scheduled routine authenticates via
    subscription OAuth. A set API key bypasses the subscription and bills at full API rates
    — the documented cause of large surprise charges.
 
@@ -80,9 +90,12 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
 
 ## Where surprises come from (the insight-shape menu)
 
-A "current news explainer" is the *weakest* shape — readers already know the conclusion.
-Reach for one of these instead. Each is a reliable generator of a true-but-counterintuitive
-finding:
+A live headline gives you the *theme and the timeliness peg* — never the conclusion. A
+"current news explainer" that just restates what the article already says is the *weakest*
+shape (readers already know the conclusion). The move is: take a theme from the real
+front page (Stage 1's harvest), then twist it into one of the surprise shapes below — *"the
+news is about X; what does the data say about X that the coverage misses?"* Each shape is a
+reliable generator of a true-but-counterintuitive finding:
 
 - **Normalization flip.** Take a famous ranking (total emissions, total GDP, total deaths)
   and re-rank it per-capita / per-dollar / per-hour / per-100k. The leaderboard inverts.
@@ -155,27 +168,54 @@ the catalog or a seed source you fetched.
 
 ## The 8 pipeline stages — execute in order
 
-### Stage 1 — Dedupe (run this first)
+### Stage 1 — Observe: harvest live headlines, then dedupe (run this first)
+
+**Observation precedes hypothesis.** Begin every run by reading what is *actually* in the
+news right now — not by recalling a topic and then searching to back it up (Prime directive
+2). The news catalog is your front page:
 
 ```
+python3 agent/news.py            # or --json for a machine-readable list
 python3 agent/check_dedupe.py
 ```
 
-Read the output; keep the existing slugs in mind so you don't repeat a topic.
+`news.py` harvests current headlines from a curated set of agent-fetchable RSS/Atom feeds
+(Al Jazeera, Google News, BBC, Guardian, NPR, PBS, CNBC) and prints each with its source,
+url, and publish date. **Read the harvest as raw observation.** From the headlines that
+actually appear, write down **3–5 recurring or striking *themes*** (e.g. "a new emissions
+report", "an election result", "a drug-approval story", "a food-price spike"). These themes
+— grounded in the real front page — are the seeds for Stage 2. This is the structural
+anti-confirmation mechanism: you extract candidates *from what is there* instead of guessing
+an angle and googling to confirm it.
 
-### Stage 2 — Find candidate angles and score them on the rubric
+Then run `check_dedupe.py`; keep the existing slugs in mind so you don't repeat a topic.
 
-Generate **3–5 candidate angles**. For each, write down — explicitly — the **surprise
-test**: the one-sentence **Expectation** and the one-sentence **Finding** that overturns it.
-Then sketch:
+> **Anti-confirmation rule (binding).** Every discovery search/fetch must aim to *find what
+> is there*, never to *validate a pre-chosen angle*. Do NOT issue queries shaped like "news
+> confirming <my idea>" — they return only agreement. If `news.py` fails entirely (all
+> sources blocked), you may fall back to a few **neutral, open** searches ("top news today",
+> a section front) to observe the landscape — never a leading query that names your
+> conclusion. The theme must come from the headlines, not from your prior.
+
+### Stage 2 — Turn observed themes into candidate angles and score them on the rubric
+
+Take the **themes you harvested in Stage 1** and, for each, ask the surprise question: *"the
+news is about this theme — what does the catalog or seed data say about it that overturns a
+reasonable prior?"* Generate **3–5 candidate angles** this way (each tied to a real headline
+theme, not invented from memory). For each, write down — explicitly — the **surprise test**:
+the one-sentence **Expectation** and the one-sentence **Finding** that overturns it. Then
+sketch:
 - The **insight shape** it uses (from the menu above).
 - The **throughline** — the single question the arc answers.
 - The **arc** — roughly 3–4 beats (establish → decompose → relate → consequence) the data
   can actually support. If a topic yields only one chart, it is too thin; drop it.
 - The **datasets** — name catalog ids (preferred) or seed-list URLs. For a cross-domain
   relationship, name the **two** datasets you'll join and the shared key.
-- The **news/real-world hook** — the specific recent article/event that makes the question
-  live, with its date if you have one (this feeds the Timeliness axis below).
+- The **news/real-world hook** — the specific harvested headline (Stage 1) that makes the
+  question live: cite its **source, url, and publish date** straight from the harvest. This
+  is what feeds the **Timeliness** axis below — a peg you read off the real front page, not
+  one you went looking for. (One of these harvested articles can later become a Stage 5
+  `articles` entry.)
 - Confirm the slug is new (Stage 1).
 
 **Then score every candidate on the rubric — and write the scores down.** The single fuzzy
@@ -187,7 +227,9 @@ Then sketch:
   fallacy "X correlates with longevity because both track wealth", "richer countries emit
   more", stock Simpson's-paradox chestnuts. A high `r` does **not** rescue a 0 here.
 - **Timeliness** (0–3, **weighted, not optional**) — a live news peg in the last ~7 days
-  scores 3; pure evergreen scores 0. This axis carries real weight now.
+  scores 3; pure evergreen scores 0. Score it off the **Stage 1 harvest**: a candidate whose
+  theme appears in today's `news.py` output with a publish date inside ~7 days is a 3. This
+  axis carries real weight now.
 - **Non-circularity / non-tautology** (0–3, **gated**) — true-by-construction or confounded-
   by-definition findings ("oil-producing economies are oil-intensive") score 0 and are
   disqualified.
@@ -208,8 +250,11 @@ Candidate: <name>  | Expectation: <…>  | Finding: <…>
 See the worked **negative example** (meat × life-expectancy, composite 3/12, gate-failed on
 Novelty) in `agent/scoring.md` — recognize that trap and do not pick it.
 
-You may run a few quick searches to check timeliness or to find supporting articles — keep
-it to a handful of queries. Token budget is real (~$20/mo of Agent SDK credit); stay lean.
+The Stage 1 harvest already gives you the timeliness pegs, so you should rarely need open
+search here. If you do run a query, it must be **neutral and exploratory** ("what else has
+been reported on <theme>") to broaden what you see — **never** a leading query that names
+your chosen conclusion to confirm it (Prime directive 2). Keep it to a handful of queries.
+Token budget is real (~$20/mo of Agent SDK credit); stay lean.
 
 ### Stage 3 — Vet (select by the composite, enforce the hard gates)
 
@@ -450,6 +495,10 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 
 ## Hard constraints (repeat these to yourself before submitting)
 
+- [ ] The run **started from observation**: `agent/news.py` was harvested in Stage 1 and the
+      chosen theme came from a real headline there — not from a topic recalled from memory and
+      then searched-to-confirm (anti-confirmation, Prime directive 2). No discovery query was
+      a leading "confirm <my angle>" search.
 - [ ] The story passes the **surprise test**: a stated `expectation` and a `finding` that
       genuinely overturns it. It is NOT a news explainer of an obvious conclusion.
 - [ ] The pick was **scored on the `agent/scoring.md` rubric** (Novelty / Timeliness /
