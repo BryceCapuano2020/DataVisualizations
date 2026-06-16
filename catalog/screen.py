@@ -49,6 +49,14 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
        python3 catalog/screen.py --typology --features a,b,c [--k N] \
            [--year auto|YYYY] [--min-n N] [--json]
 
+  6. CHANGE-POINT — "the trend breaks into distinct segments." Deterministically segment
+     ONE entity's time series (sliced from a panel) into piecewise-linear runs and report
+     where the slope changes (catalog.derive.segment_series_from_rows; fixed binary
+     segmentation, zero randomness). A panel REQUIRES --entity to pick the one series:
+       python3 catalog/screen.py --change-point <id> --entity <key-or-label> \
+           [--value <col>] [--min-n N] [--json]
+       python3 catalog/screen.py --scan-change-points [--min-n N] [--top K] [--json]
+
     --control     one or more catalog dataset ids to hold constant (comma-separated).
                   Aliases: 'loggdp'->gdp-per-capita (the log happens inside residualize),
                   'hdi'->the HDI series if present. Default: gdp-per-capita (then hdi).
@@ -82,6 +90,7 @@ try:
     from catalog.derive import (
         residualize, multi_regress, residuals_from_rows, cluster_entities,
         multi_join, _is_right_skewed, _sq_dist,
+        segment_series_from_rows,
     )
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
@@ -94,6 +103,7 @@ except Exception:  # pragma: no cover - path/layout fallback
     from catalog.derive import (
         residualize, multi_regress, residuals_from_rows, cluster_entities,
         multi_join, _is_right_skewed, _sq_dist,
+        segment_series_from_rows,
     )
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
@@ -945,6 +955,219 @@ def _standardized_points(rows, cl):
 
 
 # ---------------------------------------------------------------------------
+# Mode 6: CHANGE-POINT — segment ONE entity's time series (deterministic).
+# ---------------------------------------------------------------------------
+# Instead of a cross-section, ask "when did this ONE series change trend?". Catalog
+# datasets are entity x year panels, so change-point operates on a single entity sliced
+# from a panel: pick the entity, sort by year, hand (year, value) to derive's fixed binary
+# segmentation (segment_series_from_rows — zero randomness; the integrity gate recomputes
+# the SAME partition + fitted from the shipped columns). The breakpoints are the years the
+# slope inflects (recessions, regime shifts, convergence/divergence).
+
+
+def _label_col(headers):
+    """The human-label column of a panel (first of 'country'/'state' present), or None."""
+    for c in ("country", "state"):
+        if c in headers:
+            return c
+    return None
+
+
+def screen_change_point(series_id, entity=None, value=None, min_n=20, data_dir=None):
+    """Segment ONE entity's time series from a catalog panel into piecewise-linear runs.
+
+    series_id : a catalog dataset id (an entity x year panel, or a single-entity series).
+    entity    : REQUIRED on a multi-entity panel — matched against the entity-key column
+                (iso3/fips) OR the human-label column (country/state). Ignored (no filter)
+                when the dataset holds a single entity.
+    value     : the value column to segment (validated), or None = the first non-key,
+                non-label, non-year column.
+    min_n     : require at least this many years in the entity's series, else an error dict.
+
+    Returns a dict the CLI/JSON both render (mode 'change-point', the resolved entity, the
+    value column, n, n_segments, breakpoints as sorted-order indices + the year strings they
+    fall at, per-segment year ranges/slopes, and labels_by_year). n_segments==1 is a valid
+    'no detectable change point' result — returned, not an error. An {"error": ...} dict on a
+    catalog miss, a panel with no --entity, an unknown entity/value, or n < min_n.
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    ids = discover_ids(data_dir)
+    if series_id not in ids:
+        return {"error": f"series {series_id!r} not in catalog", "series": series_id}
+
+    headers, rows = _read_tidy(series_id, data_dir)
+    if "year" not in headers:
+        return {"error": f"series {series_id!r} has no 'year' column (not a time series)",
+                "series": series_id}
+    ekey = _entity_key(headers)
+    lcol = _label_col(headers)
+
+    # Resolve the entity. On a multi-entity panel --entity is required; on a single-entity
+    # series (one distinct entity value, or no entity key at all) proceed without filtering.
+    resolved_entity = None
+    chosen_rows = rows
+    if ekey is not None:
+        distinct = {r.get(ekey) for r in rows if r.get(ekey)}
+        if len(distinct) > 1:
+            if entity is None:
+                return {"error": f"series {series_id!r} is a panel of {len(distinct)} "
+                        "entities; pass --entity <key-or-label>", "series": series_id}
+            # Match against the entity key OR the label column.
+            matched = [r for r in rows if r.get(ekey) == entity
+                       or (lcol and r.get(lcol) == entity)]
+            if not matched:
+                return {"error": f"entity {entity!r} not found in {series_id!r} (by "
+                        f"{ekey!r} or {lcol!r})", "series": series_id}
+            chosen_rows = matched
+            ent_keys = {r.get(ekey) for r in matched}
+            resolved_entity = (entity if entity in ent_keys
+                               else (matched[0].get(lcol) or entity))
+        else:
+            resolved_entity = next(iter(distinct), None)
+    elif entity is not None:
+        # No entity key but a label column may still distinguish series.
+        if lcol is not None:
+            matched = [r for r in rows if r.get(lcol) == entity]
+            if not matched:
+                return {"error": f"entity {entity!r} not found in {series_id!r} (by "
+                        f"{lcol!r})", "series": series_id}
+            chosen_rows = matched
+            resolved_entity = entity
+
+    # Resolve the value column: explicit (validated) or the first non-key, non-label, non-
+    # year column.
+    if value is not None:
+        if value not in headers:
+            return {"error": f"value column {value!r} not in {series_id!r} "
+                    f"(have {headers})", "series": series_id}
+        vcol = value
+    else:
+        candidates = [h for h in headers if h not in KEY_COLS and h != lcol
+                      and h != "year"]
+        if not candidates:
+            return {"error": f"series {series_id!r} has no value column to segment",
+                    "series": series_id}
+        vcol = candidates[0]
+
+    chosen_rows = [r for r in chosen_rows if r.get("year")]
+    n = len(chosen_rows)
+    if n < min_n:
+        return {"error": f"n={n} < min_n={min_n} for entity {resolved_entity!r} in "
+                f"{series_id!r}", "series": series_id, "entity": resolved_entity, "n": n}
+
+    seg = segment_series_from_rows(chosen_rows, "year", vcol)
+    if seg is None:
+        return {"error": f"series for {resolved_entity!r} in {series_id!r} could not be "
+                "segmented (missing/non-numeric year or value)", "series": series_id,
+                "entity": resolved_entity, "n": n}
+
+    order = seg["order"]                       # chosen-row indices in time-sorted order
+    years_sorted = [str(chosen_rows[order[j]]["year"]) for j in range(len(order))]
+    break_years = [years_sorted[b] for b in seg["breakpoints"]]
+    labels = seg["labels"]
+    segments = []
+    for s in seg["segments"]:
+        segments.append({
+            "start": s["start"], "end": s["end"],
+            "start_year": years_sorted[s["start"]],
+            "end_year": years_sorted[s["end"] - 1],
+            "slope": s["slope"], "n": s["n"],
+        })
+    labels_by_year = {years_sorted[j]: labels[j] for j in range(len(order))}
+
+    return {
+        "mode": "change-point", "series": series_id, "entity": resolved_entity,
+        "value": vcol, "n": n, "n_segments": seg["n_segments"],
+        "breakpoints": list(seg["breakpoints"]), "break_years": break_years,
+        "segments": segments, "labels_by_year": labels_by_year,
+    }
+
+
+def screen_change_points_all(min_n=30, top=15, data_dir=None):
+    """Scan EVERY catalog dataset's every entity time series for a multi-segment trend, and
+    return the top `top` ranked by relative SSE reduction (how much the piecewise fit beats
+    a single line over the whole series). A lightweight surface for "which series have the
+    starkest trend breaks?".
+
+    For each dataset with a 'year' column, group rows by entity (the entity key if present,
+    else the label column, else the whole dataset as one series), segment any entity with
+    >= min_n years, and keep those with n_segments >= 2. sse_reduction = (sum of single-line
+    SSE over the whole series - sum of the per-segment SSEs) / whole-series SSE. Stdlib only.
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    ids = discover_ids(data_dir)
+    out = []
+    for sid in ids:
+        try:
+            headers, rows = _read_tidy(sid, data_dir)
+        except Exception:  # pragma: no cover - unreadable file, skip it
+            continue
+        if "year" not in headers:
+            continue
+        ekey = _entity_key(headers)
+        lcol = _label_col(headers)
+        gkey = ekey or lcol
+        vcols = [h for h in headers if h not in KEY_COLS and h != lcol and h != "year"]
+        if not vcols:
+            continue
+        vcol = vcols[0]
+        # Group rows into one series per entity (or the whole dataset if no grouping key).
+        groups = {}
+        for r in rows:
+            if not r.get("year"):
+                continue
+            g = r.get(gkey) if gkey else "__all__"
+            groups.setdefault(g, []).append(r)
+        for g, grows in groups.items():
+            if len(grows) < min_n:
+                continue
+            seg = segment_series_from_rows(grows, "year", vcol)
+            if seg is None or seg["n_segments"] < 2:
+                continue
+            whole_sse = _whole_line_sse(grows, vcol)
+            seg_sse = sum(s["sse"] for s in seg["segments"])
+            if whole_sse is None or whole_sse <= 0:
+                continue
+            reduction = (whole_sse - seg_sse) / whole_sse
+            order = seg["order"]
+            years_sorted = [str(grows[order[j]]["year"]) for j in range(len(order))]
+            break_years = [years_sorted[b] for b in seg["breakpoints"]]
+            # The resolved entity label: prefer the label column value of the first member.
+            label = (grows[0].get(lcol) if lcol else None) or g
+            out.append({
+                "series": sid, "entity": label, "n": len(grows),
+                "n_segments": seg["n_segments"], "break_years": break_years,
+                "sse_reduction": reduction,
+            })
+    out.sort(key=lambda d: (-d["sse_reduction"], d["series"], str(d["entity"])))
+    return out[:top]
+
+
+def _whole_line_sse(rows, value_field):
+    """The single-line OLS SSE of one entity's (year, value) series — the 'before' against
+    which a piecewise fit's SSE reduction is measured. None if the series is unfittable."""
+    xs, ys = [], []
+    for r in rows:
+        try:
+            xs.append(float(r["year"]))
+            ys.append(float(r[value_field]))
+        except (KeyError, TypeError, ValueError):
+            return None
+    n = len(xs)
+    if n < 2:
+        return None
+    mx = sum(xs) / n
+    my = sum(ys) / n
+    sxx = sum((x - mx) ** 2 for x in xs)
+    if sxx == 0:
+        return None
+    sxy = sum((xs[i] - mx) * (ys[i] - my) for i in range(n))
+    slope = sxy / sxx
+    intercept = my - slope * mx
+    return sum((ys[i] - (slope * xs[i] + intercept)) ** 2 for i in range(n))
+
+
+# ---------------------------------------------------------------------------
 # Mode 3: Simpson's / sign-reversal scanner.
 # ---------------------------------------------------------------------------
 # A pooled correlation whose sign DISAGREES with the consistent within-subgroup sign is a
@@ -1399,6 +1622,52 @@ def _print_typology(result):
         print(f"  members: {shown}{more}")
 
 
+def _print_change_point(res):
+    """Render the change-point segmentation (mode 6): the entity's trend segments."""
+    if res.get("error"):
+        print(f"ERROR: {res['error']}", file=sys.stderr)
+        sys.exit(1)
+    print("=" * 78)
+    print(f"CHANGE-POINT — {res['entity']}'s {res['value']} breaks into "
+          f"{res['n_segments']} trend segment(s)")
+    print(f"  series: {res['series']}    n years: {res['n']}    "
+          f"value: {res['value']}")
+    if res["break_years"]:
+        print(f"  break years: {', '.join(res['break_years'])} "
+              f"(where the slope inflects)")
+    else:
+        print("  break years: none — a single straight-line trend (no change point).")
+    print("=" * 78)
+    for i, s in enumerate(res["segments"]):
+        slope = s["slope"]
+        slope_s = "None" if slope is None else f"{slope:+.4g}"
+        print(f"\nSEGMENT {i}  ({s['start_year']}..{s['end_year']}, n={s['n']}):")
+        print(f"  slope (per year): {slope_s}")
+
+
+def _print_change_points_scan(rows, top):
+    """Render the catalog-wide change-point scan: the starkest multi-segment series."""
+    print("=" * 78)
+    print("CHANGE-POINT SCAN — the entity time series with the starkest trend breaks")
+    print(f"  ranked by relative SSE reduction (piecewise fit vs a single line); "
+          f"top {top}.")
+    print("=" * 78)
+    if not rows:
+        print("  (no entity series cleared min-n with >= 2 segments — try a lower "
+              "--min-n.)")
+        return
+    sid_w = max([len("series")] + [len(r["series"]) for r in rows] + [12])
+    ent_w = max([len("entity")] + [len(str(r["entity"])) for r in rows] + [10])
+    header = (f"{'#':>2}  {'series':<{sid_w}}  {'entity':<{ent_w}}  {'n':>3}  "
+              f"{'segs':>4}  {'sse_red':>7}  break years")
+    print(header)
+    print("-" * len(header))
+    for rank, r in enumerate(rows[:top], 1):
+        print(f"{rank:>2}  {r['series']:<{sid_w}}  {str(r['entity']):<{ent_w}}  "
+              f"{r['n']:>3}  {r['n_segments']:>4}  {r['sse_reduction']:>7.3f}  "
+              f"{', '.join(r['break_years'])}")
+
+
 def main():
     args = sys.argv[1:]
     as_json = "--json" in args
@@ -1411,6 +1680,10 @@ def main():
     defiers = None
     typology = False
     raw_features = None
+    change_point = None
+    scan_change_points = False
+    entity = None
+    value = None
     k = None
     year = "auto"
     min_n = 20
@@ -1436,6 +1709,14 @@ def main():
             typology = True; i += 1
         elif a == "--features":
             raw_features = args[i + 1]; i += 2
+        elif a == "--change-point":
+            change_point = args[i + 1]; i += 2
+        elif a == "--scan-change-points":
+            scan_change_points = True; i += 1
+        elif a == "--entity":
+            entity = args[i + 1]; i += 2
+        elif a == "--value":
+            value = args[i + 1]; i += 2
         elif a == "--k":
             k = int(args[i + 1]); i += 2
         elif a == "--year":
@@ -1490,6 +1771,23 @@ def main():
             print(json.dumps(result, indent=2))
             return
         _print_typology(result)
+        return
+
+    if change_point is not None:
+        result = screen_change_point(change_point, entity=entity, value=value,
+                                     min_n=min_n, data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_change_point(result)
+        return
+
+    if scan_change_points:
+        result = screen_change_points_all(min_n=min_n, top=top, data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_change_points_scan(result, top)
         return
 
     if reversals:

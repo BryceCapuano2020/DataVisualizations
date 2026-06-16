@@ -75,6 +75,7 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     regress_from_rows,
     residuals_from_rows,
     cluster_entities,
+    segment_series_from_rows,
     _ols_multi,
     _is_right_skewed,
     multi_join,
@@ -316,6 +317,7 @@ class BundleBuilder:
         self._articles = []
         self._robustness = {}        # dataset_id -> auto robustness sentence (from join diagnostics)
         self._last_regression = None  # metadata from the most recent add_regression call
+        self._last_change_point = None  # metadata from the most recent add_change_point call
 
     # --- story-level setters (chainable) ---
 
@@ -1347,6 +1349,225 @@ class BundleBuilder:
             # No k yielded a valid silhouette: same documented fallback screen uses.
             return 3, "fallback(3)", _final_silhouette(3)
         return best_k, "silhouette", best_sil
+
+    def add_change_point(self, series_id, entity=None, value=None, caption=None,
+                         visual_id=None, callout=None, annotations=None, ds_id=None,
+                         x_title=None, y_title=None, tooltip=None):
+        """Ship a STRUCTURE-FIRST "the trend breaks into N segments" finding.
+
+        Slices ONE entity's time series out of a catalog panel, deterministically segments
+        it (catalog.derive.segment_series_from_rows — fixed binary segmentation, zero
+        randomness), and ships a DERIVED dataset whose ONLY numeric value column (besides
+        `fitted`) is the raw series value, plus a string `segment` label and a numeric
+        `fitted` (the segment's piecewise-OLS prediction). Because the segment labels and
+        fitted values are computed from the EXACT shipped (year, value) floats, the integrity
+        gate recomputes the SAME partition + fitted and certifies it by construction (the
+        change-point analogue of add_typology's same_partition path — no stats badge).
+
+        series_id : a catalog dataset id (an entity x year panel, or a single-entity series).
+        entity    : REQUIRED on a multi-entity panel — matched against the entity-key column
+                    (iso3/fips) OR the label column (country/state). Ignored when the dataset
+                    holds a single entity.
+        value     : the value column to segment, or None = the first non-key, non-label,
+                    non-year column.
+
+        The default visual is a LAYERED line/scatter on year (quantitative): a faint context
+        line, observed points colored by `segment`, and the piecewise fitted trend (one line
+        per segment). Raises ValueError on a panel with no entity, an unknown entity/value,
+        or a series with no detectable change point (n_segments < 2 — not a change-point
+        story). The parent series is auto-added FULL (the whole time range, never trimmed —
+        a change point needs every year). Returns the visual id; the dataset id is stored on
+        self._last_change_point.
+        """
+        headers, raw = _read_catalog_csv(series_id)
+        if "year" not in headers:
+            raise ValueError(
+                f"{series_id!r} has no 'year' column; change-point needs a time series.")
+        ekey = next((k for k in _KEY_COLS if k != "year" and k in headers), None)
+        lcol = next((c for c in ("country", "state") if c in headers), None)
+
+        # Resolve the entity. On a multi-entity panel an entity is required; a single-entity
+        # series proceeds unfiltered. Match against the entity key OR the label column.
+        resolved_entity = None
+        chosen = raw
+        if ekey is not None:
+            distinct = {r.get(ekey) for r in raw if r.get(ekey)}
+            if len(distinct) > 1:
+                if entity is None:
+                    raise ValueError(
+                        f"{series_id!r} is a panel of {len(distinct)} entities; pass "
+                        "entity= (an entity key like an iso3/fips, or a country/state label) "
+                        "to pick the one series to segment.")
+                chosen = [r for r in raw if r.get(ekey) == entity
+                          or (lcol and r.get(lcol) == entity)]
+                if not chosen:
+                    raise ValueError(
+                        f"entity {entity!r} not found in {series_id!r} (by {ekey!r} or "
+                        f"{lcol!r}).")
+                ent_keys = {r.get(ekey) for r in chosen}
+                resolved_entity = (entity if entity in ent_keys
+                                   else (chosen[0].get(lcol) or entity))
+            else:
+                resolved_entity = next(iter(distinct), None)
+        elif entity is not None and lcol is not None:
+            chosen = [r for r in raw if r.get(lcol) == entity]
+            if not chosen:
+                raise ValueError(f"entity {entity!r} not found in {series_id!r} (by {lcol!r}).")
+            resolved_entity = entity
+
+        # Resolve the value column.
+        if value is not None:
+            if value not in headers:
+                raise ValueError(
+                    f"value column {value!r} is not a column of {series_id!r} (have {headers}).")
+            vcol = value
+        else:
+            candidates = [h for h in headers if h not in _KEY_COLS and h != lcol
+                          and h != "year"]
+            if not candidates:
+                raise ValueError(f"{series_id!r} has no value column to segment.")
+            vcol = candidates[0]
+
+        # Keep only rows with a year AND a clean numeric value — a real panel series can
+        # carry gap years (blank/non-numeric cells), and the segmentation needs a clean,
+        # contiguous (year, value) series. Coerce once here so float() cannot crash below.
+        def _num(v):
+            try:
+                return float(v)
+            except (TypeError, ValueError):
+                return None
+        chosen = [r for r in chosen
+                  if r.get("year") not in (None, "") and _num(r.get(vcol)) is not None]
+        label_label = resolved_entity if lcol else None
+        # The label column the dataset will carry (country/state) when present.
+        if lcol is not None and chosen:
+            label_label = chosen[0].get(lcol) or resolved_entity
+
+        # --- Build the SHIPPED rows FIRST as verbatim floats (the exact values the gate
+        # reads back), THEN segment those exact floats so the recompute matches bit-for-bit.
+        shipped = []          # full output rows (keys + label + value verbatim float)
+        seg_rows = []         # the (year, value) view fed to segment_series_from_rows
+        for r in chosen:
+            nr = {}
+            if ekey is not None:
+                nr[ekey] = _key_cell(r.get(ekey))
+            nr["year"] = _key_cell(r.get("year"))
+            if lcol is not None:
+                nr[lcol] = r.get(lcol)
+            nr[vcol] = float(r[vcol])
+            shipped.append(nr)
+            seg_rows.append({"year": nr["year"], vcol: nr[vcol]})
+
+        seg = segment_series_from_rows(seg_rows, "year", vcol)
+        if seg is None or seg["n_segments"] < 2:
+            raise ValueError(
+                f"series for {resolved_entity!r} in {series_id!r} has no detectable change "
+                "point; not a change-point story.")
+
+        # Map labels/fitted back to each shipped row via `order` (input indices in time-
+        # sorted order). Attach the segment label (string) and fitted (full precision).
+        order = seg["order"]
+        labels = seg["labels"]
+        fitted = seg["fitted"]
+        for j, src_i in enumerate(order):
+            shipped[src_i]["segment"] = str(labels[j])
+            shipped[src_i]["fitted"] = fitted[j]
+        break_years = [str(seg_rows[order[b]]["year"]) for b in seg["breakpoints"]]
+        n_segments = seg["n_segments"]
+
+        # Auto-add the parent FULL (the whole time range — never trim; a change point needs
+        # every year). derived_from = [series_id].
+        self.add_catalog_dataset(series_id)
+
+        ent_slug = "".join(ch.lower() if ch.isalnum() else "-"
+                           for ch in str(resolved_entity or "series"))
+        new_id = ds_id or f"{series_id}-segments-{ent_slug}"
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        # Columns: [entity key], year, [label->country/state], value, segment, fitted.
+        # EXACTLY one numeric value column besides `fitted` (the integrity contract).
+        columns = []
+        if ekey is not None:
+            columns.append({"name": ekey, "type": "string"})
+        columns.append({"name": "year", "type": "string"})
+        if lcol is not None:
+            columns.append({"name": lcol, "type": "string"})
+        columns.append({"name": vcol, "type": "number"})
+        columns.append({"name": "segment", "type": "string"})
+        columns.append({"name": "fitted", "type": "number"})
+
+        note = (
+            f"Deterministic change-point segmentation of catalog dataset {series_id!r}, "
+            f"entity {resolved_entity!r}, value column {vcol!r}, by "
+            f"catalog.derive.segment_series_from_rows (fixed binary segmentation, zero "
+            f"randomness): the (year, {vcol}) series is sorted by year and partitioned into "
+            f"{n_segments} piecewise-OLS segments. The 'segment' label is each point's "
+            f"contiguous segment index and 'fitted' is its segment's OLS prediction; both "
+            f"carry verbatim from the shipped values (the gate recomputes the SAME partition "
+            f"+ fitted). Detected break years: {', '.join(break_years) or 'none'}."
+        )
+        meta = _load_meta(series_id)
+        self._datasets.append({
+            "id": new_id,
+            "columns": columns,
+            "rows": shipped,
+            "source_url": meta["source_url"],
+            "publisher": meta["publisher"],
+            "license": meta["license"],
+            "retrieved_at": _now_rfc3339(),
+            "derived_from": [series_id],
+            "methodology_note": note,
+        })
+        self._dataset_ids.add(new_id)
+
+        cap_label = label_label or resolved_entity or series_id
+        if caption is None:
+            caption = (
+                f"{cap_label}'s {vcol.replace('_', ' ')} breaks into {n_segments} trend "
+                f"segments; the change points fall at {', '.join(break_years)}."
+            )
+
+        layer1 = {
+            "mark": {"type": "line", "color": "#cccccc", "opacity": 0.5, "point": False},
+            "encoding": {
+                "x": {"field": "year", "type": "quantitative", "title": x_title or "year"},
+                "y": {"field": vcol, "type": "quantitative",
+                      "title": y_title or vcol.replace("_", " ")},
+            },
+        }
+        layer2 = {
+            "mark": {"type": "circle", "size": 55, "opacity": 0.85},
+            "encoding": {
+                "x": {"field": "year", "type": "quantitative"},
+                "y": {"field": vcol, "type": "quantitative"},
+                "color": {"field": "segment", "type": "nominal", "title": "segment"},
+                "tooltip": tooltip if tooltip is not None else [
+                    {"field": "year", "type": "ordinal"},
+                    {"field": vcol, "type": "quantitative"},
+                    {"field": "segment", "type": "nominal"},
+                ],
+            },
+        }
+        layer3 = {
+            "mark": {"type": "line", "strokeWidth": 3},
+            "encoding": {
+                "x": {"field": "year", "type": "quantitative"},
+                "y": {"field": "fitted", "type": "quantitative"},
+                "color": {"field": "segment", "type": "nominal"},
+            },
+        }
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "layer": [layer1, layer2, layer3],
+        }
+        vid = self.add_visual(
+            new_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations,
+        )
+        self._last_change_point = {"visual_id": vid, "source_dataset_id": new_id,
+                                   "break_years": break_years, "n_segments": n_segments}
+        return vid
 
     def add_bubble(self, dataset_id, x, y, size, color=None, caption=None,
                    stats_from=None, x_title=None, y_title=None, size_title=None,
