@@ -211,6 +211,110 @@ class TestInnerJoinSemantics(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# Test: single-year cross-section mode (--year)
+# ---------------------------------------------------------------------------
+
+class TestSingleYearCrossSection(unittest.TestCase):
+
+    def _two_year_fixture(self, td):
+        """A 2-year panel (USA/FRA/DEU) whose per-year correlations diverge:
+        2020 is perfectly POSITIVE, 2021 is perfectly NEGATIVE; pooled is in between."""
+        _write_csv(td, "a", ["iso3", "year", "val_a"], [
+            ["USA", "2020", "1"],
+            ["FRA", "2020", "2"],
+            ["DEU", "2020", "3"],
+            ["USA", "2021", "1"],
+            ["FRA", "2021", "2"],
+            ["DEU", "2021", "3"],
+        ])
+        _write_csv(td, "b", ["iso3", "year", "val_b"], [
+            ["USA", "2020", "10"],
+            ["FRA", "2020", "20"],
+            ["DEU", "2020", "30"],   # 2020: a and b both ascending -> r = +1
+            ["USA", "2021", "30"],
+            ["FRA", "2021", "20"],
+            ["DEU", "2021", "10"],   # 2021: a ascending, b descending -> r = -1
+        ])
+
+    def test_year_restricts_to_that_years_rows(self):
+        """--year=2020 joins on iso3 only over the 3 rows of 2020; r equals an
+        independently-computed Pearson over just those rows."""
+        with tempfile.TemporaryDirectory() as td:
+            self._two_year_fixture(td)
+            res = inner_join("a", "b", data_dir=td, year=2020)
+            self.assertEqual(res["n"], 3)
+            self.assertEqual(res["year"], "2020")
+            # join on the non-year key only
+            self.assertEqual(res["on"], ["iso3"])
+            self.assertNotIn("year", res["on"])
+            years = {r["year"] for r in res["rows"]}
+            self.assertEqual(years, {"2020"})
+            indep = _pearson([1.0, 2.0, 3.0], [10.0, 20.0, 30.0])
+            self.assertAlmostEqual(res["stats"]["pearson_r"], indep, places=10)
+            self.assertAlmostEqual(res["stats"]["pearson_r"], 1.0, places=10)
+
+    def test_year_accepts_string_or_int(self):
+        """year matches the string-typed CSV column whether passed as int or str."""
+        with tempfile.TemporaryDirectory() as td:
+            self._two_year_fixture(td)
+            r_int = inner_join("a", "b", data_dir=td, year=2021)
+            r_str = inner_join("a", "b", data_dir=td, year="2021")
+            self.assertEqual(r_int["n"], 3)
+            self.assertAlmostEqual(r_int["stats"]["pearson_r"], -1.0, places=10)
+            self.assertEqual(r_int["stats"]["pearson_r"], r_str["stats"]["pearson_r"])
+
+    def test_pooled_differs_from_single_year(self):
+        """The pooled (no --year) r provably differs from a single-year r — the
+        exact bug class this mode fixes."""
+        with tempfile.TemporaryDirectory() as td:
+            self._two_year_fixture(td)
+            pooled = inner_join("a", "b", data_dir=td)              # pools both years
+            cross = inner_join("a", "b", data_dir=td, year=2020)    # one year only
+            self.assertEqual(pooled["n"], 6)
+            self.assertEqual(cross["n"], 3)
+            self.assertAlmostEqual(cross["stats"]["pearson_r"], 1.0, places=10)
+            # pooled r is NOT +1 (2021 pulls it down); the two numbers diverge.
+            self.assertNotAlmostEqual(
+                pooled["stats"]["pearson_r"], cross["stats"]["pearson_r"], places=3
+            )
+
+    def test_year_on_dataset_without_year_column_errors(self):
+        """--year on a dataset lacking a 'year' column raises a clear error."""
+        with tempfile.TemporaryDirectory() as td:
+            # a has year, b does not
+            _write_csv(td, "a", ["iso3", "year", "val_a"], [
+                ["USA", "2020", "1"], ["FRA", "2020", "2"], ["DEU", "2020", "3"],
+            ])
+            _write_csv(td, "b", ["iso3", "val_b"], [
+                ["USA", "10"], ["FRA", "20"], ["DEU", "30"],
+            ])
+            with self.assertRaises(ValueError) as ctx:
+                inner_join("a", "b", data_dir=td, year=2020)
+            msg = str(ctx.exception)
+            self.assertIn("year", msg.lower())
+            self.assertIn("b", msg)
+
+    def test_emitted_rows_reproduce_reported_r(self):
+        """The emitted rows are exactly the cross-section, and recomputing _pearson
+        over them reproduces the reported r — the badge-match guarantee."""
+        with tempfile.TemporaryDirectory() as td:
+            self._two_year_fixture(td)
+            res = inner_join("a", "b", data_dir=td, year=2021)
+            rows = res["rows"]
+            self.assertEqual(len(rows), res["n"])
+            self.assertTrue(all(r["year"] == "2021" for r in rows))
+            xs = [r["value_a"] for r in rows]
+            ys = [r["value_b"] for r in rows]
+            recomputed = _pearson(xs, ys)
+            self.assertEqual(recomputed, res["stats"]["pearson_r"])
+            # And it survives a JSON round-trip (the shape the CLI --json emits).
+            rt = json.loads(json.dumps(res))
+            xs2 = [r["value_a"] for r in rt["rows"]]
+            ys2 = [r["value_b"] for r in rt["rows"]]
+            self.assertEqual(_pearson(xs2, ys2), rt["stats"]["pearson_r"])
+
+
+# ---------------------------------------------------------------------------
 # Test: _pearson internals
 # ---------------------------------------------------------------------------
 

@@ -123,12 +123,45 @@ def _most_influential_index(xs, ys):
     return max(range(n), key=lambda i: influence[i])
 
 
-def inner_join(id_a, id_b, on=None, value_a=None, value_b=None, data_dir=None):
+def inner_join(id_a, id_b, on=None, value_a=None, value_b=None, data_dir=None,
+               year=None):
+    """Inner-join two catalog datasets and compute correlation stats.
+
+    Default (year=None): pooled join on the shared key (which for country-year
+    panels INCLUDES 'year', pooling every year into one r).
+
+    year=YYYY (single-year cross-section mode): filter BOTH datasets to that year
+    FIRST (years are string-typed in the CSVs, so the match is on str(year)), join
+    on the NON-year key(s) only, and compute Pearson over exactly those cross-section
+    rows. This is the number that ends up on a one-year scatter's badge — the
+    integrity gate recomputes _pearson on these same emitted rows, so it matches by
+    construction. Requesting a year on a dataset that has no 'year' column is an error.
+    """
     data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
     headers_a, rows_a = _read_tidy(id_a, data_dir)
     headers_b, rows_b = _read_tidy(id_b, data_dir)
 
+    if year is not None:
+        year_str = str(year)
+        for eid, headers in ((id_a, headers_a), (id_b, headers_b)):
+            if "year" not in headers:
+                raise ValueError(
+                    f"--year requested but dataset {eid!r} has no 'year' column "
+                    f"(columns: {headers}); it is not a year panel."
+                )
+        # Filter BOTH sides to the requested year (string match) before joining.
+        rows_a = [r for r in rows_a if r.get("year") == year_str]
+        rows_b = [r for r in rows_b if r.get("year") == year_str]
+
     keys = on if on else _join_keys(headers_a, headers_b)
+    if year is not None and on is None:
+        # Cross-section: join on the non-year key(s) only (rows are already one year).
+        keys = [k for k in keys if k != "year"]
+        if not keys:
+            raise ValueError(
+                "single-year cross-section needs a non-year join key (e.g. iso3); "
+                f"the only shared key is 'year' for {id_a!r} x {id_b!r}."
+            )
     for k in keys:
         if k not in headers_a or k not in headers_b:
             raise ValueError(f"join key {k!r} missing from one side")
@@ -176,6 +209,10 @@ def inner_join(id_a, id_b, on=None, value_a=None, value_b=None, data_dir=None):
             continue
         b_val = b_index[kt]
         row = {k: r[k] for k in keys}
+        # In single-year cross-section mode 'year' is not a join key, but the emitted
+        # rows still carry it so the shipped cross-section is self-describing.
+        if year is not None and "year" not in row:
+            row["year"] = str(year)
         row["value_a"] = a_val
         row["value_b"] = b_val
         row["label"] = r.get(label_col, "") if label_col else ""
@@ -207,6 +244,7 @@ def inner_join(id_a, id_b, on=None, value_a=None, value_b=None, data_dir=None):
         "id_a": id_a,
         "id_b": id_b,
         "on": keys,
+        "year": str(year) if year is not None else None,
         "value_a": val_a,
         "value_b": val_b,
         "n": n,
@@ -228,7 +266,8 @@ def _fmt(x):
 
 def main():
     args = sys.argv[1:]
-    on = value_a = value_b = None
+    on = value_a = value_b = year = None
+    as_json = False
     pos = []
     i = 0
     while i < len(args):
@@ -239,22 +278,36 @@ def main():
             value_a = args[i + 1]; i += 2
         elif a == "--value-b":
             value_b = args[i + 1]; i += 2
+        elif a == "--year":
+            year = args[i + 1]; i += 2
+        elif a == "--json":
+            as_json = True; i += 1
         else:
             pos.append(a); i += 1
 
     if len(pos) != 2:
         print("usage: python3 catalog/join.py <id_a> <id_b> "
-              "[--on k1,k2] [--value-a col] [--value-b col]", file=sys.stderr)
+              "[--on k1,k2] [--value-a col] [--value-b col] [--year YYYY] [--json]",
+              file=sys.stderr)
         sys.exit(1)
 
     try:
-        res = inner_join(pos[0], pos[1], on=on, value_a=value_a, value_b=value_b)
+        res = inner_join(pos[0], pos[1], on=on, value_a=value_a, value_b=value_b,
+                         year=year)
     except (FileNotFoundError, ValueError) as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
 
+    if as_json:
+        # Full result incl. the exact joined rows (the cross-section to ship) and the
+        # r computed over them — so rows + r travel together and the badge matches.
+        print(json.dumps(res, indent=2))
+        return
+
     s = res["stats"]
     print(f"join: {res['id_a']}.{res['value_a']}  x  {res['id_b']}.{res['value_b']}")
+    if res["year"] is not None:
+        print(f"  mode:           single-year cross-section (year={res['year']})")
     print(f"  on keys:        {res['on']}")
     print(f"  n (joined):     {res['n']}")
     print(f"  Pearson r:      {_fmt(s['pearson_r'])}")
@@ -271,8 +324,13 @@ def main():
         print("  r (log-log):    n/a (a non-positive value on one axis)")
 
     if s["pearson_r"] is not None:
-        print(f"\n  caption-ready: \"Pearson r = {s['pearson_r']:+.2f}, n = {res['n']}, "
-              f"{res['value_a']} vs {res['value_b']}\"")
+        if res["year"] is not None:
+            print(f"\n  caption-ready: \"cross-section year={res['year']}; "
+                  f"n = {res['n']}; r = {s['pearson_r']:+.2f}; "
+                  f"{res['value_a']} vs {res['value_b']}\"")
+        else:
+            print(f"\n  caption-ready: \"Pearson r = {s['pearson_r']:+.2f}, "
+                  f"n = {res['n']}, {res['value_a']} vs {res['value_b']}\"")
 
 
 if __name__ == "__main__":
