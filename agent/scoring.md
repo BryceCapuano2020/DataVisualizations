@@ -99,7 +99,11 @@ predictors apart, so the single beta is not separately interpretable. It does **
 — and presenting it as "the driver" is *misleading*, not merely shallow. The high-synthesis
 move on collinear data is structure-first: report the joint model's fit plus its **defiers**
 (`--defiers` / `add_residual_plot`), or a **typology** (`--typology` / `add_typology`). Those
-score 3.
+score 3. A **descriptive association-decomposition** (`--decompose` / `add_decomposition`) —
+reporting how an observed focal–outcome association attenuates after adjusting for an adjustor
+set, and the share accounted for — is likewise a valid structure-first lens; keep it strictly
+descriptive (an observed association under adjustment, never a mediation/pathway/channel or
+causal-mechanism claim).
 
 **Multi-lens depth (the top of the band).** Because certification is per-visual, a single
 throughline can carry **two or more** structural lenses as consecutive beats — e.g. defiers +

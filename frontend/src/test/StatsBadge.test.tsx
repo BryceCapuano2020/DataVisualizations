@@ -82,6 +82,31 @@ describe('StatsBadge', () => {
     expect(screen.queryByText('pooled panel')).not.toBeInTheDocument();
   });
 
+  it('renders a descriptive decomposition badge with the share and a no-cause line', () => {
+    const stats: VisualStats = {
+      relationship: 'decomposition',
+      decomposition: {
+        outcome: 'life_expectancy',
+        focal: { name: 'co2_per_capita', transform: 'log', vif: 4.9 },
+        adjustors: [{ name: 'gdp_per_capita', transform: 'log', vif: 4.9 }],
+        total_r: 0.72,
+        adjusted_r: 0.01,
+        share_accounted: 0.99,
+        n: 194,
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText('Association decomposition')).toBeInTheDocument();
+    expect(screen.getByText('+0.72')).toBeInTheDocument(); // unadjusted r
+    expect(screen.getByText('+0.01')).toBeInTheDocument(); // adjusted r
+    expect(screen.getByText('194')).toBeInTheDocument();
+    expect(screen.getByText('99%')).toBeInTheDocument();
+    expect(screen.getByText(/not evidence of a causal mechanism/i)).toBeInTheDocument();
+    // It must not present itself as a regression/correlation badge.
+    expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
+    expect(screen.queryByText('Correlation')).not.toBeInTheDocument();
+  });
+
   it('renders a regression badge without crashing when predictors are missing fields', () => {
     const stats = {
       relationship: 'regression',

@@ -487,6 +487,21 @@ integrity gate recomputes identical numbers.
   weakness honestly. `add_typology` records the silhouette + verdict in the dataset's
   `methodology_note`, so the reviewer sees it too. (Cores: `derive.residuals_from_rows`,
   `cluster_entities`, `same_partition`.)
+- **`screen.py --decompose <Y> --focal <X> --adjustors a,b [--year auto|YYYY]` — the
+  DESCRIPTIVE association-decomposition move.** Reports how the OBSERVED focal–outcome
+  association attenuates after adjusting for the adjustor set: the unadjusted association
+  (`total_r`), the adjusted association after adjusting for the adjustors (`adjusted_r`), and
+  the `share_accounted` for by the adjustor set. Ship it with
+  `BundleBuilder.add_decomposition(outcome_id, focal_id, adjustor_ids, year=...)`, which emits
+  the raw joined cross-section + a certified `decomposition` badge the integrity gate
+  recomputes from the shipped rows (via `derive.decompose_association_from_rows`), so **never
+  hand-type `total_r`/`adjusted_r`/`share_accounted`** — let the builder compute them.
+  **This is STRICTLY DESCRIPTIVE — an attenuation of an observed association under adjustment.
+  NEVER narrate it as mediation / a mediator / a pathway / a channel / "operates through" / an
+  "indirect effect" or any causal mechanism: the integrity gate's mediation lint BANS that
+  wording on a decomposition and fails the bundle.** Guardrails are FATAL: a near-zero
+  unadjusted association (nothing to decompose) and a severely collinear adjustor set (VIF>10,
+  the adjusted association is an artifact) both fail the gate.
 - **`multi-join <id_a> <id_b> <id_c> …`** — inner-join 3+ datasets on the shared key (e.g.
   oil × GDP × CO₂), preserving the dup-key guard on every input.
 - **`per-capita <X> <pop>`**, **`ratio`/`per-dollar <X> <Y>`** (e.g. CO₂ per $ GDP — an

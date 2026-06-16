@@ -85,17 +85,48 @@ export interface RegressionModel {
   n_entities?: number;
 }
 
+/** One adjustor in a decomposition badge. */
+export interface DecompositionAdjustor {
+  name: string;
+  transform: 'raw' | 'log';
+  /** Variance inflation factor (collinearity diagnostic); null when undefined. */
+  vif?: number | null;
+}
+
+/**
+ * A DESCRIPTIVE association-decomposition — it reports how an observed focal–outcome
+ * association attenuates after adjusting for an adjustor set, and the share accounted
+ * for by that set. Mirrors catalog/derive.py::decompose_association and what the
+ * integrity gate recomputes. STRICTLY DESCRIPTIVE: it is an attenuation of an observed
+ * association under adjustment, never mediation / a pathway / a causal mechanism.
+ */
+export interface Decomposition {
+  outcome: string;
+  focal: { name: string; transform: 'raw' | 'log'; vif?: number | null };
+  adjustors: DecompositionAdjustor[];
+  /** Unadjusted association: Pearson r of the (transformed) focal and the outcome. */
+  total_r: number;
+  /** Adjusted association: the focal's partial r after adjusting for the adjustor set. */
+  adjusted_r: number;
+  /** (|total_r| − |adjusted_r|) / |total_r| — share of the association accounted for by Z. */
+  share_accounted: number;
+  n: number;
+}
+
 /**
  * Honest "curiosity, not causation" statistics for a relationship chart. Part of
  * the editorial voice — surfaced as a deliberate badge near the caption. A
  * `correlation` carries a single bivariate `pearson_r`; a `regression` carries a
- * multi-predictor `model`. Both are descriptive, never causal.
+ * multi-predictor `model`; a `decomposition` carries a `decomposition` badge. All
+ * are descriptive, never causal.
  */
 export interface VisualStats {
-  relationship: 'correlation' | 'regression';
+  relationship: 'correlation' | 'regression' | 'decomposition';
   pearson_r?: number;
   /** Multivariate OLS fit, present for `relationship === 'regression'`. */
   model?: RegressionModel;
+  /** Association-decomposition, present for `relationship === 'decomposition'`. */
+  decomposition?: Decomposition;
   n?: number;
   ci_low?: number;
   ci_high?: number;

@@ -64,6 +64,16 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
        python3 catalog/screen.py --within <outcome_id> --predictors a,b,c \
            [--entities X,Y,Z] [--min-n N] [--json]
 
+  8. DECOMPOSE — DESCRIPTIVE association-decomposition: "how much of the observed
+     focal–outcome association does the adjustor set account for?" Inner-join the outcome,
+     the focal, and the adjustors on the shared key (one cross-section), then report the
+     UNADJUSTED association (total_r), the ADJUSTED association after adjusting for the
+     adjustor set (adjusted_r), and the share of the association accounted for by it. This
+     is a descriptive decomposition of an observational association — NOT a mediation,
+     pathway, channel, or causal-mechanism claim:
+       python3 catalog/screen.py --decompose <outcome_id> --focal <id> \
+           --adjustors a,b [--year auto|YYYY] [--min-n N] [--json]
+
     --control     one or more catalog dataset ids to hold constant (comma-separated).
                   Aliases: 'loggdp'->gdp-per-capita (the log happens inside residualize),
                   'hdi'->the HDI series if present. Default: gdp-per-capita (then hdi).
@@ -76,6 +86,10 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
     --typology    run the typology clustering (mode 5).
     --features    comma-separated feature dataset ids for --typology.
     --k           explicit cluster count for --typology (else silhouette pick over 2..6).
+    --decompose   the outcome id for the association-decomposition (mode 8).
+    --focal       the focal series id whose association with the outcome is decomposed.
+    --adjustors   comma-separated adjustor series ids to adjust the focal–outcome
+                  association for (modes 2/8).
     --year        a fixed cross-section year, or 'auto' (default) = the single year that
                   maximizes joined coverage (n). (Modes 1-2.)
     --min-n       drop cross-sections / groups with fewer than N entities (default 20).
@@ -97,7 +111,7 @@ try:
     from catalog.derive import (
         residualize, multi_regress, residuals_from_rows, cluster_entities,
         multi_join, _is_right_skewed, _sq_dist,
-        segment_series_from_rows, within_regress,
+        segment_series_from_rows, within_regress, decompose_association,
     )
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
@@ -110,7 +124,7 @@ except Exception:  # pragma: no cover - path/layout fallback
     from catalog.derive import (
         residualize, multi_regress, residuals_from_rows, cluster_entities,
         multi_join, _is_right_skewed, _sq_dist,
-        segment_series_from_rows, within_regress,
+        segment_series_from_rows, within_regress, decompose_association,
     )
     from catalog.join import (
         _read_tidy, _pearson, _value_columns, KEY_COLS, LABEL_COLS, DEFAULT_DATA_DIR,
@@ -1263,6 +1277,87 @@ def _print_within(res):
 
 
 # ---------------------------------------------------------------------------
+# Mode 8: DECOMPOSE — descriptive association-decomposition (attenuation under adjustment).
+# ---------------------------------------------------------------------------
+# Instead of "which predictor wins?" or "does the link survive a single control?", this asks
+# the descriptive accounting question: "how much of the OBSERVED focal–outcome association
+# does the adjustor set account for?" It runs derive.decompose_association (the shared,
+# certified OLS core), which inner-joins the outcome + focal + adjustors on the shared key,
+# slices one cross-section, and reports the UNADJUSTED association (total_r), the ADJUSTED
+# association after adjusting for the adjustor set (adjusted_r), and the share of the
+# association accounted for by it. STRICTLY DESCRIPTIVE: it decomposes an observed
+# association under adjustment — never a mediation, pathway, channel, or causal claim. No
+# math is reimplemented here.
+
+def screen_decomposition(outcome_id, focal_id, adjustor_ids, year="auto", min_n=20,
+                         data_dir=None):
+    """Decompose the OBSERVED association between `focal_id` and `outcome_id` after adjusting
+    for the `adjustor_ids` set, via derive.decompose_association (the certified core; no math
+    reimplemented here). Reports the unadjusted association, the adjusted association after
+    adjusting for the adjustor set, and the share of the association accounted for by it.
+
+    STRICTLY DESCRIPTIVE — this is an attenuation of an observed association under adjustment,
+    not a mediation/pathway/channel or causal-mechanism claim. Returns a dict the CLI/JSON
+    both render, or an {"error": ...} record when the decomposition is not estimable.
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    adjustor_ids = list(adjustor_ids)
+    res = decompose_association(outcome_id, focal_id, adjustor_ids, year=year,
+                                data_dir=data_dir)
+    if res is None:
+        return {"error": f"{focal_id} ~ {outcome_id} | {','.join(adjustor_ids)} is not an "
+                "estimable decomposition (constant series, singular fit, or too few rows)",
+                "outcome": outcome_id}
+    s = res["stats"]
+    n = s["n"]
+    transforms = {s["focal"]["field"]: s["focal"]["transform"]}
+    for a in s["adjustors"]:
+        transforms[a["field"]] = a["transform"]
+    return {
+        "mode": "decomposition",
+        "outcome": outcome_id,
+        "focal": focal_id,
+        "adjustors": list(adjustor_ids),
+        "year": res["year"],
+        "n": n,
+        "total_r": s["total_r"],
+        "adjusted_r": s["adjusted_r"],
+        "share_accounted": s["share_accounted"],
+        "focal_vif": s["focal"]["vif"],
+        "adjustor_vifs": {a["field"]: a["vif"] for a in s["adjustors"]},
+        "transforms": transforms,
+        "warnings": s["warnings"],
+    }
+
+
+def _print_decomposition(res):
+    """Render the descriptive association-decomposition (mode 8)."""
+    if res.get("error"):
+        print(f"ERROR: {res['error']}", file=sys.stderr)
+        sys.exit(1)
+    print("=" * 78)
+    print(f"DECOMPOSE — the {res['focal']}–{res['outcome']} association after adjusting for "
+          f"the adjustor set")
+    yr = res["year"] if res["year"] is not None else "(no year column / pooled)"
+    print(f"  cross-section year:  {yr}    n: {res['n']}")
+    print(f"  adjustors: {', '.join(res['adjustors'])}")
+    print("  DESCRIPTIVE: this is the attenuation of an OBSERVED association under "
+          "adjustment —")
+    print("  not a mediation/pathway/channel or any causal-mechanism claim.")
+    print("=" * 78)
+    total = res["total_r"]; adj = res["adjusted_r"]; share = res["share_accounted"]
+    share_s = "None" if share is None else f"{share * 100:.1f}%"
+    print(f"  unadjusted association r={_fmt(total).strip()}, adjusted association "
+          f"r={_fmt(adj).strip()}, share accounted for by the adjustor set = {share_s}")
+    print(f"  focal {res['focal']} VIF: "
+          f"{'None' if res['focal_vif'] is None else f'{res['focal_vif']:.2f}'}")
+    for f, v in res["adjustor_vifs"].items():
+        print(f"  adjustor {f} VIF: {'None' if v is None else f'{v:.2f}'}")
+    for w in res["warnings"]:
+        print(f"\n  WARNING: {w}")
+
+
+# ---------------------------------------------------------------------------
 # Mode 3: Simpson's / sign-reversal scanner.
 # ---------------------------------------------------------------------------
 # A pooled correlation whose sign DISAGREES with the consistent within-subgroup sign is a
@@ -1771,6 +1866,9 @@ def main():
     raw_controls = None
     outcome = None
     within = None
+    decompose = None
+    focal = None
+    raw_adjustors = None
     raw_entities = None
     raw_predictors = None
     reversals = False
@@ -1798,6 +1896,12 @@ def main():
             outcome = args[i + 1]; i += 2
         elif a == "--within":
             within = args[i + 1]; i += 2
+        elif a == "--decompose":
+            decompose = args[i + 1]; i += 2
+        elif a == "--focal":
+            focal = args[i + 1]; i += 2
+        elif a == "--adjustors":
+            raw_adjustors = args[i + 1]; i += 2
         elif a == "--entities":
             raw_entities = args[i + 1]; i += 2
         elif a == "--predictors":
@@ -1861,6 +1965,20 @@ def main():
             print(json.dumps(result, indent=2))
             return
         _print_within(result)
+        return
+
+    if decompose is not None:
+        adjustors = [a for a in (raw_adjustors.split(",") if raw_adjustors else []) if a]
+        if focal is None or not adjustors:
+            print("ERROR: --decompose needs --focal <id> and --adjustors a,b",
+                  file=sys.stderr)
+            sys.exit(1)
+        result = screen_decomposition(decompose, focal, adjustors, year=year,
+                                      min_n=min_n, data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_decomposition(result)
         return
 
     if defiers is not None:

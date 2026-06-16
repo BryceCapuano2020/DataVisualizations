@@ -1,5 +1,5 @@
 import React from 'react';
-import type { VisualStats, RegressionModel } from '../types/story';
+import type { VisualStats, RegressionModel, Decomposition } from '../types/story';
 
 interface StatsBadgeProps {
   stats: VisualStats;
@@ -130,13 +130,72 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
   );
 };
 
+/** Signed r, e.g. "+0.72" / "−0.01". */
+function fmtR(n: number): string {
+  return `${n < 0 ? '−' : '+'}${Math.abs(n).toFixed(2)}`;
+}
+
+/**
+ * DESCRIPTIVE association-decomposition badge. Shows the unadjusted association,
+ * the adjusted association (after holding the adjustor set constant), and the
+ * share of the association accounted for by the adjustors. STRICTLY DESCRIPTIVE:
+ * an attenuation of an observed association under adjustment — never mediation,
+ * a pathway, or a causal mechanism. The honesty line says so plainly.
+ */
+const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }> = ({
+  decomp,
+}) => {
+  const adjustorNames = decomp.adjustors.map((a) => a.name).join(', ');
+  const sharePct = Math.round(decomp.share_accounted * 100);
+  const n = decomp.n;
+  return (
+    <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
+          <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
+          Association decomposition
+        </span>
+        <span className="font-serif text-[15px] text-ink">
+          unadjusted&nbsp;r&nbsp;=&nbsp;
+          <span className="font-semibold tabular-nums">{fmtR(decomp.total_r)}</span>
+        </span>
+        <span className="font-serif text-[15px] text-ink">
+          adjusted&nbsp;r&nbsp;=&nbsp;
+          <span className="font-semibold tabular-nums">{fmtR(decomp.adjusted_r)}</span>
+        </span>
+        {typeof n === 'number' && (
+          <span className="font-serif text-[15px] text-ink-light">
+            n&nbsp;=&nbsp;<span className="tabular-nums">{n}</span>
+          </span>
+        )}
+      </div>
+      <p className="mt-2.5 text-[13px] leading-relaxed text-ink-light">
+        <span className="font-semibold tabular-nums text-ink">{sharePct}%</span> of the{' '}
+        {decomp.focal.name}–{decomp.outcome} association is accounted for by{' '}
+        <span className="text-ink">{adjustorNames}</span> (the association attenuates from r=
+        {fmtR(decomp.total_r)} to r={fmtR(decomp.adjusted_r)} after adjusting for it).
+      </p>
+      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
+        A descriptive decomposition of an observed association, not evidence of a causal
+        mechanism — adjusting for these covariates shows how much of the association is
+        statistically accounted for by them, not that they transmit an effect.
+      </p>
+    </div>
+  );
+};
+
 /**
  * "Curiosity, not causation" — a deliberate editorial badge for a relationship
  * chart. A `correlation` surfaces Pearson r, n, optional 95% CI, and a
- * robustness note; a `regression` surfaces a multivariate model badge. Both
- * carry an honest reminder that this is an association, not a cause.
+ * robustness note; a `regression` surfaces a multivariate model badge; a
+ * `decomposition` surfaces a descriptive association-decomposition. All carry an
+ * honest reminder that this is an association, not a cause.
  */
 export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
+  if (stats.relationship === 'decomposition' || stats.decomposition) {
+    if (!stats.decomposition) return null;
+    return <DecompositionBadge stats={stats} decomp={stats.decomposition} />;
+  }
   if (stats.relationship === 'regression' || stats.model) {
     if (!stats.model) return null;
     return <RegressionBadge stats={stats} model={stats.model} />;

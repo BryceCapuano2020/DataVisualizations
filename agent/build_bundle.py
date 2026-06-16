@@ -77,6 +77,7 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     within_regress,
     cluster_entities,
     segment_series_from_rows,
+    decompose_association,
     _ols_multi,
     _is_right_skewed,
     multi_join,
@@ -320,6 +321,7 @@ class BundleBuilder:
         self._last_regression = None  # metadata from the most recent add_regression call
         self._last_change_point = None  # metadata from the most recent add_change_point call
         self._last_within = None  # metadata from the most recent add_within_regression call
+        self._last_decomposition = None  # metadata from the most recent add_decomposition call
 
     # --- story-level setters (chainable) ---
 
@@ -1261,6 +1263,179 @@ class BundleBuilder:
         )
         self._last_within = {"visual_id": vid, "source_dataset_id": new_id,
                              "n_entities": stats_block.get("n_entities")}
+        return vid
+
+    def add_decomposition(self, outcome_id, focal_id, adjustor_ids, year="auto", on=None,
+                          log_skewed=True, caption=None, visual_id=None, callout=None,
+                          annotations=None, ds_id=None, x_title=None, y_title=None,
+                          tooltip=None):
+        """Ship a DESCRIPTIVE association-decomposition finding: a certified `decomposition`
+        badge + a legible scatter of the unadjusted association the badge decomposes.
+
+        Runs catalog.derive.decompose_association(outcome_id, focal_id, adjustor_ids, ...) to
+        inner-join the outcome + focal + adjustors on their shared key (a single
+        cross-section), report the UNADJUSTED Pearson association of the focal with the outcome
+        (total_r), the ADJUSTED (partial) association after adjusting for the adjustor set
+        (adjusted_r) via the shared certified OLS core, and the share of the association
+        accounted for by the adjustor set. Ships the RAW joined cross-section rows VERBATIM so
+        the integrity gate recomputes all three numbers from them; the `decomposition` badge is
+        built straight from the engine envelope, so it recompute-PASSES integrity by
+        construction.
+
+        STRICTLY DESCRIPTIVE: this decomposes an OBSERVED association under adjustment — it is
+        NOT evidence of a mediation, pathway, channel, or any causal mechanism, and the default
+        caption / methodology note use only descriptive attenuation language (the integrity
+        gate's mediation lint bans causal-mechanism wording on a decomposition).
+
+        The default visual is a scatter of the unadjusted focal–outcome association the badge
+        decomposes, colored by the first adjustor so the adjustor structure is visible. Returns
+        the visual id; the derived dataset id is stored on self._last_decomposition.
+        """
+        adjustor_ids = list(adjustor_ids)
+        res = decompose_association(outcome_id, focal_id, adjustor_ids, year=year, on=on,
+                                    log_skewed=log_skewed, data_dir=_DATA_DIR)
+        if res is None:
+            raise ValueError(
+                f"decompose_association({outcome_id!r}, {focal_id!r}, {adjustor_ids!r}) "
+                "returned no model (not an estimable decomposition — constant series, "
+                "singular fit, or too few rows). Loosen the year/adjustors."
+            )
+        outcome_field = res["outcome_field"]
+        focal_field = res["focal_field"]
+        adj_fields = list(res["adjustor_fields"])
+        stats_block = res["stats"]
+        rows = res["rows"]  # the RAW joined cross-section rows the badge was computed on.
+        year_tag = res["year"]
+
+        # Ship the parents verbatim (trimmed to the resolved cross-section) so derived_from
+        # resolves; a parent pre-added full (year=None) is kept full by year precedence.
+        for pid in [outcome_id, focal_id] + adjustor_ids:
+            self.add_catalog_dataset(pid, year=year_tag)
+
+        new_id = ds_id or (f"{outcome_id}-decomp-{focal_id}-by-"
+                           + "-".join(adjustor_ids))
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        # Key cols present in the join (the entity key + year); the join carries 'label'.
+        key_cols = [c for c in res["columns"] if c in _KEY_COLS]
+        entity_key = next((c for c in key_cols if c != "year"), None)
+        has_year = "year" in key_cols
+
+        # --- Ship rows: entity key (string) + year (string) + country (string) + the RAW
+        # outcome / focal / adjustor values (float, verbatim) — EXACTLY so the gate recomputes
+        # total_r / adjusted_r / share from them. ---
+        out_rows = []
+        for r in rows:
+            nr = {}
+            if entity_key is not None and entity_key in r:
+                nr[entity_key] = r[entity_key]
+            if has_year and "year" in r:
+                nr["year"] = r["year"]
+            nr["country"] = r.get("label", "")
+            nr[outcome_field] = float(r[outcome_field])
+            nr[focal_field] = float(r[focal_field])
+            for f in adj_fields:
+                nr[f] = float(r[f])
+            out_rows.append(nr)
+
+        columns = []
+        if entity_key is not None:
+            columns.append({"name": entity_key, "type": "string"})
+        if has_year:
+            columns.append({"name": "year", "type": "string"})
+        columns.append({"name": "country", "type": "string"})
+        columns.append({"name": outcome_field, "type": "number"})
+        columns.append({"name": focal_field, "type": "number"})
+        for f in adj_fields:
+            columns.append({"name": f, "type": "number"})
+
+        s = stats_block
+        adj_human = ", ".join(a["field"].replace("_", " ") for a in s["adjustors"])
+        year_phrase = f" (single cross-section {year_tag})" if year_tag is not None else ""
+        note = (
+            f"Descriptive association-decomposition: inner-join of catalog datasets "
+            f"{outcome_id!r} (outcome), {focal_id!r} (focal), and adjustors {adjustor_ids!r} "
+            f"on {'+'.join(res['on'])}{year_phrase}, keeping only entities present in all. "
+            f"Reports the UNADJUSTED Pearson association of {focal_field!r} with "
+            f"{outcome_field!r} (total_r), the ADJUSTED (partial) association after adjusting "
+            f"for {adjustor_ids!r} via catalog.derive.decompose_association_from_rows (the "
+            f"shared certified OLS core the integrity gate recomputes with), and the share of "
+            f"the association accounted for by the adjustor set. The outcome, focal, and "
+            f"adjustor columns carry verbatim parent values. This is a DESCRIPTIVE "
+            f"decomposition of an observational association — NOT evidence of a causal "
+            f"mechanism."
+        )
+        meta = _load_meta(outcome_id)
+        self._datasets.append({
+            "id": new_id,
+            "columns": columns,
+            "rows": out_rows,
+            "source_url": meta["source_url"],
+            "publisher": meta["publisher"],
+            "license": meta["license"],
+            "retrieved_at": _now_rfc3339(),
+            "derived_from": [outcome_id, focal_id] + adjustor_ids,
+            "methodology_note": note,
+        })
+        self._dataset_ids.add(new_id)
+
+        # --- The certified decomposition badge, straight from the engine envelope. ---
+        badge = {
+            "relationship": "decomposition",
+            "source_dataset_id": new_id,
+            "n": res["n"],
+            "decomposition": {
+                "outcome": outcome_field,
+                "focal": {"name": focal_field, "transform": s["focal"]["transform"],
+                          "vif": _round_or_none(s["focal"]["vif"])},
+                "adjustors": [{"name": a["field"], "transform": a["transform"],
+                               "vif": _round_or_none(a["vif"])} for a in s["adjustors"]],
+                "total_r": _round_or_none(s["total_r"]),
+                "adjusted_r": _round_or_none(s["adjusted_r"]),
+                "share_accounted": _round_or_none(s["share_accounted"]),
+                "n": res["n"],
+            },
+        }
+
+        # --- Default caption: strictly descriptive attenuation language (no banned words). ---
+        if caption is None:
+            caption = (
+                f"The unadjusted association between {focal_field.replace('_', ' ')} and "
+                f"{outcome_field.replace('_', ' ')} is r={s['total_r']:+.2f}; after adjusting "
+                f"for {adj_human} it attenuates to r={s['adjusted_r']:+.2f}. About "
+                f"{round(s['share_accounted'] * 100)}% of the association is accounted for by "
+                f"the adjustor set."
+            )
+
+        # --- The default visual: a scatter of the unadjusted association the badge decomposes,
+        # colored by the first adjustor so the adjustor structure is visible. ---
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "mark": {"type": "circle", "opacity": 0.8, "size": 70},
+            "encoding": {
+                "x": {"field": focal_field, "type": "quantitative",
+                      "title": x_title or focal_field.replace("_", " ")},
+                "y": {"field": outcome_field, "type": "quantitative",
+                      "title": y_title or outcome_field.replace("_", " ")},
+                "color": {"field": adj_fields[0], "type": "quantitative",
+                          "title": adj_fields[0].replace("_", " ")},
+                "tooltip": tooltip if tooltip is not None else [
+                    {"field": "country", "type": "nominal"},
+                    {"field": focal_field, "type": "quantitative"},
+                    {"field": outcome_field, "type": "quantitative"},
+                    {"field": adj_fields[0], "type": "quantitative"}],
+            },
+        }
+        vid = self.add_visual(
+            new_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=badge,
+        )
+        self._last_decomposition = {
+            "visual_id": vid, "source_dataset_id": new_id,
+            "total_r": s["total_r"], "adjusted_r": s["adjusted_r"],
+            "share_accounted": s["share_accounted"],
+        }
         return vid
 
     def add_typology(self, feature_ids, k=None, year=None, on=None, caption=None,
