@@ -92,10 +92,12 @@ function pointLayers(
         type: 'point',
         filled: true,
         size: 52,
-        color: p.accent,
-        stroke: p.ink,
-        strokeWidth: 1,
-        opacity: 0.9,
+        // Neutral high-contrast dot (light fill + dark halo) so the marker reads on
+        // ANY chart palette — an accent-blue dot clashed on the warm/orange charts.
+        color: p.ink,
+        stroke: cssBackground(),
+        strokeWidth: 1.5,
+        opacity: 0.95,
       },
       encoding: enc,
     },
