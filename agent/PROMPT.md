@@ -219,8 +219,8 @@ the one-sentence **Expectation** and the one-sentence **Finding** that overturns
 sketch:
 - The **insight shape** it uses (from the menu above).
 - The **throughline** — the single question the arc answers.
-- The **arc** — roughly 3–4 beats (establish → decompose → relate → consequence) the data
-  can actually support. If a topic yields only one chart, it is too thin; drop it.
+- The **arc** — at least **5 beats** (establish → decompose → spread → relate → consequence) the
+  data can actually support. If a topic can't sustain 5 genuine beats, it is too thin; drop it.
 - The **datasets** — name catalog ids (preferred) or seed-list URLs. For a cross-domain
   relationship, name the **two** datasets you'll join and the shared key.
 - The **news/real-world hook** — the specific harvested headline (Stage 1) that makes the
@@ -290,7 +290,7 @@ Selection is now **by the rubric scores from Stage 2**, not by a single feel or 
    prefer a timelier candidate or generate more (Stage 2).
 4. **Then confirm it is buildable:**
    - **Fetchable today** — catalog entry materialises, or the seed URL responds.
-   - **Sustains a 3–4 beat arc**, not a single chart.
+   - **Sustains at least a 5-beat arc**, not a thin one.
    - **Integrity-safe** — if the finding is a correlation, you can compute it and a robustness
      check from real joined rows, and state the prior (`expectation`) honestly. A finding that
      only survives by hiding an outlier or cherry-picking years is not integrity-safe; drop it.
@@ -375,8 +375,8 @@ Construct the Story bundle conforming to `schema/story.schema.json`.
 **Datasets** (2–5, full provenance). A real arc needs more than one — typically a trend
 series + a cross-sectional series + their derived join.
 
-**Visuals** (3–5 Vega-Lite charts, ordered as the beats of the arc — the array order is the
-reading order). Each `dataset_id` matches a `Dataset.id`; every encoding field name matches a
+**Visuals** (**at least 5**, typically 5–7 Vega-Lite charts, ordered as the beats of the arc —
+the array order is the reading order). Each `dataset_id` matches a `Dataset.id`; every encoding field name matches a
 column in that dataset (or is produced by a transform). Use the presentation fields to make
 the surprise land:
 - **`callout`** `{ value, label, sublabel? }` — a big-number key stat shown with the chart.
@@ -409,20 +409,24 @@ the surprise land:
   "curiosity, not causation" — that honesty is the voice, not an apology.
 
 **The narrative arc.** The reader scrolls title → dek → finding/expectation → each visual in
-order. A reliable 4-beat shape (adapt to the data):
+order. A reliable shape — **at least 5 beats** (expand a function into two beats rather than
+padding; a distribution or a second decomposition is a real beat):
 1. **Establish** — frame the expectation: the headline magnitude or long trend. Caption
    states the overall change as a number. Annotate the moment that sets up the surprise.
 2. **Decompose** — break the aggregate by place (choropleth) or category (heatmap/grouped
    bar). Caption names the extremes and the spread.
-3. **Relate** — the analytical core: the derived join of two metrics as a scatter/connected
+3. **Show the spread** — a distribution beat (box plot / strip / beeswarm) reveals what the
+   average hides. Caption names the skew, gap, or split the mean buries.
+4. **Relate** — the analytical core: the derived join of two metrics as a scatter/connected
    scatter, with the `stats` badge. Caption states the measured association (r, n) — never a
    cause. This is usually where the surprise is proven.
-4. **Land the consequence** — close on the "so what" as a normalized / per-capita fact that
+5. **Land the consequence** — close on the "so what" as a normalized / per-capita fact that
    turns the pattern into a human-scale number. `callout` it.
 
 Rules for the arc:
-- **One throughline.** Cut any visual that doesn't advance it — a tight 3-beat arc beats a
-  padded 5-beat ramble.
+- **One throughline.** Every beat must earn its place — but a real arc runs **at least 5**
+  visuals. If you can't sustain 5 genuine beats on one throughline, the topic is too thin; fix
+  that by sharpening each beat, never by dropping below 5.
 - **No repeats.** Each beat adds a new dimension (a new time span, geography, metric, or
   normalization). Don't show the same metric two ways back to back.
 - **Captions are the connective tissue** — one factual sentence each; read top-to-bottom they
@@ -446,11 +450,11 @@ Rules for the arc:
     average hides a spread, a skew, or a bimodal split — ship the *raw* rows, not pre-aggregated stats.
 - Single-series line/bar are fine as a secondary beat. Every encoding field must exist as a
   column (or transform output) in the referenced dataset.
-- **The menu is OPTIONS, not a checklist.** You do NOT have to use every type in a run — pick the
-  few each beat actually needs (a strong story can be three well-chosen charts). And you MAY reuse
-  the same type more than once when it genuinely serves different beats (e.g. two choropleths for two
-  different metrics, or a strip plot for two different distributions). The thing to avoid is
-  re-plotting the *same numbers* a second way — vary the data/dimension, not necessarily the mark.
+- **The menu is OPTIONS, not a checklist.** A story runs **at least 5 visuals**, but you do NOT
+  have to use every TYPE — pick the marks each beat actually needs. And you MAY reuse the same type
+  more than once when it genuinely serves different beats (e.g. two choropleths for two different
+  metrics, or a strip plot for two different distributions). The thing to avoid is re-plotting the
+  *same numbers* a second way — vary the data/dimension, not necessarily the mark.
 - **Axes stay legible automatically — don't fight the renderer.** It guarantees positional tick
   labels never crowd: a year axis (a quantitative field named `year`/`yr`, or any numeric field
   whose values are all integer years) is given an integer format (no `2,010` comma) and a bounded
@@ -669,9 +673,9 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 - [ ] Every dataset has `source_url`, `publisher`, `license`, `retrieved_at`.
 - [ ] Any `derived_from` lists only ids that exist in this story (not itself) with a
       `methodology_note` describing the join and match count.
-- [ ] The bundle is an ordered **narrative arc** of 3–5 visuals on ONE throughline; array
-      order is reading order; no two adjacent beats show the same metric the same way; at
-      least one beat closes on a normalized/per-capita consequence.
+- [ ] The bundle is an ordered **narrative arc** of **at least 5 visuals** (aim 5–7) on ONE
+      throughline; array order is reading order; no two adjacent beats show the same metric the
+      same way; at least one beat closes on a normalized/per-capita consequence.
 - [ ] At least one visual encodes 3+ dimensions; chart types vary.
 - [ ] `annotations` use literal values matched to the axis type; any choropleth join key
       matches the geometry feature `id` in value AND type (string FIPS / string M49), with
