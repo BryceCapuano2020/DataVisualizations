@@ -971,6 +971,92 @@ def within_regress_from_rows(rows, entity_field, outcome_field, predictor_specs)
 
 
 # ---------------------------------------------------------------------------
+# Descriptive association-decomposition (the "how much of the X–Y association does the
+# adjustor set account for?" primitive). STRICTLY DESCRIPTIVE — it decomposes an observed
+# association under adjustment; it makes NO claim of mediation, pathway, or causal mechanism.
+# ---------------------------------------------------------------------------
+
+def decompose_association_from_rows(rows, outcome_field, focal_spec, adjustor_specs):
+    """DESCRIPTIVE association-decomposition recompute core (the integrity-gate target).
+
+    Given already-joined `rows`, an `outcome_field` (Y), a `focal_spec` = (field, transform)
+    for the focal variable (X), and `adjustor_specs` = [(field, transform), ...] for the
+    adjustor set (Z), it reports how the OBSERVED X–Y association attenuates after adjusting
+    for Z — a descriptive decomposition, NOT evidence that anything is mediated/channelled:
+
+      * total_r         = Pearson(focal_transformed, outcome) — the UNADJUSTED association.
+      * adjusted_r      = the focal's partial r with the outcome AFTER adjusting for the
+                          adjustor set, taken from regress_from_rows(outcome ~ focal +
+                          adjustors) (the shared, certified OLS core) — the ADJUSTED
+                          association. Using the SAME focal transform for both keeps the
+                          attenuation on one scale.
+      * share_accounted = (|total_r| - |adjusted_r|) / |total_r| — the share of the
+                          focal–outcome association statistically accounted for by Z (a
+                          descriptive attenuation proportion, NOT a 'proportion mediated').
+
+    Returns a dict (None under the guards below)::
+
+        {
+          "total_r": float, "adjusted_r": float, "share_accounted": float|None, "n": int,
+          "focal":     {"field": str, "transform": "raw"|"log", "vif": float|None},
+          "adjustors": [{"field": str, "transform": "raw"|"log", "vif": float|None}, ...],
+        }
+
+    DETERMINISM CONTRACT (the integrity gate recomputes THIS exact way from the shipped rows
+    + the badge's focal/adjustor fields & transforms, so a clean badge matches):
+      * the adjusted fit is regress_from_rows(rows, outcome_field, [focal_spec]+adjustor_specs)
+        — focal first; the focal's partial_r is the adjusted association and its VIF is the
+        collinearity diagnostic;
+      * total_r applies the focal transform ("log" => math.log of the RAW focal, else raw)
+        then Pearsons against the raw outcome (full float precision, no rounding).
+
+    Guards (return None): missing/non-numeric columns, a "log" of a non-positive value, an
+    underdetermined/singular fit (n <= k+1), a constant focal or outcome (total_r undefined),
+    or an undefined adjusted partial.
+    """
+    f_focal, t_focal = focal_spec
+    specs = [focal_spec] + list(adjustor_specs)
+
+    # The adjusted fit (validates every transform, n<=k+1, singular design) via the core.
+    core = regress_from_rows(rows, outcome_field, specs)
+    if core is None:
+        return None
+    fp = core["predictors"].get(f_focal)
+    if not isinstance(fp, dict) or fp.get("partial_r") is None:
+        return None
+    adjusted_r = fp["partial_r"]
+
+    # The unadjusted association on the SAME focal scale. The core already proved these
+    # coerce (and a "log" focal is strictly positive), so this cannot raise.
+    try:
+        outcome = [float(r[outcome_field]) for r in rows]
+        focal_raw = [float(r[f_focal]) for r in rows]
+    except (KeyError, TypeError, ValueError):  # pragma: no cover - guarded by core
+        return None
+    focal_t = [math.log(v) for v in focal_raw] if t_focal == "log" else list(focal_raw)
+    total_r = _pearson(focal_t, outcome)
+    if total_r is None:
+        return None  # constant focal or outcome — no association to decompose
+
+    share = None
+    if abs(total_r) > 0:
+        share = (abs(total_r) - abs(adjusted_r)) / abs(total_r)
+
+    adjustors = [{"field": f, "transform": (t if t == "log" else "raw"),
+                  "vif": core["predictors"][f]["vif"]}
+                 for f, t in adjustor_specs]
+    return {
+        "total_r": total_r,
+        "adjusted_r": adjusted_r,
+        "share_accounted": share,
+        "n": len(rows),
+        "focal": {"field": f_focal, "transform": (t_focal if t_focal == "log" else "raw"),
+                  "vif": fp.get("vif")},
+        "adjustors": adjustors,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Deterministic clustering / typology (the "N distinct profiles" primitive).
 # ---------------------------------------------------------------------------
 
@@ -1673,6 +1759,126 @@ def within_regress(id_outcome, predictor_ids, entities=None, on=None, log_skewed
             "predictors": within["predictors"],
             "logged": within["logged"],
             "pooled_betas": pooled_betas,
+            "warnings": warnings,
+        },
+    }
+
+
+# Collinearity bands (mirrors agent/critique.py's single-winner gate + multi_regress): a
+# decomposition on a severely collinear adjustor set is an unstable artifact, not a finding.
+DECOMP_VIF_SEVERE = 10.0
+DECOMP_VIF_MODERATE = 5.0
+# A decomposition needs a non-trivial unadjusted association to decompose; below this floor
+# the share is numerically unstable and meaningless.
+DECOMP_MIN_TOTAL_R = 0.1
+
+
+def decompose_association(id_outcome, id_focal, adjustor_ids, year="auto", on=None,
+                          log_skewed=True, values=None, value_outcome=None,
+                          value_focal=None, data_dir=None):
+    """DESCRIPTIVE association-decomposition over catalog datasets: inner-join the outcome,
+    the focal, and the adjustor datasets on their shared key, optionally slice to a single
+    cross-section, pick each variable's transform (the right-skew auto-log rule), and report
+    how the observed focal–outcome association attenuates after adjusting for the adjustor
+    set. STRICTLY DESCRIPTIVE — no mediation/pathway/channel claim.
+
+    year: "auto" (default — when the join key has 'year', pick the single cross-section
+          maximizing n, avoiding pooled-panel inflation), a concrete YYYY, or None (keep all
+          joined rows as-is). With no 'year' in the key the rows are already a cross-section
+          and year is ignored.
+
+    Returns an envelope ("op":"decompose_association") with ids / columns / rows (the RAW
+    joined rows the integrity gate recomputes from) / n / stats {total_r, adjusted_r,
+    share_accounted, focal{field,transform,vif}, adjustors[{field,transform,vif}], n,
+    warnings}. None if the decomposition is undefined (constant series, singular fit, or
+    n <= k+1)."""
+    if not isinstance(adjustor_ids, (list, tuple)) or len(adjustor_ids) < 1:
+        raise ValueError("decompose_association needs at least 1 adjustor id")
+    ids = [id_outcome, id_focal] + list(adjustor_ids)
+    if values is not None and len(values) != len(adjustor_ids):
+        raise ValueError("--values must have one entry per adjustor id")
+    join_values = None
+    if value_outcome or value_focal or values:
+        join_values = ([value_outcome, value_focal]
+                       + list(values or [None] * len(adjustor_ids)))
+
+    res = multi_join(ids, on=on, values=join_values, data_dir=data_dir)
+    on_keys = res["on"]
+    f_out = res["value_fields"][0]
+    f_focal = res["value_fields"][1]
+    f_adj = res["value_fields"][2:]
+    rows = res["rows"]
+
+    # Optional single-year cross-section (avoids pooled-panel autocorrelation inflation).
+    resolved_year = None
+    if year is not None and "year" in on_keys:
+        if str(year) == "auto":
+            counts = {}
+            for r in rows:
+                counts[r["year"]] = counts.get(r["year"], 0) + 1
+            if counts:
+                resolved_year = max(counts, key=lambda y: (counts[y], y))
+        else:
+            resolved_year = str(year)
+        if resolved_year is not None:
+            rows = [r for r in rows if r.get("year") == resolved_year]
+
+    # Per-variable transform: the right-skew auto-log rule (positive only), as elsewhere.
+    def _spec(field):
+        col = [r[field] for r in rows]
+        positive = all(v > 0 for v in col)
+        return (field, "log") if (log_skewed and positive and _is_right_skewed(col)) \
+            else (field, "raw")
+
+    focal_spec = _spec(f_focal)
+    adjustor_specs = [_spec(f) for f in f_adj]
+
+    core = decompose_association_from_rows(rows, f_out, focal_spec, adjustor_specs)
+    if core is None:
+        return None
+
+    # Human-readable warnings (descriptive voice; never causal).
+    warnings = []
+    total_r = core["total_r"]
+    if abs(total_r) < DECOMP_MIN_TOTAL_R:
+        warnings.append(
+            f"the unadjusted association is weak (|r|={abs(total_r):.2f} < "
+            f"{DECOMP_MIN_TOTAL_R}); there is little association to decompose and the share "
+            "is numerically unstable.")
+    vifs = [("focal " + core["focal"]["field"], core["focal"]["vif"])] + \
+           [(a["field"], a["vif"]) for a in core["adjustors"]]
+    severe = [f for f, v in vifs if v is not None and v > DECOMP_VIF_SEVERE]
+    moderate = [f for f, v in vifs if v is not None and DECOMP_VIF_MODERATE < v <= DECOMP_VIF_SEVERE]
+    if severe:
+        warnings.append(
+            "SEVERE collinearity (VIF>10): " + ", ".join(severe)
+            + " — the adjusted association is unstable and the decomposition is an artifact, "
+            "not a finding.")
+    if moderate:
+        warnings.append("moderate collinearity (VIF>5): " + ", ".join(moderate)
+                        + " — interpret the share with caution.")
+
+    return {
+        "op": "decompose_association",
+        "ids": list(ids),
+        "outcome_id": id_outcome,
+        "focal_id": id_focal,
+        "adjustor_ids": list(adjustor_ids),
+        "outcome_field": f_out,
+        "focal_field": f_focal,
+        "adjustor_fields": list(f_adj),
+        "on": on_keys,
+        "year": resolved_year,
+        "columns": list(res["columns"]),
+        "rows": rows,
+        "n": core["n"],
+        "stats": {
+            "total_r": core["total_r"],
+            "adjusted_r": core["adjusted_r"],
+            "share_accounted": core["share_accounted"],
+            "n": core["n"],
+            "focal": core["focal"],
+            "adjustors": core["adjustors"],
             "warnings": warnings,
         },
     }

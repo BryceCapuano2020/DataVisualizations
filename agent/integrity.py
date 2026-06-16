@@ -91,7 +91,24 @@ SEVERITY = {
     "row-provenance": "fatal",
     # Catalog file simply not materialised on disk: we cannot verify, so warn.
     "row-provenance-unverifiable": "warn",
+    # A decomposition on a severely collinear adjustor set is an unstable artifact, and one
+    # on a near-zero unadjusted association has nothing to decompose — both are fatal so the
+    # agent cannot present an artifact as a finding.
+    "decomposition-collinear": "fatal",
+    "decomposition-degenerate": "fatal",
+    # Mediation/causal-mechanism phrasing on a descriptive decomposition is banned — the
+    # primitive describes attenuation of an association, never a transmitted/causal effect.
+    "mediation-language": "fatal",
 }
+
+# Collinearity bands for a decomposition badge (mirror catalog.derive / critique.py): a
+# focal or adjustor VIF above SEVERE makes the adjusted association — and thus the whole
+# decomposition — an unstable artifact (fatal); the MODERATE..SEVERE band is advisory.
+DECOMP_VIF_SEVERE = 10.0
+DECOMP_VIF_MODERATE = 5.0
+# A decomposition needs a non-trivial unadjusted association to decompose; below this floor
+# the share is numerically unstable and the decomposition is meaningless.
+DECOMP_MIN_TOTAL_R = 0.1
 
 
 class Finding:
@@ -146,10 +163,13 @@ except Exception:  # pragma: no cover - layout/path fallback for the agent env
 try:
     from catalog.derive import regress_from_rows as _regress_from_rows
     from catalog.derive import within_regress_from_rows as _within_regress_from_rows
-    _MODEL_CORE_SOURCE = "catalog.derive.regress_from_rows (+ within_regress_from_rows)"
+    from catalog.derive import decompose_association_from_rows as _decompose_from_rows
+    _MODEL_CORE_SOURCE = ("catalog.derive.regress_from_rows (+ within_regress_from_rows "
+                          "+ decompose_association_from_rows)")
 except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _regress_from_rows = None
     _within_regress_from_rows = None
+    _decompose_from_rows = None
     _MODEL_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
 # Same discipline for the two structure-first cores. residuals_from_rows recomputes the
@@ -322,6 +342,13 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     # regression badge need carry no bivariate r.
     if isinstance(stats.get("model"), dict) or stats.get("relationship") == "regression":
         _verify_model(bundle, stats, where, findings)
+
+    # --- Check 1c: decomposition badge — recompute & certify the descriptive decomposition.
+    # Fires when a decomposition object is present OR relationship=="decomposition". Like the
+    # model badge it carries no pearson_r; the gate recomputes total_r / adjusted_r / share.
+    if (isinstance(stats.get("decomposition"), dict)
+            or stats.get("relationship") == "decomposition"):
+        _verify_decomposition(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
     if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
@@ -913,6 +940,259 @@ def _verify_residuals(clean_rows, shipped_resid, outcome, specs, src_id, where, 
                     "subject was edited away from the certified model fit.",
                     where,
                 ))
+
+
+def _verify_decomposition(bundle, stats, where, findings):
+    """Recompute & certify a DESCRIPTIVE association-decomposition badge from the shipped
+    rows. Resolves source_dataset_id, rebuilds the clean numeric rows over outcome + focal +
+    adjustors, re-applies each recorded transform, and recomputes — via the shared core
+    catalog.derive.decompose_association_from_rows — total_r (unadjusted Pearson), adjusted_r
+    (the focal's partial r after adjusting for the adjustors), and share_accounted. A real
+    mismatch (> tolerance) is fatal stat-verification; a structural problem is fatal
+    stat-linkage. TWO extra hard guards so the agent cannot present an artifact as a finding:
+    a near-zero unadjusted association (nothing to decompose) is fatal decomposition-
+    degenerate, and a severely collinear focal/adjustor set (VIF>10 — the adjusted partial is
+    unstable) is fatal decomposition-collinear. Reuses the same shared OLS that produced the
+    badge, so a clean badge matches by construction. Descriptive throughout — it certifies an
+    attenuation of an observed association, never a mediated/causal effect."""
+    dec = stats.get("decomposition")
+    if not isinstance(dec, dict):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.relationship=='decomposition' but stats.decomposition is missing/invalid. "
+            "A decomposition badge must carry a 'decomposition' object (outcome + focal + "
+            "adjustors + total_r + adjusted_r + share_accounted + n) so the gate can "
+            "recompute it from the shipped rows.",
+            where,
+        ))
+        return
+    if _decompose_from_rows is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.decomposition is present but the shared decomposition core "
+            "(catalog.derive.decompose_association_from_rows) could not be imported, so it "
+            "cannot be recomputed and certified.",
+            where,
+        ))
+        return
+
+    outcome = dec.get("outcome")
+    focal = dec.get("focal")
+    adjustors = dec.get("adjustors")
+    if not isinstance(outcome, str) or not outcome:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.decomposition.outcome must be a non-empty column name.", where,
+        ))
+        return
+    if not isinstance(focal, dict) or not isinstance(focal.get("name"), str) \
+            or not focal.get("name") or focal.get("transform") not in ("raw", "log"):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.decomposition.focal must be an object with a non-empty 'name' and a "
+            "'transform' of 'raw'|'log'.",
+            where,
+        ))
+        return
+    if not isinstance(adjustors, list) or len(adjustors) < 1:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.decomposition.adjustors must be a non-empty array (the adjustor set the "
+            "association is adjusted for).",
+            where,
+        ))
+        return
+    focal_name = focal["name"]
+    focal_spec = (focal_name, focal["transform"])
+    adjustor_specs = []
+    for idx, a in enumerate(adjustors):
+        if not isinstance(a, dict) or not isinstance(a.get("name"), str) or not a.get("name") \
+                or a.get("transform") not in ("raw", "log"):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.decomposition.adjustors[{idx}] must be an object with a non-empty "
+                "'name' and a 'transform' of 'raw'|'log'.",
+                where,
+            ))
+            return
+        adjustor_specs.append((a["name"], a["transform"]))
+
+    names = [outcome, focal_name] + [f for f, _t in adjustor_specs]
+    if len(set(names)) != len(names):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.decomposition names a column more than once ({names!r}); the outcome, "
+            "focal, and each adjustor must be distinct columns.",
+            where,
+        ))
+        return
+
+    claimed_total = dec.get("total_r")
+    claimed_adj = dec.get("adjusted_r")
+    claimed_share = dec.get("share_accounted")
+    claimed_n = dec.get("n")
+    for key, val in (("total_r", claimed_total), ("adjusted_r", claimed_adj),
+                     ("share_accounted", claimed_share)):
+        if not isinstance(val, (int, float)) or isinstance(val, bool):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.decomposition.{key} must be a number to verify the decomposition.",
+                where,
+            ))
+            return
+
+    src_id = stats.get("source_dataset_id")
+    if not isinstance(src_id, str) or not src_id:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.decomposition is present but stats.source_dataset_id is missing/invalid. "
+            "A decomposition badge must name the dataset whose shipped rows it was computed "
+            "from so the gate can recompute it.",
+            where,
+        ))
+        return
+    ds = _dataset_by_id(bundle, src_id)
+    if ds is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.source_dataset_id={src_id!r} does not resolve to any dataset id in this "
+            "story, so stats.decomposition cannot be recomputed.",
+            where,
+        ))
+        return
+
+    declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    missing = [c for c in names if c not in declared]
+    if missing:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.decomposition names column(s) {missing!r} absent from the declared "
+            f"columns of dataset {src_id!r}. The decomposition cannot be recomputed.",
+            where,
+        ))
+        return
+
+    # Build clean numeric rows over outcome + focal + adjustors (drop-missing discipline).
+    clean_rows = []
+    bad = 0
+    for row in ds.get("rows", []):
+        if not isinstance(row, dict):
+            continue
+        vals = {}
+        ok = True
+        for c in names:
+            f = _coerce_number(row.get(c))
+            if f is None:
+                ok = False
+                break
+            vals[c] = f
+        if not ok:
+            bad += 1
+            continue
+        clean_rows.append(vals)
+
+    k = 1 + len(adjustor_specs)
+    if len(clean_rows) <= k + 1:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.decomposition cannot be recomputed: dataset {src_id!r} yields only "
+            f"{len(clean_rows)} fully-numeric row(s) over columns {names!r} (need > "
+            f"{k + 1}; {bad} row(s) dropped for missing/non-numeric values).",
+            where,
+        ))
+        return
+
+    if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
+        if int(claimed_n) != len(clean_rows):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.decomposition.n={int(claimed_n)} does not equal the "
+                f"{len(clean_rows)} fully-numeric rows in {src_id!r} over columns {names!r}. "
+                "Set n to the recomputed row count.",
+                where,
+            ))
+            return
+
+    try:
+        rec = _decompose_from_rows(clean_rows, outcome, focal_spec, adjustor_specs)
+    except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.decomposition could not be recomputed from dataset {src_id!r}: the shared "
+            f"decomposition core raised {type(e).__name__}: {e}.",
+            where,
+        ))
+        return
+    if not isinstance(rec, dict) or rec.get("total_r") is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.decomposition could not be recomputed from dataset {src_id!r}: the fit is "
+            "underdetermined/singular, or the focal/outcome is constant (the association is "
+            "undefined).",
+            where,
+        ))
+        return
+
+    rec_total = rec["total_r"]
+    rec_adj = rec["adjusted_r"]
+    rec_share = rec["share_accounted"]
+
+    # --- Hard guard 1: a near-zero unadjusted association has nothing to decompose. ---
+    if abs(rec_total) < DECOMP_MIN_TOTAL_R:
+        findings.append(Finding(
+            "decomposition-degenerate", SEVERITY["decomposition-degenerate"],
+            f"stats.decomposition has a near-zero unadjusted association (recomputed "
+            f"total_r={rec_total:+.4f}, |r| < {DECOMP_MIN_TOTAL_R}). There is no meaningful "
+            "association to decompose and the share is numerically unstable — do not present "
+            "this as a finding.",
+            where,
+        ))
+        return
+
+    # --- Hard guard 2: a severely collinear focal/adjustor set is an unstable artifact. ---
+    vif_items = [("focal " + rec["focal"]["field"], rec["focal"]["vif"])] + \
+                [(a["field"], a["vif"]) for a in rec["adjustors"]]
+    severe = [(f, v) for f, v in vif_items if v is not None and v > DECOMP_VIF_SEVERE]
+    if severe:
+        findings.append(Finding(
+            "decomposition-collinear", SEVERITY["decomposition-collinear"],
+            "stats.decomposition is built on a SEVERELY collinear adjustor set ("
+            + ", ".join(f"{f} VIF={v:.1f}" for f, v in severe)
+            + f" > {DECOMP_VIF_SEVERE}). The adjusted association is unstable, so the share "
+            "accounted for is an artifact of collinearity, not a finding — drop or combine "
+            "the collinear adjustors.",
+            where,
+        ))
+        return
+
+    # --- Compare the three recomputed quantities to the claimed badge values. ---
+    if abs(rec_total - float(claimed_total)) > PEARSON_TOLERANCE:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.decomposition.total_r={float(claimed_total):+.4f} does NOT match the value "
+            f"recomputed from the shipped rows of {src_id!r}: actual total_r={rec_total:+.4f} "
+            f"(|Δ|={abs(rec_total - float(claimed_total)):.4f} > tol {PEARSON_TOLERANCE}). A "
+            "number you did not compute is prose.",
+            where,
+        ))
+    if abs(rec_adj - float(claimed_adj)) > MODEL_TOLERANCE:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.decomposition.adjusted_r={float(claimed_adj):+.4f} does NOT match the "
+            f"value recomputed from {src_id!r}: actual adjusted_r={rec_adj:+.4f} "
+            f"(|Δ|={abs(rec_adj - float(claimed_adj)):.4f} > tol {MODEL_TOLERANCE}).",
+            where,
+        ))
+    if rec_share is not None and abs(rec_share - float(claimed_share)) > MODEL_TOLERANCE:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.decomposition.share_accounted={float(claimed_share):+.4f} does NOT match "
+            f"the value recomputed from {src_id!r}: actual share={rec_share:+.4f} "
+            f"(|Δ|={abs(rec_share - float(claimed_share)):.4f} > tol {MODEL_TOLERANCE}). The "
+            "share is (|total_r| - |adjusted_r|) / |total_r| of the shipped rows.",
+            where,
+        ))
+    # else (all within tolerance, non-degenerate, not collinear): verified clean — silence.
 
 
 def _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings):
