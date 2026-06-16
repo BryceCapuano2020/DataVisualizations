@@ -174,12 +174,19 @@ class TestHarvestGracefulFailure(unittest.TestCase):
 
     def test_http_error_is_caught(self):
         sources = [_rss_source("h")]
+        errs = []
 
         def boom(url, timeout=news.FETCH_TIMEOUT):
-            raise urllib.error.HTTPError(url, 403, "Forbidden", {}, io.BytesIO(b""))
+            e = urllib.error.HTTPError(url, 403, "Forbidden", {}, io.BytesIO(b""))
+            errs.append(e)
+            raise e
 
-        with patch.object(news, "http_get", side_effect=boom):
-            headlines, failures = news.harvest(sources, limit=12)
+        try:
+            with patch.object(news, "http_get", side_effect=boom):
+                headlines, failures = news.harvest(sources, limit=12)
+        finally:
+            for e in errs:
+                e.close()  # release the BytesIO fp so no ResourceWarning leaks
         self.assertEqual(headlines, [])
         self.assertEqual(len(failures), 1)
         self.assertIn("HTTPError", failures[0]["error"])
