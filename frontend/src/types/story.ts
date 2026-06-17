@@ -135,14 +135,40 @@ export interface Concentration {
 }
 
 /**
+ * A DESCRIPTIVE between-group variance decomposition — eta², the share of a continuous
+ * outcome's variance accounted for by a categorical grouping (between-group SS / total SS,
+ * equivalently a one-way ANOVA R²). Mirrors catalog/derive.py::eta_squared_from_rows and what
+ * the integrity gate recomputes. STRICTLY DESCRIPTIVE: a variance-accounted-for fact, never a
+ * claim that the grouping causes, drives, or determines the outcome.
+ */
+export interface CategoricalDecomposition {
+  /** Continuous outcome column whose variance is decomposed. */
+  outcome: string;
+  /** Categorical grouping column the variance is apportioned by. */
+  group: string;
+  /** Share of the outcome's variance accounted for by the grouping, in [0, 1]. */
+  eta_squared: number;
+  /** Number of distinct groups (>= 2). */
+  k: number;
+  /** Number of clean (drop-missing) rows the decomposition was computed on. */
+  n: number;
+}
+
+/**
  * Honest "curiosity, not causation" statistics for a relationship chart. Part of
  * the editorial voice — surfaced as a deliberate badge near the caption. A
  * `correlation` carries a single bivariate `pearson_r`; a `regression` carries a
  * multi-predictor `model`; a `decomposition` carries a `decomposition` badge; a
- * `concentration` carries a `concentration` badge. All are descriptive, never causal.
+ * `concentration` carries a `concentration` badge; a `categorical_decomposition` carries a
+ * `categorical_decomposition` badge. All are descriptive, never causal.
  */
 export interface VisualStats {
-  relationship: 'correlation' | 'regression' | 'decomposition' | 'concentration';
+  relationship:
+    | 'correlation'
+    | 'regression'
+    | 'decomposition'
+    | 'concentration'
+    | 'categorical_decomposition';
   pearson_r?: number;
   /** Multivariate OLS fit, present for `relationship === 'regression'`. */
   model?: RegressionModel;
@@ -150,6 +176,8 @@ export interface VisualStats {
   decomposition?: Decomposition;
   /** Concentration/inequality summary, present for `relationship === 'concentration'`. */
   concentration?: Concentration;
+  /** Between-group variance decomposition, present for `relationship === 'categorical_decomposition'`. */
+  categorical_decomposition?: CategoricalDecomposition;
   n?: number;
   ci_low?: number;
   ci_high?: number;

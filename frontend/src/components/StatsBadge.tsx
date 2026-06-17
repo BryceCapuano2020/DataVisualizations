@@ -1,5 +1,11 @@
 import React from 'react';
-import type { VisualStats, RegressionModel, Decomposition, Concentration } from '../types/story';
+import type {
+  VisualStats,
+  RegressionModel,
+  Decomposition,
+  Concentration,
+  CategoricalDecomposition,
+} from '../types/story';
 
 interface StatsBadgeProps {
   stats: VisualStats;
@@ -236,14 +242,62 @@ const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> 
 };
 
 /**
+ * DESCRIPTIVE between-group variance-decomposition badge. Shows eta² — the share of the
+ * outcome's variance accounted for by the categorical grouping — as a percentage, plus the
+ * number of groups and n. STRICTLY DESCRIPTIVE: a variance-accounted-for fact, never a claim
+ * that the grouping causes the outcome. The honesty line says so plainly.
+ */
+const CategoricalDecompositionBadge: React.FC<{
+  stats: VisualStats;
+  cat: CategoricalDecomposition;
+}> = ({ cat }) => {
+  return (
+    <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
+          <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
+          Variance share
+        </span>
+        <span className="font-serif text-[15px] text-ink">
+          η²&nbsp;=&nbsp;
+          <span className="font-semibold tabular-nums">
+            {Math.round(cat.eta_squared * 100)}%
+          </span>
+        </span>
+        <span className="font-serif text-[15px] text-ink-light">
+          {cat.k}&nbsp;groups
+        </span>
+        <span className="font-serif text-[15px] text-ink-light">
+          n&nbsp;=&nbsp;<span className="tabular-nums">{cat.n}</span>
+        </span>
+      </div>
+      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
+        The share of the variance in {cat.outcome} that {cat.group} accounts for — not a claim
+        that the grouping causes it.
+      </p>
+    </div>
+  );
+};
+
+/**
  * "Curiosity, not causation" — a deliberate editorial badge for a relationship
  * chart. A `correlation` surfaces Pearson r, n, optional 95% CI, and a
  * robustness note; a `regression` surfaces a multivariate model badge; a
  * `decomposition` surfaces a descriptive association-decomposition; a
- * `concentration` surfaces a descriptive inequality summary. All carry an honest
- * reminder that this is an association, not a cause.
+ * `concentration` surfaces a descriptive inequality summary; a
+ * `categorical_decomposition` surfaces a descriptive between-group variance share. All carry
+ * an honest reminder that this is an association, not a cause.
  */
 export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
+  if (
+    stats.relationship === 'categorical_decomposition' ||
+    stats.categorical_decomposition
+  ) {
+    if (!stats.categorical_decomposition) return null;
+    return (
+      <CategoricalDecompositionBadge stats={stats} cat={stats.categorical_decomposition} />
+    );
+  }
   if (stats.relationship === 'concentration' || stats.concentration) {
     if (!stats.concentration) return null;
     return <ConcentrationBadge stats={stats} conc={stats.concentration} />;

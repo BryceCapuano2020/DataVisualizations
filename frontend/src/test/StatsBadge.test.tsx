@@ -129,6 +129,28 @@ describe('StatsBadge', () => {
     expect(screen.queryByText('Association decomposition')).not.toBeInTheDocument();
   });
 
+  it('renders a categorical-decomposition badge with eta² share, groups and a no-cause line', () => {
+    const stats: VisualStats = {
+      relationship: 'categorical_decomposition',
+      categorical_decomposition: {
+        outcome: 'women_parliament_share',
+        group: 'has_legislated_quota',
+        eta_squared: 0.34,
+        k: 2,
+        n: 168,
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText('Variance share')).toBeInTheDocument();
+    expect(screen.getByText('34%')).toBeInTheDocument(); // eta² as a percentage
+    expect(screen.getByText('2 groups')).toBeInTheDocument();
+    expect(screen.getByText('168')).toBeInTheDocument();
+    expect(screen.getByText(/not a claim that the grouping causes it/i)).toBeInTheDocument();
+    // It must not present itself as another badge.
+    expect(screen.queryByText('Concentration')).not.toBeInTheDocument();
+    expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
+  });
+
   it('renders a regression badge without crashing when predictors are missing fields', () => {
     const stats = {
       relationship: 'regression',
