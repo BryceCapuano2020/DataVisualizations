@@ -67,6 +67,17 @@ COVERAGE_THRESHOLD_PCT: float = 0.90
 MAX_RESPONSE_MB: float = 50.0
 _MAX_RESPONSE_BYTES: int = int(MAX_RESPONSE_MB * 1024 * 1024)
 
+# Stooq daily price-CSV endpoint. The ticker is lower-cased and appended; `i=d`
+# requests daily granularity. A ticker_date manifest entry may carry an explicit
+# source_url (same shape) which overrides this default — fetch_stooq accepts a
+# source_url override so a fixture/manifest URL can be substituted verbatim.
+STOOQ_BASE_URL: str = "https://stooq.com/q/d/l/?s={TICKER}&i=d"
+# Expected Stooq daily-CSV header columns. Volume is OPTIONAL (Stooq sometimes
+# emits Date,Open,High,Low,Close with no Volume) — when absent, volume is 0.
+STOOQ_DATE_COL: str = "Date"
+STOOQ_CLOSE_COL: str = "Close"
+STOOQ_VOLUME_COL: str = "Volume"
+
 
 # ---------------------------------------------------------------------------
 # Reference tables (embedded so we stay stdlib-only)
@@ -504,6 +515,114 @@ def fetch_county_entry(entry: dict) -> tuple[list, list, dict]:
 
 
 # ---------------------------------------------------------------------------
+# Ticker-date (Stooq daily price CSV) handling
+# ---------------------------------------------------------------------------
+
+def fetch_stooq(ticker: str, *, source_url: str = None,
+                timeout: int = 60) -> tuple[list, list, dict]:
+    """Fetch a Stooq daily price CSV for one ticker and emit tidy long
+    [ticker, date, close, volume] rows.
+
+    Importable + callable standalone with just a ticker (agent-fresh): builds the
+    Stooq URL from STOOQ_BASE_URL (lower-cased ticker), unless an explicit
+    source_url override is given (manifest entry / fixture). The raw bytes are
+    fetched via http_get and parsed in code (stdlib only).
+
+    Stooq's daily CSV header is `Date,Open,High,Low,Close,Volume`; it may also omit
+    the Volume column (`Date,Open,High,Low,Close`). When Volume is absent the emitted
+    volume is the integer 0 (chosen convention: integer volume, 0 when the column is
+    absent). The literal body "No data" / an empty response raises ValueError.
+
+    Rows are sorted ascending by date; a row with a non-numeric/blank close (Stooq
+    uses blanks or '-') is dropped. Raises ValueError if 0 usable rows remain.
+    Coverage mirrors the fetch_us_state_entry shape.
+    """
+    ticker = ticker.strip().lower()
+    url = source_url or STOOQ_BASE_URL.replace("{TICKER}", ticker)
+    raw = http_get(url, timeout=timeout)
+
+    text = raw.decode("utf-8-sig").strip()
+    # Stooq signals an unknown/empty ticker with the literal body "No data".
+    if not text or text.lower() == "no data":
+        raise ValueError(
+            f"Stooq returned no data for ticker {ticker!r} (url {url}). "
+            "The ticker may be unknown or delisted."
+        )
+
+    rows = list(csv.reader(text.splitlines()))
+    if len(rows) < 2:
+        raise ValueError(f"Stooq CSV for {ticker!r} has no data rows (url {url}).")
+
+    # Match the header case/whitespace-robustly so a casing/spacing drift fails
+    # loudly rather than misaligning columns.
+    header = [h.strip().lower() for h in rows[0]]
+    try:
+        date_idx = header.index(STOOQ_DATE_COL.lower())
+        close_idx = header.index(STOOQ_CLOSE_COL.lower())
+    except ValueError:
+        raise ValueError(
+            f"Stooq CSV for {ticker!r} is missing the expected "
+            f"{STOOQ_DATE_COL!r}/{STOOQ_CLOSE_COL!r} columns. Header was: {rows[0]!r}."
+        )
+    # Volume is optional; -1 marks "no volume column" -> emit integer 0.
+    vol_idx = header.index(STOOQ_VOLUME_COL.lower()) if STOOQ_VOLUME_COL.lower() in header else -1
+
+    out_headers = ["ticker", "date", "close", "volume"]
+    out_rows = []
+    for r in rows[1:]:
+        if len(r) <= close_idx:
+            continue
+        date = r[date_idx].strip()
+        close_raw = r[close_idx].strip()
+        if not date or close_raw in ("", "-"):
+            continue
+        try:
+            close = float(close_raw)
+        except ValueError:
+            continue
+        if vol_idx >= 0 and vol_idx < len(r) and r[vol_idx].strip() not in ("", "-"):
+            try:
+                volume = int(float(r[vol_idx].strip()))
+            except ValueError:
+                volume = 0
+        else:
+            volume = 0
+        out_rows.append([ticker, date, close, volume])
+
+    out_rows.sort(key=lambda row: row[1])
+    if not out_rows:
+        raise ValueError(
+            f"Stooq CSV for {ticker!r} yielded 0 usable rows after parse "
+            f"(all closes blank/non-numeric?). url {url}."
+        )
+
+    coverage = {
+        "rows": len(out_rows),
+        "ticker": ticker,
+        "first_date": out_rows[0][1],
+        "last_date": out_rows[-1][1],
+        "source_url": url,
+    }
+    return out_headers, out_rows, coverage
+
+
+def fetch_ticker_date_entry(entry: dict) -> tuple[list, list, dict]:
+    """Manifest-driven wrapper around fetch_stooq, analogous to fetch_us_state_entry.
+
+    Reads entry['ticker'] (the curated symbol) and an optional entry['source_url']
+    (the Stooq daily-CSV URL for that ticker) and returns fetch_stooq's tidy
+    [ticker, date, close, volume] output + coverage. The entry carries the curated
+    metadata (title, publisher, license, etc.); the data shape comes from fetch_stooq."""
+    ticker = entry.get("ticker")
+    if not ticker:
+        raise ValueError(
+            f"Manifest entry {entry.get('id')!r} (ticker_date) is missing the required "
+            "'ticker' field naming the Stooq symbol to fetch."
+        )
+    return fetch_stooq(ticker, source_url=entry.get("source_url"))
+
+
+# ---------------------------------------------------------------------------
 # Categorical entity classification (region + income group).
 #
 # These OWID grapher CSVs are Entity,Code,Year,<label> just like the numeric series,
@@ -703,6 +822,15 @@ def process_entry(entry: dict) -> dict:
             f"# multi-series FRED fetch; template={entry['source_url']}\n"
             f"# counties_ok={coverage['counties_ok']}/{coverage['counties_total']}\n",
         )
+    elif grain == "ticker_date":
+        headers, rows, coverage = fetch_ticker_date_entry(entry)
+        # save a marker raw file noting the single-ticker Stooq fetch (atomic)
+        raw_path = DATA_DIR / f"{eid}.raw"
+        _atomic_write_text(
+            raw_path,
+            f"# Stooq daily price CSV; ticker={coverage['ticker']}; url={coverage['source_url']}\n"
+            f"# rows={coverage['rows']} ({coverage['first_date']}..{coverage['last_date']})\n",
+        )
     else:
         raw = http_get(entry["source_url"])
         raw_path = DATA_DIR / f"{eid}.raw"
@@ -753,6 +881,9 @@ def main():
             elif grain == "us_county":
                 extra = (f"counties_ok={cov.get('counties_ok')}/{cov.get('counties_total')}, "
                          f"fips={cov.get('distinct_fips')}")
+            elif grain == "ticker_date":
+                extra = (f"ticker={cov.get('ticker')}, "
+                         f"{cov.get('first_date')}..{cov.get('last_date')}")
             else:
                 extra = f"iso3={cov.get('distinct_iso3')}, m49_mapped={cov.get('m49_mapped')}"
             print(f"OK  rows={result['rows']}  {extra}")

@@ -40,11 +40,21 @@ _US_COUNTY_REQUIRED = [
     "source_url", "publisher", "license", "value_columns",
     "state_fips", "cadence", "notes",
 ]
+# ticker_date entries are Stooq daily price CSVs keyed on [ticker, date]. Like
+# us_state/us_county they carry NO value_header (the value columns are the fixed
+# close/volume series, not an OWID column name) but additionally declare the Stooq
+# `ticker` symbol fetch.py downloads.
+_TICKER_DATE_REQUIRED = [
+    "id", "title", "domain", "entity_grain", "join_keys",
+    "source_url", "publisher", "license", "value_columns",
+    "ticker", "cadence", "notes",
+]
 
 _GRAIN_JOIN_KEYS = {
     "country_year": ["iso3", "year"],
     "us_state": ["fips", "year"],
     "us_county": ["fips", "year"],
+    "ticker_date": ["ticker", "date"],
 }
 
 # Required-field set per grain (fetch.py reads each of these on that grain's path).
@@ -52,6 +62,7 @@ _GRAIN_REQUIRED = {
     "country_year": _COUNTRY_YEAR_REQUIRED,
     "us_state": _US_STATE_REQUIRED,
     "us_county": _US_COUNTY_REQUIRED,
+    "ticker_date": _TICKER_DATE_REQUIRED,
 }
 
 
