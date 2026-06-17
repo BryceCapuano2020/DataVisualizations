@@ -342,7 +342,7 @@ class BundleBuilder:
     """
 
     def __init__(self, slug, title, dek, topic_tags=None, status="draft",
-                 finding=None, expectation=None):
+                 finding=None, expectation=None, agent_type=None, payload=None):
         self.slug = slug
         self.title = title
         self.dek = dek
@@ -350,6 +350,11 @@ class BundleBuilder:
         self.status = status
         self.finding = finding
         self.expectation = expectation
+        # Genre seam (core/genre.py contract): both OPTIONAL. agent_type absent ==
+        # journalist (the default genre), so it is NEVER stamped on output — only
+        # emitted when explicitly set, keeping journalist bundles byte-identical.
+        self.agent_type = agent_type
+        self.payload = payload
         self.published_at = None
         self._datasets = []          # list[dict] (story datasets)
         self._dataset_ids = set()
@@ -395,6 +400,36 @@ class BundleBuilder:
         """Top-level hypothesis stated BEFORE the correlation (silences the
         hypothesis-before-correlation warn when a visual ships stats)."""
         self.expectation = text
+        return self
+
+    def set_agent_type(self, agent_type):
+        """Declare the bundle's genre via the `agent_type` key (core/genre.py).
+
+        Absence of agent_type means the journalist (the default genre), so this is
+        emitted by build() ONLY when set to a non-empty string — an empty string or
+        None means "not set" (key omitted), exactly mirroring how set_finding treats
+        empty text. The journalist/default path never calls this, so its output stays
+        byte-identical (no agent_type key, never stamped to "journalist"). Rejects a
+        non-string agent_type so a typo fails loudly. Chainable."""
+        if agent_type is not None and not isinstance(agent_type, str):
+            raise ValueError(
+                f"agent_type must be a string (got {type(agent_type).__name__}).")
+        self.agent_type = agent_type
+        return self
+
+    def set_payload(self, payload):
+        """Attach a genre-specific `payload` object (core/genre.py validates it as a
+        generic object).
+
+        Emitted by build() ONLY when set to a non-empty dict; None or {} means "not
+        set" (key omitted), mirroring set_finding's empty-means-unset semantics so the
+        journalist/default path (which never calls this) stays byte-identical. Rejects a
+        non-dict payload so the schema's object contract is honored at authoring time.
+        Chainable."""
+        if payload is not None and not isinstance(payload, dict):
+            raise ValueError(
+                f"payload must be a dict/object (got {type(payload).__name__}).")
+        self.payload = payload
         return self
 
     # --- datasets ---
@@ -3369,6 +3404,12 @@ class BundleBuilder:
             bundle["finding"] = self.finding
         if self.expectation:
             bundle["expectation"] = self.expectation
+        # Genre seam (OPTIONAL): only ADD these keys when set so the journalist/default
+        # path is byte-identical (absence of agent_type == journalist; never stamped).
+        if self.agent_type:
+            bundle["agent_type"] = self.agent_type
+        if self.payload:
+            bundle["payload"] = self.payload
 
         # Pre-flight size guard: fail HERE (with a message naming the largest datasets)
         # rather than at submit with a mystery HTTP 413. One O(bundle) compact-serialize;
