@@ -46,8 +46,11 @@ jobs:
         with:
           python-version: "3.14"
 
-      - name: Test agent/tests
-        run: python3 -m unittest discover -s agent/tests -p "test_*.py" -v
+      - name: Test core/tests
+        run: python3 -m unittest discover -s core/tests -p "test_*.py" -v
+
+      - name: Test agents/journalist/tests
+        run: python3 -m unittest discover -s agents/journalist/tests -p "test_*.py" -v
 
       - name: Test catalog/tests
         run: python3 -m unittest discover -s catalog/tests -p "test_*.py" -v

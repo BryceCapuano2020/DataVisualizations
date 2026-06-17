@@ -1,9 +1,10 @@
 # DataViz
 
-A lightweight, beautiful data-visualization site for **data-only storytelling**. On a
-schedule, an automated journalist agent finds a **true-but-surprising** finding in
-**well-sourced open data**, builds it into a sourced Story bundle, and submits it to a
-review queue. A human approves; the story goes public.
+A lightweight, beautiful data-visualization site for **data-only storytelling**. A shared
+platform hosts agent types on common data, stats, integrity, and publishing rails; the
+**journalist** is the first and currently only agent. On a schedule it finds a
+**true-but-surprising** finding in **well-sourced open data**, builds it into a sourced
+Story bundle, and submits it to a review queue. A human approves; the story goes public.
 
 The differentiator isn't "AI makes charts." It's **trustworthy, traceable data** that
 overturns a reasonable prior — every plotted number traces back to a committed, sourced
@@ -37,15 +38,18 @@ Then open **http://localhost:5173**. Review queue: **/review** (paste `testtoken
 
 ## Architecture
 
-The system is four layers around one data contract — a **Story bundle** (datasets +
-Vega-Lite visuals + articles) validated end to end.
+The system is five layers around one data contract — a **Story bundle** (datasets +
+Vega-Lite visuals + optional articles) validated end to end. The contract carries an
+optional `agent_type` field (enum, default `journalist`) and an optional loose `payload`
+object to support future agent types.
 
 | Layer | Stack | Location |
 |-------|-------|----------|
 | Data contract | JSON Schema (draft 2020-12) | `schema/`, `internal/validate/` |
 | Backend API | Go + SQLite (`modernc.org/sqlite`) | `cmd/server`, `internal/` |
 | Frontend | Vite + React + TS + Tailwind + Vega-Lite | `frontend/` |
-| Journalist agent | Prompt-driven Claude pipeline + helper scripts | `agent/` |
+| Shared rails | Genre-neutral integrity, claim-lint, render-lint, bundle builder | `core/` |
+| Agents | Prompt-driven pipelines (journalist is first and only); imports `core/` | `agents/journalist/` |
 | Dataset catalog | Pre-vetted joinable open data + deterministic math cores | `catalog/` |
 
 The flow: **journalist agent** discovers a finding and emits a bundle → **Go API**
@@ -64,8 +68,13 @@ discovery live in the agent.
   (the population splits into N profiles) or the *defiers* of a joint model (entities
   shipped as residuals-as-subject) — when no single coefficient is separately
   interpretable.
-- **Correlation is a fact; causation is prose.** A hard guardrail bans causal language
-  on observational findings (enforced by a lint in `critique.py` / `integrity.py`).
+- **Correlation is a fact; causation is prose.** Quality is enforced by a
+  **three-layer gate**: (1) numeric integrity — recompute/badge-match/provenance —
+  `core/integrity.py`, universal; (2) claim integrity — badge-scoped prose honesty,
+  mediation-language and categorical-causal-language bans — `core/claim_lint.py`,
+  universal; (3) journalism-editorial — broad causation-language ban and taste —
+  `agents/journalist/editorial_journalist.py` + `agents/journalist/critique.py`. The
+  journalist's `submit.py` composes all three.
 - **Data-only.** No narrative paragraphs, no article blurbs — only visuals, factual
   captions, provenance, and article links.
 
@@ -79,7 +88,7 @@ carries full provenance. A single bearer token (`AUTH_TOKEN`) guards write/admin
 endpoints. Layout: `cmd/server`, `internal/api`, `internal/store`, `internal/validate`.
 
 > The schema lives in **two** files that must stay in sync: `schema/story.schema.json`
-> (used by the agent's `submit.py` for client-side pre-validation) and
+> (used by `agents/journalist/submit.py` for client-side pre-validation) and
 > `internal/validate/story.schema.json` (embedded into the Go binary). The Go server
 > enforces its embedded copy.
 
@@ -130,30 +139,46 @@ If the API is unreachable, the frontend falls back to the bundled example story,
 `npm run dev` shows content even without a backend. `VITE_API_BASE` (default
 `http://localhost:8080`) overrides the API base.
 
-### The journalist agent (`agent/`)
+### Shared rails (`core/`) and journalist agent (`agents/journalist/`)
 
-A prompt-driven pipeline ([`agent/PROMPT.md`](agent/PROMPT.md)) that runs the whole loop:
+`core/` is **genre-neutral**: it provides the integrity, claim-lint, render-lint, bundle
+builder, dedupe, and bundle-size primitives reusable by any future agent type. Nothing in
+`core/` imports a genre-specific module.
+
+`agents/journalist/` is the journalist genre layer. Its prompt
+([`agents/journalist/PROMPT.md`](agents/journalist/PROMPT.md)) runs the whole loop:
 observe live news → score candidates → fetch real data → build a bundle → self-gate →
 submit a draft. Helper scripts are **Python stdlib only** (they run in the scheduled
-agent environment with no `pip install`). See [`agent/README.md`](agent/README.md).
+agent environment with no `pip install`). See [`agents/journalist/README.md`](agents/journalist/README.md).
 
-The keystone is the **certification / integrity gate** (`integrity.py`): every shipped
-statistic is **recomputed from the raw bundle rows** before submit. The agent never
-hand-writes a load-bearing number — `build_bundle.py` (the `BundleBuilder`) *computes*
-every stat from the exact rows it ships, and `integrity.py` re-runs the **same shared
-deterministic math cores** from `catalog/derive.py` on those rows. A fabricated `r`,
-`beta_std`, `r2`, or partition is fatal by construction — the numbers match or the bundle
-fails. Three more gates run before a draft lands:
+The keystone is the **three-layer quality gate**:
+
+1. **Numeric integrity** (`core/integrity.py`, universal) — every shipped statistic is
+   **recomputed from the raw bundle rows** before submit. The agent never hand-writes a
+   load-bearing number — `core/bundle_builder.py` (class `BundleBuilder`) *computes*
+   every stat from the exact rows it ships, and `core/integrity.py` re-runs the **same
+   shared deterministic math cores** from `catalog/derive.py` on those rows. A fabricated
+   `r`, `beta_std`, `r2`, or partition is fatal by construction.
+
+2. **Claim integrity** (`core/claim_lint.py`, universal) — badge-scoped prose honesty:
+   mediation-language and categorical-causal-language bans, single-winner-on-collinear
+   lint.
+
+3. **Journalism-editorial** (`agents/journalist/editorial_journalist.py` + `agents/journalist/critique.py`) — broad causation-language ban, hypothesis-before-correlation, robustness nudge, and novelty/timeliness/synthesis taste checks.
+
+`agents/journalist/submit.py` composes all three gates before POSTing a draft.
 
 | Script | Role |
 |---|---|
 | `core/bundle_builder.py` | Programmatic bundle builder — computes every stat from shipped rows |
-| `core/integrity.py` | Recompute-every-stat-from-raw-rows certification (called by `submit.py`) |
-| `submit.py` | Validate (schema + integrity) then POST; `--dry-run` validates only |
+| `core/integrity.py` | Recompute-every-stat-from-raw-rows certification (called by `agents/journalist/submit.py`) |
+| `core/claim_lint.py` | Universal claim-integrity: badge-scoped mediation/causal-language bans, collinearity honesty |
+| `agents/journalist/submit.py` | Validate (schema + all three gate layers) then POST; `--dry-run` validates only |
 | `core/render_lint.py` | Static chart-legibility lint (label crowding, >8 series, out-of-range annotations) — mirrors `enhanceSpec.ts` |
-| `critique.py` | Deterministic "hostile editor": overclaim-on-weak-r, textbook patterns, circularity, and the **no-causation guardrail** |
-| `news.py` | Harvests live headlines (RSS/Atom) so the agent observes before it hypothesizes |
-| `taste.py` / `record_feedback.py` | Owner taste memory (`TASTE.md`) — reviewer decisions feed back into the next run |
+| `agents/journalist/editorial_journalist.py` | Journalism-editorial: broad causation-language ban, hypothesis-before-correlation, robustness nudge |
+| `agents/journalist/critique.py` | Deterministic "hostile editor": overclaim-on-weak-r, textbook patterns, circularity, novelty/timeliness |
+| `agents/journalist/news.py` | Harvests live headlines (RSS/Atom) so the agent observes before it hypothesizes |
+| `agents/journalist/taste.py` / `record_feedback.py` | Owner taste memory (`TASTE.md`) — reviewer decisions feed back into the next run |
 
 ### Certified analytical devices
 
@@ -204,18 +229,20 @@ passes schema validation — always run `mapcheck.py` first.
 
 ## Testing
 
-CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs four jobs: Go, Python
-(agent), Python (catalog), and Frontend.
+CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs three jobs: Go, Python,
+and Frontend. The Python job runs **three** discover steps sequentially (the suites share
+the package name `tests`, so a single rootdir collection collides — each must be
+discovered per-directory).
 
 ```bash
 # Go: build, vet, unit tests (schema + cross-field validation, store, handlers)
 go build ./... && go vet ./... && go test ./...
 
-# Python — run the two suites SEPARATELY. agent/tests and catalog/tests both use the
-# package name `tests`, so a single rootdir collection collides; discover per-directory:
-python3 -m unittest discover -s agent/tests   -p "test_*.py"
-python3 -m unittest discover -s catalog/tests -p "test_*.py"
-# (If you prefer pytest, run it per-directory for the same reason: `pytest agent/tests`
+# Python — run the three suites SEPARATELY (package-name collision if combined):
+python3 -m unittest discover -s core/tests              -p "test_*.py"
+python3 -m unittest discover -s agents/journalist/tests -p "test_*.py"
+python3 -m unittest discover -s catalog/tests           -p "test_*.py"
+# (If you prefer pytest: `pytest core/tests`, `pytest agents/journalist/tests`,
 #  and `pytest catalog/tests` in separate invocations.)
 
 # Frontend: typecheck, lint, build, and vitest
@@ -242,8 +269,8 @@ real plotted data. Optional env: `BASE_URL` (default `http://localhost:5173`),
 The agent authenticates via the **Claude subscription (OAuth)** — do **not** set
 `ANTHROPIC_API_KEY`, which bypasses the subscription and bills at full API rates. To run
 one pipeline pass interactively, open Claude Code at the project root and use
-[`agent/PROMPT.md`](agent/PROMPT.md) as the prompt; it runs every stage and calls
-`submit.py` at the end. See [`agent/SCHEDULE.md`](agent/SCHEDULE.md) to register it as a
+[`agents/journalist/PROMPT.md`](agents/journalist/PROMPT.md) as the prompt; it runs every stage and calls
+`agents/journalist/submit.py` at the end. See [`agents/journalist/SCHEDULE.md`](agents/journalist/SCHEDULE.md) to register it as a
 recurring routine and for billing/auth constraints.
 
 Local dry runs (no server needed):
@@ -288,7 +315,7 @@ internal/store/      SQLite store
 internal/validate/   Schema + cross-field validation (embedded schema)
 frontend/            React SPA (components, pages, API client, render pipeline)
 core/                Genre-neutral rails (bundle_builder, integrity, claim_lint, render_lint, dedupe, bundle_size)
-agent/               Journalist pipeline (PROMPT.md, submit/critique, editorial/news/taste)
+agents/journalist/   Journalist pipeline (PROMPT.md, submit/critique, editorial/news/taste)
 catalog/             Pre-vetted joinable datasets + shared deterministic math cores
 scripts/             seed.sh (smoke test), verify-ui.mjs (browser verification), one-off probes
 docs/DESIGN.md       Original design doc
