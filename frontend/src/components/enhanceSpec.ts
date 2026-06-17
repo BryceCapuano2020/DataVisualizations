@@ -937,7 +937,53 @@ function enhanceHeatmap(spec: AnyRec): AnyRec {
 // ocean/background) but receding next to the colored, data-bearing regions.
 const NO_DATA_FILL = '#39414f';
 
-function enhanceGeoshape(spec: AnyRec): AnyRec {
+// A full-width world map is ~2:1, so ~360px tall avoids the large vertical
+// dead-band a taller box leaves (the projection fits to width, then centers).
+const WORLD_HEIGHT = 360;
+// A single US state (esp. tall/narrow ones like California) fits better in a
+// taller box once we zoom the projection to that state alone.
+const SINGLE_STATE_HEIGHT = 520;
+
+// singleStateCountyFips decides whether this is a single-state COUNTY choropleth
+// and, if so, returns the 2-digit state FIPS prefix to zoom to; else undefined.
+// Conservative by design: world maps, multi-state county maps, non-county
+// geometries, missing rows, and dirty join keys all return undefined so the
+// existing whole-US/world path is never perturbed.
+function singleStateCountyFips(spec: AnyRec, rows?: AnyRec[]): string | undefined {
+  // EXPLICIT override wins: the agent can pin a state via spec.singleStateFips.
+  const explicit = spec?.singleStateFips;
+  if (typeof explicit === 'string' && /^\d{2}$/.test(explicit)) return explicit;
+
+  // AUTO-DETECT only for a COUNTY geometry (us-atlas counties feature).
+  const url: unknown = spec?.data?.url;
+  const feature: unknown = spec?.data?.format?.feature;
+  const isCounty =
+    (typeof url === 'string' && /counties/i.test(url)) || feature === 'counties';
+  if (!isCounty) return undefined;
+
+  // The dataset's join key is named in the lookup transform's from.key.
+  const transforms: AnyRec[] = Array.isArray(spec?.transform) ? spec.transform : [];
+  const lookup = transforms.find(t => t && typeof t.lookup !== 'undefined' && t.from)?.from;
+  const key: unknown = lookup?.key;
+  if (typeof key !== 'string' || !key) return undefined;
+
+  if (!Array.isArray(rows) || rows.length === 0) return undefined;
+
+  // Every non-null join value must be a clean 5-digit FIPS sharing one prefix.
+  let prefix: string | undefined;
+  for (const row of rows) {
+    const v = row?.[key];
+    if (v === null || v === undefined) continue;
+    const s = String(v);
+    if (!/^\d{5}$/.test(s)) return undefined; // dirty key ⇒ bail
+    const p = s.slice(0, 2);
+    if (prefix === undefined) prefix = p;
+    else if (prefix !== p) return undefined; // multi-state ⇒ bail
+  }
+  return prefix;
+}
+
+function enhanceGeoshape(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   const enc: AnyRec = spec.encoding ?? {};
   const markBase = typeof spec.mark === 'object' ? spec.mark : {};
   const tooltip = enc.tooltip ?? [enc.color, enc.detail].filter(Boolean);
@@ -954,14 +1000,28 @@ function enhanceGeoshape(spec: AnyRec): AnyRec {
   // FIRST, then the choropleth on top with only the matched regions (filter out
   // the unmatched lookups). Gaps then read as grey land, not missing land.
   const colorField: string | undefined = enc.color?.field;
-  const { mark: _m, encoding: _e, transform, ...rest } = spec;
+  // Strip the custom singleStateFips flag out of `rest` so it never leaks into
+  // the emitted Vega-Lite spec.
+  const { mark: _m, encoding: _e, transform, singleStateFips: _ssf, ...rest } = spec;
   const transforms: AnyRec[] = Array.isArray(transform) ? transform : [];
   const dataTransforms = colorField
     ? [...transforms, { filter: `isValid(datum[${JSON.stringify(colorField)}])` }]
     : transforms;
 
+  // Single-state county detection. When set, the full-US geometry would render
+  // the chosen state's counties as a postage stamp inside a grey nationwide map
+  // (albersUsa fits the whole US, and the base layer floods every county). Fix:
+  // filter the base layer to this state's counties and zoom the projection.
+  const stateFips = singleStateCountyFips(spec, rows);
+
   const baseLayer: AnyRec = {
     // No transform → every country in the geometry, painted "no data" gray.
+    // For a single state, keep ONLY that state's counties: a county FIPS is
+    // SSCCC, so floor(id / 1000) is the 2-digit state code — and the divide
+    // works whether the geometry id is the string "06037" or the number 6037.
+    ...(stateFips
+      ? { transform: [{ filter: `floor(datum.id / 1000) === ${parseInt(stateFips, 10)}` }] }
+      : {}),
     mark: { ...markBase, type: 'geoshape', fill: NO_DATA_FILL, stroke: bg, strokeWidth: 0.5 },
   };
   const dataLayer: AnyRec = {
@@ -978,12 +1038,26 @@ function enhanceGeoshape(spec: AnyRec): AnyRec {
     },
   };
 
+  // Projection: for a single state, albersUsa is a composite tuned to frame the
+  // whole US and WON'T zoom to a sub-region, so swap to plain mercator (which
+  // auto-fits the filtered geometry). Only override when there's no projection
+  // or it's albersUsa — if the agent already chose a different fitting one, keep
+  // it. Non-single-state path leaves the projection in `rest` untouched.
+  const existingProjection: AnyRec | undefined = rest.projection;
+  let projection = existingProjection;
+  if (stateFips) {
+    const projType = existingProjection?.type;
+    if (!existingProjection || projType === 'albersUsa') {
+      projection = { ...(existingProjection ?? {}), type: 'mercator' };
+    }
+  }
+
   return {
     ...rest,
-    // A full-width world map is ~2:1, so ~360px tall avoids the large vertical
-    // dead-band a taller box leaves (the projection fits to width, then centers
-    // vertically). Agent-set heights win.
-    height: spec.height ?? 360,
+    ...(projection !== undefined ? { projection } : {}),
+    // Agent-set heights win. A full-width world map is ~2:1, so WORLD_HEIGHT
+    // avoids a tall vertical dead-band; a zoomed single state gets a taller box.
+    height: spec.height ?? (stateFips ? SINGLE_STATE_HEIGHT : WORLD_HEIGHT),
     layer: [baseLayer, dataLayer],
   };
 }
@@ -1154,7 +1228,7 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
     return makeResponsive(enhanceHeatmap(responsive));
   }
   if (mt === 'geoshape') {
-    return makeResponsive(enhanceGeoshape(responsive));
+    return makeResponsive(enhanceGeoshape(responsive, rows));
   }
   return responsive;
 }

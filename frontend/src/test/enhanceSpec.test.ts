@@ -260,6 +260,59 @@ describe('enhanceSpec — choropleth fills unmatched countries grey', () => {
   });
 });
 
+// ── Single-state county choropleth zooms instead of postage-stamping ───────
+
+describe('enhanceSpec — single-state county choropleth zooms to the state', () => {
+  const countySpec = (extra: Record<string, unknown> = {}) => ({
+    data: { url: 'https://cdn.jsdelivr.net/npm/us-atlas@3/counties-10m.json', format: { type: 'topojson', feature: 'counties' } },
+    projection: { type: 'albersUsa' },
+    transform: [{ lookup: 'id', from: { data: { name: 'source' }, key: 'fips', fields: ['rate'] } }],
+    mark: { type: 'geoshape', stroke: '#fff', strokeWidth: 0.3 },
+    encoding: { color: { field: 'rate', type: 'quantitative' } },
+    ...extra,
+  });
+
+  it('auto-detects a single state from rows: base layer filtered, mercator, height 520', () => {
+    const rows = [{ fips: '06037', rate: 1 }, { fips: '06065', rate: 2 }, { fips: '06071', rate: 3 }];
+    const enhanced = enhanceSpec(countySpec() as VegaLiteSpec, rows) as Record<string, unknown>;
+    const layers = enhanced.layer as Record<string, unknown>[];
+    expect(layers.length).toBe(2);
+    // base layer (layer[0]) now has a transform filtering to state 06.
+    const baseTransform = JSON.stringify(layers[0].transform);
+    expect(baseTransform).toContain('floor(datum.id / 1000) === 6');
+    // projection swapped from albersUsa to a fitting mercator.
+    expect((enhanced.projection as Record<string, unknown>).type).toBe('mercator');
+    // taller single-state default height (no agent height set).
+    expect(enhanced.height).toBe(520);
+    // data layer (layer[1]) still keeps its lookup + isValid filter.
+    const dataTransform = JSON.stringify(layers[1].transform);
+    expect(dataTransform).toContain('lookup');
+    expect(dataTransform).toContain('isValid');
+    // the custom flag never leaks into the emitted spec.
+    expect('singleStateFips' in enhanced).toBe(false);
+  });
+
+  it('honors an explicit singleStateFips override even with empty rows', () => {
+    const enhanced = enhanceSpec(countySpec({ singleStateFips: '06' }) as VegaLiteSpec, []) as Record<string, unknown>;
+    const layers = enhanced.layer as Record<string, unknown>[];
+    const baseTransform = JSON.stringify(layers[0].transform);
+    expect(baseTransform).toContain('floor(datum.id / 1000) === 6');
+    expect((enhanced.projection as Record<string, unknown>).type).toBe('mercator');
+    expect('singleStateFips' in enhanced).toBe(false);
+  });
+
+  it('does NOT treat multi-state county rows as single-state', () => {
+    const rows = [{ fips: '06037', rate: 1 }, { fips: '32003', rate: 2 }];
+    const enhanced = enhanceSpec(countySpec() as VegaLiteSpec, rows) as Record<string, unknown>;
+    const layers = enhanced.layer as Record<string, unknown>[];
+    // base layer has NO transform (full geometry).
+    expect(layers[0].transform).toBeUndefined();
+    // projection untouched (still albersUsa) and world default height.
+    expect((enhanced.projection as Record<string, unknown>).type).toBe('albersUsa');
+    expect(enhanced.height).toBe(360);
+  });
+});
+
 // ── Layered specs get default hover tooltips ───────────────────────────────
 
 describe('enhanceSpec — layered/composite marks get a default tooltip', () => {
