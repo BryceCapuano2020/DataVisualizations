@@ -736,9 +736,29 @@ class BundleBuilder:
         self._visuals.append(vis)
         return vis["id"]
 
+    @staticmethod
+    def _normalize_scale(scale):
+        """Normalize an axis-scale argument into a Vega-Lite `scale` object, or None.
+
+        Accepts a bare scale-type string ("log", "symlog", "sqrt", "pow", "linear") -> {"type":
+        ...}, or a full scale dict (passed through verbatim, e.g. {"type":"log","base":10}).
+        None means 'no scale override' (the default linear axis). Raises ValueError on anything
+        else so a typo fails loudly rather than silently shipping a linear axis."""
+        if scale is None:
+            return None
+        if isinstance(scale, str):
+            if not scale.strip():
+                raise ValueError("axis scale string must be non-empty (e.g. 'log').")
+            return {"type": scale}
+        if isinstance(scale, dict):
+            return dict(scale)
+        raise ValueError(
+            f"axis scale must be a scale-type string or a Vega-Lite scale dict (got {scale!r}).")
+
     def add_scatter(self, dataset_id, x, y, caption, stats_from,
                     color=None, x_title=None, y_title=None, tooltip=None,
-                    visual_id=None, callout=None, annotations=None, robustness=None):
+                    visual_id=None, callout=None, annotations=None, robustness=None,
+                    x_scale=None, y_scale=None):
         """Add a scatter whose `stats` block is COMPUTED from the shipped rows.
 
         `stats_from=(col_a, col_b)` names the two numeric columns to correlate; this method
@@ -747,7 +767,14 @@ class BundleBuilder:
         stats.{relationship, pearson_r, n, source_dataset_id, value_columns} so they can
         never drift from the data. `x` / `y` are the columns mapped to the axes (usually the
         same two columns). A quantitative `color` field is exempt from the 8-series legend
-        cap; pass `color=` only when it's a continuous measure. Returns the visual id.
+        cap; pass `color=` only when it's a continuous measure.
+
+        `x_scale` / `y_scale` request an axis scale WITHOUT post-build spec patching: a bare
+        scale-type string ("log") or a full scale dict ({"type":"log","base":10}) is injected
+        into the corresponding axis encoding. The statistics are ALWAYS recomputed from the RAW
+        shipped column values regardless of the display scale (a log axis is a rendering choice,
+        not a transform of the correlated data), so pearson_r/n never change with the scale.
+        Returns the visual id.
         """
         ds = self._dataset(dataset_id)
         col_a, col_b = stats_from
@@ -773,6 +800,13 @@ class BundleBuilder:
             "y": {"field": y, "type": "quantitative",
                   "title": y_title or y},
         }
+        # Optional axis-scale overrides (e.g. a log axis) — display only; stats stay raw.
+        x_scale_spec = self._normalize_scale(x_scale)
+        if x_scale_spec is not None:
+            encoding["x"]["scale"] = x_scale_spec
+        y_scale_spec = self._normalize_scale(y_scale)
+        if y_scale_spec is not None:
+            encoding["y"]["scale"] = y_scale_spec
         if color is not None:
             encoding["color"] = {"field": color, "type": "quantitative",
                                  "title": color}
