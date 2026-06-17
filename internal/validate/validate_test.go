@@ -671,6 +671,75 @@ func TestConcentrationRequiresFields(t *testing.T) {
 	}
 }
 
+// --- Genre-permissive contract: articles optional + agent_type/payload ---
+
+// TestBundleWithoutArticlesValidates proves the loosened contract: a bundle that
+// OMITS the journalism-specific `articles` field, carries an `agent_type`, and
+// attaches a loose `payload` now validates (it would have failed before, when
+// `articles` was a required field). Data-integrity rules still apply.
+func TestBundleWithoutArticlesValidates(t *testing.T) {
+	m := baseStory()
+	delete(m, "articles")
+	m["agent_type"] = "journalist"
+	m["payload"] = map[string]any{
+		"kind":  "consultant-brief",
+		"notes": []any{"anything goes here"},
+	}
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected a bundle without articles (with agent_type+payload) to validate, got: %v", err)
+	}
+	// Confirm the round-trip surfaces agent_type for the platform.
+	raw, _ := json.Marshal(m)
+	story, err := Bundle(raw)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if story.AgentType != "journalist" {
+		t.Errorf("expected agent_type 'journalist' to round-trip, got %q", story.AgentType)
+	}
+	if len(story.Payload) == 0 {
+		t.Error("expected payload to round-trip onto the Story struct")
+	}
+}
+
+// TestBundleWithoutArticlesStillEnforcesIntegrity proves loosening the narrative
+// envelope did NOT weaken any data-integrity rule: a bundle that omits articles
+// but has an unresolvable visual.dataset_id is STILL rejected.
+func TestBundleWithoutArticlesStillEnforcesIntegrity(t *testing.T) {
+	m := baseStory()
+	delete(m, "articles")
+	m["agent_type"] = "journalist"
+	visuals := m["visuals"].([]any)
+	visuals[0].(map[string]any)["dataset_id"] = "ghost-dataset"
+	m["visuals"] = visuals
+	err := mustValidate(t, m)
+	if err == nil {
+		t.Fatal("expected an unresolvable dataset_id to be rejected even without articles, got nil")
+	}
+	if !contains(err.Error(), "ghost-dataset") {
+		t.Errorf("expected error to mention 'ghost-dataset', got: %v", err)
+	}
+}
+
+// TestUnknownAgentTypeRejected: agent_type is a closed enum — a bogus genre is rejected.
+func TestUnknownAgentTypeRejected(t *testing.T) {
+	m := baseStory()
+	m["agent_type"] = "wizard"
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected an unknown agent_type to be rejected, got nil")
+	}
+}
+
+// TestBogusTopLevelKeyStillRejected: additionalProperties:false at the top level
+// still bites — adding agent_type/payload did not open the object to typos.
+func TestBogusTopLevelKeyStillRejected(t *testing.T) {
+	m := baseStory()
+	m["payloadd"] = map[string]any{"typo": true} // misspelled 'payload'
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected a bogus top-level key to be rejected (additionalProperties:false), got nil")
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 ||
 		func() bool {

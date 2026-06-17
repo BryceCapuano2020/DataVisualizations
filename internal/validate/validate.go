@@ -47,7 +47,16 @@ type Story struct {
 	PublishedAt *string   `json:"published_at"`
 	Datasets    []Dataset `json:"datasets"`
 	Visuals     []Visual  `json:"visuals"`
-	Articles    []Article `json:"articles"`
+	// Articles is the OPTIONAL journalism-specific narrative envelope. A
+	// non-journalist bundle may omit it entirely (nil); no cross-field rule
+	// requires it. The data-integrity rules below are independent of it.
+	Articles []Article `json:"articles,omitempty"`
+	// AgentType / Payload are the genre-permissive extension points. AgentType
+	// absent means "journalist" (the default). Payload is a deliberately-loose
+	// genre-specific object. Both are carried through so the platform can read
+	// them; neither relaxes any data-integrity rule.
+	AgentType string          `json:"agent_type,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
 // Dataset mirrors the schema Dataset definition (fields we need for validation).

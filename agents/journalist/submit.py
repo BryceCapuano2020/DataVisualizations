@@ -81,9 +81,14 @@ def load_json(path: str) -> dict:
 # (These run regardless of whether jsonschema is available.)
 # ---------------------------------------------------------------------------
 
+# Top-level required fields are the genre-NEUTRAL envelope. `articles` is the
+# journalism-specific narrative field and is now OPTIONAL (mirrors the schema:
+# removed from `required`) so a non-journalist bundle can omit it — but every
+# data-integrity / cross-field rule below stays strict. The journalist still
+# ships articles as today; this only drops the hard requirement.
 REQUIRED_TOP_LEVEL = [
     "slug", "title", "dek", "topic_tags",
-    "status", "published_at", "datasets", "visuals", "articles",
+    "status", "published_at", "datasets", "visuals",
 ]
 
 REQUIRED_DATASET_FIELDS = ["id", "columns", "rows", "source_url", "publisher", "license", "retrieved_at"]
@@ -456,8 +461,12 @@ def structural_validate(bundle: dict) -> list[str]:
         # model.n (when present) must equal the badge-level stats.n.
         errors += _validate_stats_model(vis.get("stats"), f"{vprefix}.stats")
 
-    # --- articles ---
+    # --- articles (OPTIONAL: journalism-specific narrative envelope) ---
+    # Absent is fine (a non-journalist bundle omits it). When PRESENT it must be
+    # a well-formed array of articles — the data-shape rules stay strict.
     articles = bundle.get("articles")
+    if articles is None:
+        articles = []
     if not isinstance(articles, list):
         errors.append("'articles' must be an array.")
     else:

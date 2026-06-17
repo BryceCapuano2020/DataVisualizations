@@ -7,7 +7,7 @@
 
   "type": "object",
   "additionalProperties": false,
-  "required": ["slug", "title", "dek", "topic_tags", "status", "published_at", "datasets", "visuals", "articles"],
+  "required": ["slug", "title", "dek", "topic_tags", "status", "published_at", "datasets", "visuals"],
 
   "properties": {
     "slug": {
@@ -68,7 +68,16 @@
       "type": "array",
       "minItems": 0,
       "items": { "$ref": "#/$defs/Article" },
-      "description": "Supporting news or research articles (0 or more; 2-3 recommended)."
+      "description": "OPTIONAL, journalism-specific. Supporting news or research articles (0 or more; 2-3 recommended). This is a narrative-envelope field: a non-journalist agent may omit it entirely. Every data-integrity / cross-field rule (visual.dataset_id resolution, derived_from + methodology_note, encoding column existence, stats honesty bounds, slug uniqueness) stays strict regardless of whether articles are present."
+    },
+    "agent_type": {
+      "type": "string",
+      "enum": ["journalist"],
+      "description": "OPTIONAL. Which agent genre produced this bundle. ABSENCE MEANS 'journalist' (the default and only value today). The enum is intentionally extensible — future genres (e.g. consultant, data-engineer) are added here. Never required: back-compat depends on existing bundles omitting it."
+    },
+    "payload": {
+      "type": "object",
+      "description": "OPTIONAL, deliberately-loose extension point for genre-specific output. Validated only as a generic object (no strict inner schema yet) so a non-journalist agent can attach structured genre output without changing the contract. Data-integrity rules are NOT relaxed for anything inside payload — datasets/visuals/stats remain the only sourced, recomputed surfaces."
     }
   },
 
