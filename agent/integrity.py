@@ -42,6 +42,10 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
+# Claim-integrity layer (genre-neutral prose-vs-statistic lints). Imported flat — agent/ is on
+# sys.path when submit.py runs as `python3 agent/submit.py` (mirrors `import integrity`).
+import claim_lint
+
 # ---------------------------------------------------------------------------
 # POLICY — read this block to understand the gate. Tune here.
 # ---------------------------------------------------------------------------
@@ -79,53 +83,15 @@ CAUSAL_PHRASES = [
     "thanks to",
 ]
 
-# Check 3b: MEDIATION/causal-mechanism lint, SCOPED to descriptive decomposition stories.
-# A decomposition reports how an OBSERVED association attenuates after adjustment — it must
-# never be narrated as a transmitted/causal effect. These mediation-jargon phrases are
-# banned on a decomposition visual's caption and (when the story carries a decomposition) in
-# its dek/finding. Matched case-insensitively on word boundaries. FATAL. Kept SEPARATE from
-# CAUSAL_PHRASES (and only applied in the decomposition scope) so plain stories aren't
-# tripped by an innocuous "channel"/"pathway" while a decomposition story can't smuggle a
-# causal-mechanism claim past the gate.
-MEDIATION_CAUSAL_PHRASES = [
-    "mediates",
-    "mediated by",
-    "mediation",
-    "mediator",
-    "mediating",
-    "pathway",
-    "channel",
-    "channels",
-    "operates through",
-    "works through",
-    "acts through",
-    "transmitted through",
-    "transmits",
-    "indirect effect",
-    "indirect path",
-]
-
-# Check 3c: CATEGORICAL-CAUSAL lint, SCOPED to categorical-decomposition (eta^2) stories. A
-# between-group variance decomposition reports the SHARE of a continuous outcome's variance
-# ACCOUNTED FOR by a categorical grouping — a descriptive fact. It must never be narrated as the
-# grouping CAUSING / DRIVING / DETERMINING the outcome. The global causal lint (CAUSAL_PHRASES)
-# already bans "because"/"causes"/"driven by"; this scoped set adds the ACTIVE determination verbs
-# that would otherwise slip past it, and is applied ONLY on a categorical-decomposition story so a
-# plain story's innocuous "drives the point home" is never tripped. The DESCRIPTIVE form ("the
-# grouping accounts for / explains X% of the variance in Y") carries none of these and passes.
-# Matched case-insensitively on word boundaries. FATAL.
-CATEGORICAL_CAUSAL_PHRASES = [
-    "drives",
-    "drive",
-    "drove",
-    "determines",
-    "determine",
-    "determined by",
-    "driver of",
-    "responsible for",
-    "dictates",
-    "dictate",
-]
+# Checks 3b/3c (mediation-language, categorical-causal-language) are CLAIM-INTEGRITY checks —
+# they police whether prose misrepresents what a certified decomposition statistic licenses,
+# which is genre-neutral. Their phrase constants and check logic now live in agent/claim_lint.py;
+# run_integrity_checks delegates into it (passing this module's Finding + SEVERITY) so the
+# findings raised are byte-for-byte unchanged. The banned-phrase lists are re-exported here
+# (MEDIATION_CAUSAL_PHRASES / CATEGORICAL_CAUSAL_PHRASES) for any caller/test that referenced
+# them at integrity's namespace.
+MEDIATION_CAUSAL_PHRASES = claim_lint.MEDIATION_CAUSAL_PHRASES
+CATEGORICAL_CAUSAL_PHRASES = claim_lint.CATEGORICAL_CAUSAL_PHRASES
 
 # Severity per check (the one place policy lives). "fatal" blocks submit (nonzero
 # exit) unless reported as unverifiable; "warn" is advisory unless --strict.
@@ -1855,104 +1821,26 @@ def _check_causation(bundle, findings):
             _scan_causal(vis.get("caption"), f"visuals[{i}].caption", findings)
 
 
-# Precompiled mediation-phrase patterns (word-boundary, case-insensitive).
-_MEDIATION_PATTERNS = [
-    (phrase, re.compile(r"\b" + re.escape(phrase) + r"\b", re.IGNORECASE))
-    for phrase in MEDIATION_CAUSAL_PHRASES
-]
-
-
-def _is_decomposition_visual(vis):
-    """True iff a visual carries a descriptive decomposition badge."""
-    if not isinstance(vis, dict):
-        return False
-    stats = vis.get("stats")
-    if not isinstance(stats, dict):
-        return False
-    return isinstance(stats.get("decomposition"), dict) \
-        or stats.get("relationship") == "decomposition"
-
-
-def _scan_mediation(text, where, findings):
-    if not isinstance(text, str) or not text:
-        return
-    for phrase, pat in _MEDIATION_PATTERNS:
-        if pat.search(text):
-            findings.append(Finding(
-                "mediation-language", SEVERITY["mediation-language"],
-                f"banned mediation/causal-mechanism phrase {phrase!r} in a decomposition "
-                "story. A decomposition is DESCRIPTIVE — it reports how an observed "
-                "association attenuates after adjusting for the adjustor set, NOT that "
-                "anything is mediated, transmitted, or causally channelled. Reword "
-                "descriptively, e.g. 'the X–Y association attenuates from r=.. to r=.. after "
-                "adjusting for Z' / 'the share of the X–Y association accounted for by Z'.",
-                where,
-            ))
+# Checks 3b/3c delegate to the claim-integrity layer. Scoping predicates are re-exported here
+# (other integrity code / tests may reference _is_decomposition_visual at this namespace).
+_is_decomposition_visual = claim_lint.is_decomposition_visual
+_is_categorical_decomposition_visual = claim_lint.is_categorical_decomposition_visual
 
 
 def _check_mediation_language(bundle, findings):
-    """Mediation/causal-mechanism lint, SCOPED to decomposition stories. Fires on any
-    decomposition visual's caption, and — when the bundle contains a decomposition visual —
-    on the dek and finding. A plain (non-decomposition) story is untouched, so innocuous uses
-    elsewhere are never tripped; a decomposition story cannot narrate a causal mechanism."""
-    visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
-    decomposition_indices = [i for i, v in enumerate(visuals) if _is_decomposition_visual(v)]
-    if not decomposition_indices:
-        return  # no decomposition in this story -> this scoped lint does not apply.
-    _scan_mediation(bundle.get("dek"), "dek", findings)
-    _scan_mediation(bundle.get("finding"), "finding", findings)
-    for i in decomposition_indices:
-        _scan_mediation(visuals[i].get("caption"), f"visuals[{i}].caption", findings)
-
-
-# Precompiled categorical-causal patterns (word-boundary, case-insensitive).
-_CATEGORICAL_CAUSAL_PATTERNS = [
-    (phrase, re.compile(r"\b" + re.escape(phrase) + r"\b", re.IGNORECASE))
-    for phrase in CATEGORICAL_CAUSAL_PHRASES
-]
-
-
-def _is_categorical_decomposition_visual(vis):
-    """True iff a visual carries a descriptive categorical (between-group) decomposition badge."""
-    if not isinstance(vis, dict):
-        return False
-    stats = vis.get("stats")
-    if not isinstance(stats, dict):
-        return False
-    return isinstance(stats.get("categorical_decomposition"), dict) \
-        or stats.get("relationship") == "categorical_decomposition"
-
-
-def _scan_categorical_causal(text, where, findings):
-    if not isinstance(text, str) or not text:
-        return
-    for phrase, pat in _CATEGORICAL_CAUSAL_PATTERNS:
-        if pat.search(text):
-            findings.append(Finding(
-                "categorical-causal-language", SEVERITY["categorical-causal-language"],
-                f"banned causal-determination phrase {phrase!r} in a categorical-decomposition "
-                "story. A between-group variance decomposition is DESCRIPTIVE — it reports the "
-                "SHARE of the outcome's variance ACCOUNTED FOR by the grouping (eta^2), NOT that "
-                "the grouping causes, drives, or determines the outcome. Reword descriptively, "
-                "e.g. 'the grouping accounts for X% of the variance in Y'.",
-                where,
-            ))
+    """Mediation/causal-mechanism lint, SCOPED to decomposition stories — delegates to
+    claim_lint.check_mediation_language with this module's Finding + severity so the findings
+    raised are unchanged."""
+    claim_lint.check_mediation_language(
+        bundle, findings, Finding, SEVERITY["mediation-language"])
 
 
 def _check_categorical_causal_language(bundle, findings):
-    """Causal-determination lint, SCOPED to categorical-decomposition (eta^2) stories. Fires on
-    any categorical-decomposition visual's caption, and — when the bundle contains one — on the
-    dek and finding. A plain (non-categorical-decomposition) story is untouched, so an innocuous
-    "drives the point home" elsewhere is never tripped; a categorical-decomposition story cannot
-    narrate the grouping as a cause."""
-    visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
-    indices = [i for i, v in enumerate(visuals) if _is_categorical_decomposition_visual(v)]
-    if not indices:
-        return  # no categorical decomposition in this story -> this scoped lint does not apply.
-    _scan_categorical_causal(bundle.get("dek"), "dek", findings)
-    _scan_categorical_causal(bundle.get("finding"), "finding", findings)
-    for i in indices:
-        _scan_categorical_causal(visuals[i].get("caption"), f"visuals[{i}].caption", findings)
+    """Causal-determination lint, SCOPED to categorical-decomposition (eta^2) stories —
+    delegates to claim_lint.check_categorical_causal_language with this module's Finding +
+    severity so the findings raised are unchanged."""
+    claim_lint.check_categorical_causal_language(
+        bundle, findings, Finding, SEVERITY["categorical-causal-language"])
 
 
 # ---------------------------------------------------------------------------
