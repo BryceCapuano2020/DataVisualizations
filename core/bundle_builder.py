@@ -87,6 +87,7 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     eta_squared_from_rows,
     gini_from_rows,
     topk_share_from_rows,
+    period_return_from_rows,
     _ols_multi,
     _is_right_skewed,
     multi_join,
@@ -368,6 +369,7 @@ class BundleBuilder:
         self._last_decomposition = None  # metadata from the most recent add_decomposition call
         self._last_concentration = None  # metadata from the most recent add_concentration call
         self._last_categorical_decomposition = None  # from the most recent add_categorical_decomposition
+        self._last_period_return = None  # metadata from the most recent add_period_return call
 
     # --- story-level setters (chainable) ---
 
@@ -2243,6 +2245,95 @@ class BundleBuilder:
             "value_column": value, "gini": gini, "n": n,
             "top_k": (int(top_k) if top_k is not None else None),
             "top_k_share": share,
+        }
+        return vid
+
+    def add_period_return(self, dataset_id, price, period, caption=None, visual_id=None,
+                          callout=None, annotations=None, x_title=None, y_title=None,
+                          tooltip=None):
+        """Ship a CERTIFIED descriptive period-return summary over an ALREADY-IN-BUNDLE dataset:
+        the ordered %-change series of a price/level column `price` across the ordering column
+        `period`, plus the total period return (last / first - 1).
+
+        Period return reads two existing columns — there is NO catalog auto-add and NO new
+        derived dataset; the badge's source_dataset_id IS `dataset_id`, so the integrity gate
+        recomputes the return series straight from that dataset's shipped rows via
+        catalog.derive.period_return_from_rows (drop-missing discipline, duplicate periods
+        collapsed last-wins, sorted ascending by period).
+
+        `price` is the numeric level column; `period` is the ordering column (e.g. a date — ISO
+        date strings sort chronologically). Raises ValueError if either column is not declared,
+        or if the series is degenerate (fewer than 2 distinct periods with a clean price, or a
+        zero prior price -> %-change undefined). Builds a default line chart of price over
+        period. Returns the visual id."""
+        ds = self._dataset(dataset_id)
+        declared = {c["name"] for c in ds["columns"]}
+        for col in (price, period):
+            if col not in declared:
+                raise ValueError(
+                    f"column {col!r} is not declared on dataset {dataset_id!r} "
+                    f"(have {sorted(declared)}).")
+
+        # Recompute via the SAME core the gate recomputes with, so the badge matches by
+        # construction.
+        rec = period_return_from_rows(ds["rows"], price, period)
+        if rec is None:
+            raise ValueError(
+                f"period return over ({price!r}, {period!r}) on dataset {dataset_id!r} is "
+                "degenerate (fewer than 2 distinct periods with a clean price, or a zero prior "
+                "price); the %-change is undefined.")
+
+        n = rec["n"]
+        total_return = rec["total_return"]
+        pr = {
+            "price_field": price,
+            "period_field": period,
+            "n": n,
+            "first_period": rec["first_period"],
+            "last_period": rec["last_period"],
+            "first_price": rec["first_price"],
+            "last_price": rec["last_price"],
+            "total_return": _round_or_none(total_return, 6),
+            "returns": [
+                {period: step[period], "pct_change": _round_or_none(step["pct_change"], 6)}
+                for step in rec["returns"]
+            ],
+        }
+
+        badge = {
+            "relationship": "period_return",
+            "source_dataset_id": dataset_id,
+            "n": n,
+            "period_return": pr,
+        }
+
+        # --- Default visual: a line of `price` over `period` (the level the return summarizes). ---
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "mark": {"type": "line", "point": True},
+            "encoding": {
+                "x": {"field": period, "type": "temporal",
+                      "title": x_title or _humanize_field(period)},
+                "y": {"field": price, "type": "quantitative",
+                      "title": y_title or _humanize_field(price)},
+            },
+        }
+        if tooltip is not None:
+            spec["encoding"]["tooltip"] = tooltip
+
+        if caption is None:
+            caption = (
+                f"{price.replace('_', ' ').capitalize()} over {period.replace('_', ' ')}: "
+                f"total return {total_return:+.1%}.")
+
+        vid = self.add_visual(
+            dataset_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=badge,
+        )
+        self._last_period_return = {
+            "visual_id": vid, "source_dataset_id": dataset_id,
+            "price_field": price, "period_field": period, "n": n,
+            "total_return": total_return,
         }
         return vid
 

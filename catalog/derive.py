@@ -1283,6 +1283,81 @@ def topk_share_from_rows(rows, value_field, k):
     return sum(values[:k]) / total
 
 
+def period_return_from_rows(rows, price_field, period_field):
+    """DESCRIPTIVE period-return recompute core (the integrity-gate target): the ordered
+    %-change series of a price/level column `price_field` over the ordering column
+    `period_field`, plus the total period return.
+
+    The returns list has one entry per consecutive period pair:
+    pct_change_t = p_t / p_{t-1} - 1.0. The total return is p_last / p_first - 1.0.
+
+    DETERMINISM CONTRACT (the integrity gate recomputes THIS exact way from the shipped rows
+    + the badge's price_field/period_field, so a clean badge matches): rows are kept only when
+    BOTH price_field is numeric (coerced to float via the module's drop-missing discipline) and
+    period_field is present and non-empty (a missing/blank either side -> the row is dropped).
+    If a period_field value REPEATS, the duplicate is collapsed to ONE price per period keeping
+    the LAST occurrence in input order (last-wins), so the return series is well-defined. The
+    surviving (period, price) pairs are then sorted ascending by period_field (string ISO dates
+    sort chronologically; numeric/string periods sort naturally) — a STABLE sort, in full float
+    precision (no rounding).
+
+    Returns a dict::
+
+        {"price_field":..., "period_field":..., "n": <periods kept>,
+         "first_period":..., "last_period":..., "first_price":..., "last_price":...,
+         "total_return": float,
+         "returns": [ {period_field: <p>, "pct_change": float}, ... ]}   # n-1 entries
+
+    Returns None when fewer than 2 distinct periods survive (n < 2 — need two points for a
+    return), or on the zero-prior-price degeneracy (any p_{t-1} == 0 makes its %-change
+    undefined) — degenerate inputs the caller treats as 'nothing to certify'."""
+    # Clean: keep rows with a numeric price AND a non-empty period; collapse duplicate periods
+    # keeping the LAST price (last-wins). A plain dict preserves first-seen insertion order, and
+    # reassigning an existing key keeps that original position — exactly last-wins-at-first-slot,
+    # which we do not rely on because we sort by period below.
+    by_period = {}
+    for r in rows:
+        period = r.get(period_field)
+        if period is None:
+            continue
+        if isinstance(period, str) and not period.strip():
+            continue
+        price = _coerce_number(r.get(price_field))
+        if price is None:
+            continue
+        by_period[period] = price  # last occurrence wins
+
+    if len(by_period) < 2:
+        return None
+
+    ordered = sorted(by_period.items(), key=lambda kv: kv[0])  # ascending by period
+    periods = [p for p, _ in ordered]
+    prices = [v for _, v in ordered]
+
+    returns = []
+    for i in range(1, len(prices)):
+        prev = prices[i - 1]
+        if prev == 0:
+            return None  # zero prior price -> %-change undefined
+        returns.append({period_field: periods[i], "pct_change": prices[i] / prev - 1.0})
+
+    if prices[0] == 0:
+        return None  # total return undefined against a zero first price
+    total_return = prices[-1] / prices[0] - 1.0
+
+    return {
+        "price_field": price_field,
+        "period_field": period_field,
+        "n": len(prices),
+        "first_period": periods[0],
+        "last_period": periods[-1],
+        "first_price": prices[0],
+        "last_price": prices[-1],
+        "total_return": total_return,
+        "returns": returns,
+    }
+
+
 # ---------------------------------------------------------------------------
 # Deterministic clustering / typology (the "N distinct profiles" primitive).
 # ---------------------------------------------------------------------------

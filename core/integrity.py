@@ -63,6 +63,14 @@ MODEL_TOLERANCE = 0.02
 # edit to the shipped column moves either number by much more.
 CONCENTRATION_TOLERANCE = 0.01
 
+# Check 1f (period_return badge): recomputed total_return and each per-step pct_change may differ
+# from the claimed value by at most this, RELATIVE to the claimed magnitude (|rec - claimed| <=
+# PERIOD_RETURN_TOLERANCE * max(1, |claimed|)). Returns are ratios that can be large (a 10x rise
+# is total_return=9.0), so a relative band is the right scale; the builder rounds to 6 decimals,
+# so a clean recompute matches FAR tighter — a genuine edit to a shipped price moves a return by
+# much more.
+PERIOD_RETURN_TOLERANCE = 0.02
+
 # Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are
 # JOURNALISM-EDITORIAL checks — they enforce the data-journalist genre's editorial guardrails,
 # not a universal property of a number. Their phrase constants and check logic now live in
@@ -222,6 +230,18 @@ except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _gini_from_rows = None
     _topk_share_from_rows = None
     _CONCENTRATION_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
+
+# Same discipline for the period-return core. period_return_from_rows recomputes a period_return
+# badge's ordered %-change series and total return from the shipped price/period columns. We
+# IMPORT and call it (never reimplement the arithmetic) so the shipped numbers match by
+# construction; if the import fails a period_return badge is treated as unverifiable (a
+# stat-linkage failure), exactly like the concentration core.
+try:
+    from catalog.derive import period_return_from_rows as _period_return_from_rows
+    _PERIOD_RETURN_CORE_SOURCE = "catalog.derive (period_return_from_rows)"
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _period_return_from_rows = None
+    _PERIOD_RETURN_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
 
 def _pearson(xs, ys):
@@ -391,6 +411,14 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     if (isinstance(stats.get("categorical_decomposition"), dict)
             or stats.get("relationship") == "categorical_decomposition"):
         _verify_categorical_decomposition(bundle, stats, where, findings)
+
+    # --- Check 1f: period_return badge — recompute & certify the ordered %-change series and
+    # the total period return. Fires when a period_return object is present OR
+    # relationship=="period_return". The gate recomputes the per-step pct_change series and the
+    # total return from the shipped price/period columns via catalog.derive.period_return_from_rows.
+    if (isinstance(stats.get("period_return"), dict)
+            or stats.get("relationship") == "period_return"):
+        _verify_period_return(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
     if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
@@ -1461,6 +1489,182 @@ def _verify_concentration(bundle, stats, where, findings):
                 where,
             ))
     # else (gini and any top-k share within tolerance): verified clean — silence.
+
+
+def _verify_period_return(bundle, stats, where, findings):
+    """Recompute & certify a DESCRIPTIVE period-return badge from the shipped rows. Resolves
+    source_dataset_id, confirms the price_field + period_field are declared columns, and
+    recomputes — via the shared core catalog.derive.period_return_from_rows — the ordered
+    per-step %-change series and the total period return. A real mismatch on total_return OR any
+    per-step pct_change (> PERIOD_RETURN_TOLERANCE, relative to the claimed magnitude) is fatal
+    stat-verification; a structural problem (bad shape, missing column, core returns None, a
+    returns-array length disagreement) is fatal stat-linkage. Reuses the SAME core that produced
+    the badge, so a clean badge matches by construction. Descriptive throughout — it certifies
+    how a level moved over time, never a claim about why."""
+    pr = stats.get("period_return")
+    if not isinstance(pr, dict):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.relationship=='period_return' but stats.period_return is missing/invalid. "
+            "A period_return badge must carry a 'period_return' object (price_field + "
+            "period_field + total_return + n + returns) so the gate can recompute it from the "
+            "shipped rows.",
+            where,
+        ))
+        return
+    if _period_return_from_rows is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.period_return is present but the shared period-return core "
+            "(catalog.derive.period_return_from_rows) could not be imported, so it cannot be "
+            "recomputed and certified.",
+            where,
+        ))
+        return
+
+    price_field = pr.get("price_field")
+    if not isinstance(price_field, str) or not price_field:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.period_return.price_field must be a non-empty column name.", where,
+        ))
+        return
+    period_field = pr.get("period_field")
+    if not isinstance(period_field, str) or not period_field:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.period_return.period_field must be a non-empty column name.", where,
+        ))
+        return
+    claimed_total = pr.get("total_return")
+    if not isinstance(claimed_total, (int, float)) or isinstance(claimed_total, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.period_return.total_return must be a number to verify the period return.",
+            where,
+        ))
+        return
+    claimed_n = pr.get("n")
+    if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.period_return.n must be an integer (the count of periods kept).", where,
+        ))
+        return
+    claimed_returns = pr.get("returns")
+    if not isinstance(claimed_returns, list):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.period_return.returns must be a list of per-step {period, pct_change} "
+            "entries.", where,
+        ))
+        return
+
+    src_id = stats.get("source_dataset_id")
+    if not isinstance(src_id, str) or not src_id:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.period_return is present but stats.source_dataset_id is missing/invalid. "
+            "A period_return badge must name the dataset whose shipped rows it was computed from "
+            "so the gate can recompute it.",
+            where,
+        ))
+        return
+    ds = _dataset_by_id(bundle, src_id)
+    if ds is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.source_dataset_id={src_id!r} does not resolve to any dataset id in this "
+            "story, so stats.period_return cannot be recomputed.",
+            where,
+        ))
+        return
+
+    declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    for col in (price_field, period_field):
+        if col not in declared:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.period_return references column {col!r}, absent from the declared "
+                f"columns of dataset {src_id!r}. The period return cannot be recomputed.",
+                where,
+            ))
+            return
+
+    rec = _period_return_from_rows(ds.get("rows", []), price_field, period_field)
+    if rec is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.period_return could not be recomputed from dataset {src_id!r}: columns "
+            f"({price_field!r}, {period_field!r}) are degenerate (fewer than 2 distinct periods "
+            "with a clean price, or a zero prior price — the %-change is undefined).",
+            where,
+        ))
+        return
+
+    if int(claimed_n) != rec["n"]:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.period_return.n={int(claimed_n)} does not equal the {rec['n']} distinct "
+            f"periods recomputed from {src_id!r} for ({price_field!r}, {period_field!r}). Set n "
+            "to the recomputed period count.",
+            where,
+        ))
+        return
+
+    if len(claimed_returns) != len(rec["returns"]):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.period_return.returns has {len(claimed_returns)} entries but the recompute "
+            f"from {src_id!r} produced {len(rec['returns'])} per-step changes (one per "
+            "consecutive period pair). The returns series is structurally inconsistent.",
+            where,
+        ))
+        return
+
+    tol_total = PERIOD_RETURN_TOLERANCE * max(1.0, abs(float(claimed_total)))
+    if abs(rec["total_return"] - float(claimed_total)) > tol_total:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.period_return.total_return={float(claimed_total):.4f} does NOT match the "
+            f"value recomputed from the shipped rows of {src_id!r}: actual "
+            f"total_return={rec['total_return']:.4f} "
+            f"(|Δ|={abs(rec['total_return'] - float(claimed_total)):.4f} > tol {tol_total:.4f}). "
+            "A number you did not compute is prose.",
+            where,
+        ))
+        return
+
+    # Verify each per-step pct_change against the recompute (a tampered intermediate value must
+    # be caught even when the total still happens to line up).
+    for idx, (claimed_step, rec_step) in enumerate(zip(claimed_returns, rec["returns"])):
+        if not isinstance(claimed_step, dict):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.period_return.returns[{idx}] must be a {{period, pct_change}} object.",
+                where,
+            ))
+            return
+        claimed_pct = claimed_step.get("pct_change")
+        if not isinstance(claimed_pct, (int, float)) or isinstance(claimed_pct, bool):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.period_return.returns[{idx}].pct_change must be a number.", where,
+            ))
+            return
+        rec_pct = rec_step["pct_change"]
+        tol_step = PERIOD_RETURN_TOLERANCE * max(1.0, abs(float(claimed_pct)))
+        if abs(rec_pct - float(claimed_pct)) > tol_step:
+            findings.append(Finding(
+                "stat-verification", SEVERITY["stat-verification"],
+                f"stats.period_return.returns[{idx}].pct_change={float(claimed_pct):.4f} does "
+                f"NOT match the value recomputed from {src_id!r}: actual pct_change={rec_pct:.4f} "
+                f"(|Δ|={abs(rec_pct - float(claimed_pct)):.4f} > tol {tol_step:.4f}). Each step "
+                "is p_t / p_(t-1) - 1 over the shipped price column.",
+                where,
+            ))
+            return
+    # else (total return and every per-step change within tolerance): verified clean — silence.
 
 
 def _verify_categorical_decomposition(bundle, stats, where, findings):
