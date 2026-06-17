@@ -65,6 +65,21 @@ SCATTER_OVERPLOT_ADVISORY = 400
 # not an orphan marker. Keeps the check from nagging a correctly-placed extreme label.
 POINT_RANGE_EPS_FRAC = 0.01
 
+# A LINEAR quantitative axis whose plotted column is strongly RIGHT-SKEWED crowds its tick
+# labels into a few decades and squashes the mass near the origin (the live failure the
+# journalist only caught by eyeballing a screenshot). We measure skew by the ratio of the
+# column's max to its median (robust to a long upper tail): above this ratio a log scale reads
+# far better. Tunable; ~20 means the largest value is 20x+ the typical one — a clear power-law
+# tell (wealth/population/area). Only ever an advisory (a log axis is a judgement call, never
+# forced), and only for strictly-positive columns (a log scale is undefined otherwise).
+SKEW_LOG_SUGGEST_RATIO = 20.0
+# Don't cry skew on a tiny sample — a handful of points can't crowd an axis meaningfully.
+SKEW_MIN_POINTS = 5
+# Marks whose quantitative position axis is a continuous scale a log can sensibly replace. A
+# BAR is excluded on purpose: bars encode magnitude from a zero baseline, where a log axis
+# distorts the length comparison and is bad practice — suggesting one there would be wrong.
+SKEW_RELEVANT_MARKS = ("point", "circle", "square", "line", "area", "tick")
+
 SEVERITY = {
     "point-label-crowding": "warn",      # the 57-point case — the strong tell
     "too-many-series": "warn",           # unreadable legend / indistinct colors
@@ -80,6 +95,9 @@ SEVERITY = {
     "annotation-no-axis": "warn",
     "scatter-overplot": "advisory",      # dense but not labeled — coaching only
     "bar-too-many-categories": "advisory",
+    # A linear quantitative axis on a strongly right-skewed column — a log scale would read
+    # better. Pure coaching (a log axis is a judgement call), so advisory and never promoted.
+    "axis-skew-suggest-log": "advisory",
 }
 
 
@@ -720,6 +738,19 @@ def _effective_numeric_range(ds, vega_lite, field):
     return _numeric_range(rows, field), simulable
 
 
+def _effective_numeric_values(ds, vega_lite, field):
+    """(numeric values list, simulable) for `field` over the effective (filtered) rows —
+    the full column (not just its range), so a caller can compute a median/skew."""
+    rows, simulable = _effective_rows(ds, vega_lite)
+    vals = []
+    for r in rows:
+        if isinstance(r, dict) and field in r:
+            n = _coerce_number(r[field])
+            if n is not None:
+                vals.append(n)
+    return vals, simulable
+
+
 # ---------------------------------------------------------------------------
 # Check 1: point-label crowding (the 57-point connected-scatter case).
 # ---------------------------------------------------------------------------
@@ -1175,6 +1206,54 @@ def _check_bar_categories(bundle, vis, where, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 5: a linear quantitative axis on a strongly right-skewed column (advisory).
+# ---------------------------------------------------------------------------
+
+def _check_skewed_linear_axis(bundle, vis, where, findings):
+    vl = vis.get("vega_lite")
+    if not isinstance(vl, dict):
+        return
+    if _mark_type(vl) not in SKEW_RELEVANT_MARKS:
+        return
+    enc = _top_encoding(vl)
+    ds = _dataset_by_id(bundle, vis.get("dataset_id"))
+    if ds is None:
+        return
+    for axis in ("x", "y"):
+        ch = _channel(enc, axis)
+        field = ch.get("field")
+        if not isinstance(field, str) or not field:
+            continue
+        if ch.get("type") != "quantitative":
+            continue  # only a continuous position axis can crowd ticks / take a log
+        scale = ch.get("scale")
+        if isinstance(scale, dict) and scale.get("type") in ("log", "symlog", "sqrt", "pow"):
+            continue  # already on a non-linear scale — nothing to suggest
+        vals, simulable = _effective_numeric_values(ds, vl, field)
+        if not simulable or len(vals) < SKEW_MIN_POINTS:
+            continue
+        if any(v <= 0 for v in vals):
+            continue  # a log scale is undefined on a non-positive value — don't suggest it
+        srt = sorted(vals)
+        n = len(srt)
+        median = srt[n // 2] if n % 2 else 0.5 * (srt[n // 2 - 1] + srt[n // 2])
+        if median <= 0:
+            continue
+        ratio = srt[-1] / median
+        if ratio > SKEW_LOG_SUGGEST_RATIO:
+            findings.append(Finding(
+                "axis-skew-suggest-log", SEVERITY["axis-skew-suggest-log"],
+                f"the {axis}-axis column {field!r} is strongly right-skewed (max/median = "
+                f"{ratio:.0f}x > {SKEW_LOG_SUGGEST_RATIO:.0f}) on a LINEAR scale — the tick "
+                f"labels crowd into the top decade while the bulk of the points squash near "
+                f"the origin. Consider a log scale: set encoding.{axis}.scale.type = 'log' "
+                f"(the column is strictly positive). (Advisory.)",
+                where,
+            ))
+            return  # one suggestion per visual is enough
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -1196,6 +1275,7 @@ def run_render_checks(bundle):
         _check_annotation_wellformed(bundle, vis, where, findings)
         _check_scatter_overplot(bundle, vis, where, findings)
         _check_bar_categories(bundle, vis, where, findings)
+        _check_skewed_linear_axis(bundle, vis, where, findings)
     return findings
 
 

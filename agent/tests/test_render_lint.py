@@ -92,6 +92,60 @@ def _by_check(findings, check):
     return [f for f in findings if f.check == check]
 
 
+def _scatter_visual(ds_id, x="x", y="y", x_scale=None, mark="circle"):
+    enc = {"x": {"field": x, "type": "quantitative"},
+           "y": {"field": y, "type": "quantitative"}}
+    if x_scale is not None:
+        enc["x"]["scale"] = {"type": x_scale}
+    return {"id": "v1", "dataset_id": ds_id, "caption": "c",
+            "vega_lite": {"mark": mark, "encoding": enc}}
+
+
+class TestSkewedLinearAxis(unittest.TestCase):
+    # A right-skewed positive column on a linear x: max/median >> 20 -> suggest a log scale.
+    _SKEWED = [1, 1, 2, 2, 3, 4, 5, 10, 50, 500]   # max 500 / median 3 = ~167x
+    _NORMAL = [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]  # max/median ~1.4x
+
+    def _bundle_with(self, xcol, **vis_kw):
+        ds = _ds("d", [{"name": "x", "type": "number"}, {"name": "y", "type": "number"}],
+                 [{"x": v, "y": float(i)} for i, v in enumerate(xcol)])
+        return _bundle([ds], [_scatter_visual("d", **vis_kw)])
+
+    def test_skewed_column_suggests_log(self):
+        findings = render_lint.run_render_checks(self._bundle_with(self._SKEWED))
+        flagged = _by_check(findings, "axis-skew-suggest-log")
+        self.assertEqual(len(flagged), 1, msg=f"expected one skew advisory: {findings}")
+        self.assertEqual(flagged[0].severity, "advisory")
+        self.assertIn("log", flagged[0].message)
+
+    def test_normal_column_is_silent(self):
+        findings = render_lint.run_render_checks(self._bundle_with(self._NORMAL))
+        self.assertNotIn("axis-skew-suggest-log", _checks(findings))
+
+    def test_already_log_scaled_is_silent(self):
+        findings = render_lint.run_render_checks(
+            self._bundle_with(self._SKEWED, x_scale="log"))
+        self.assertNotIn("axis-skew-suggest-log", _checks(findings))
+
+    def test_non_positive_value_is_silent(self):
+        # A log scale is undefined with a zero/negative value -> never suggest it.
+        col = list(self._SKEWED)
+        col[0] = 0
+        self.assertNotIn("axis-skew-suggest-log",
+                         _checks(render_lint.run_render_checks(self._bundle_with(col))))
+
+    def test_bar_mark_is_excluded(self):
+        # A bar encodes magnitude from a zero baseline — a log axis is bad practice there.
+        findings = render_lint.run_render_checks(
+            self._bundle_with(self._SKEWED, mark="bar"))
+        self.assertNotIn("axis-skew-suggest-log", _checks(findings))
+
+    def test_advisory_never_fatal_under_strict(self):
+        findings = render_lint.run_render_checks(self._bundle_with(self._SKEWED))
+        self.assertEqual([f for f in findings if f.is_fatal(strict=True)
+                          and f.check == "axis-skew-suggest-log"], [])
+
+
 # ---------------------------------------------------------------------------
 # Check 1: point-label crowding (the 57-point case).
 # ---------------------------------------------------------------------------
