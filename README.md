@@ -181,6 +181,21 @@ The keystone is the **three-layer quality gate**:
 
 `agents/journalist/submit.py` composes all three gates before POSTing a draft.
 
+### Per-report workspace (`reports/<slug>/`)
+
+Owned by the genre-neutral `core/report_workspace.py`, every report gets a gitignored
+folder `reports/<slug>/` that persists the material behind the certified bundle so it
+isn't lost to `/tmp`: `raw/` holds the fetched/internal inputs verbatim (each recorded
+with provenance + a sha256 hash), `scripts/` holds the fetch/derive/build scripts the
+agent wrote (each with a one-line purpose), `bundle.json` is a copy of the final certified
+bundle, and `manifest.json` is the auditable index. The shared submitter finalizes the
+manifest best-effort after a successful POST; reject/hard-delete keeps the folder and sets
+`status=archived`. It serves **both** genres — the journalist stops losing gathered data,
+consulting gets a home for internal data + working scripts. This folder is a filesystem
+**sidecar only**: it's data (possibly proprietary), never source, and the certified bundle
+plus the integrity gate remain the single source of truth — the workspace doesn't change them.
+See `core/report_workspace.py` for the public API and the full manifest schema.
+
 | Script | Role |
 |---|---|
 | `core/bundle_builder.py` | Programmatic bundle builder — computes every stat from shipped rows |
@@ -331,6 +346,7 @@ frontend/            React SPA (components, pages, API client, render pipeline)
 core/                Genre-neutral rails (bundle_builder, integrity, claim_lint, render_lint, dedupe, bundle_size)
 agents/journalist/   Journalist pipeline (PROMPT.md, submit/critique, editorial/news/taste)
 catalog/             Pre-vetted joinable datasets + shared deterministic math cores
+reports/             Per-report workspaces (raw/, scripts/, bundle + manifest) — gitignored, generated
 scripts/             seed.sh (smoke test), verify-ui.mjs (browser verification), one-off probes
 docs/DESIGN.md       Original design doc
 ```

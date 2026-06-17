@@ -142,6 +142,26 @@ const registry: Record<string, StoryRenderer> = {
   discover step for `agents/<genre>/tests` to `.github/workflows/ci.yml` (mirroring the
   `agents/consulting/tests` step) — otherwise the suite never runs in CI.
 
+## Per-report workspace (shared convention)
+
+Every genre adopts the same per-report workspace through the genre-neutral
+`core/report_workspace.py` — there is **no per-genre code** to write. It's genre-blind: the
+`agent_type` is merely recorded in the manifest (`null` == journalist), exactly like the
+storage column and the data core. Pick the report's slug early and work **inside** its
+folder: fetched/internal inputs go to `reports/<slug>/raw/` (each registered with provenance
+plus a sha256 hash), the fetch/derive/build scripts you write go to `reports/<slug>/scripts/`
+(each with a one-line purpose) — **never `/tmp`**. The shared submit path
+(`agents/journalist/submit.py`) finalizes the manifest automatically after a successful POST,
+copying the certified bundle into `reports/<slug>/bundle.json` and recording it in
+`manifest.json` (fields: slug, title, agent_type, created_at/updated_at, status, the `raw[]`
+and `scripts[]` indexes, and the `bundle` block). `reports/` is gitignored — it's a
+filesystem sidecar for data, never source.
+
+Consistent with the key invariant above, the workspace does **not** touch the certified data
+core or the integrity gate — the certified bundle remains the single source of truth; the
+folder only persists the material behind it. See the `core/report_workspace.py` module
+docstring for the public API and the authoritative manifest schema.
+
 ## Checklist
 
 - [ ] `agent_type` enum value added (canonical schema)
@@ -152,4 +172,5 @@ const registry: Record<string, StoryRenderer> = {
 - [ ] `agents/<genre>/genre.py` self-registers a `Genre` (+ hooks) + tests + CI discover step
 - [ ] `<Genre>Renderer.tsx` + `registry.ts` entry + `registry.test.ts` case
 - [ ] example under `schema/examples/`
+- [ ] per-report workspace adopted (no new per-genre code — `core/report_workspace.py` is genre-neutral)
 - [ ] data math untouched — `core/integrity.py` stays genre-blind
