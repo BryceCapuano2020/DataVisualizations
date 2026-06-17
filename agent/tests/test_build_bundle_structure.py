@@ -240,6 +240,75 @@ def test_typology_rejects_too_few_features():
         b.add_typology(["gdp-per-capita"])
 
 
+# --- cluster_label default & profile_labels ------------------------------------------
+
+@pytest.mark.skipif(not _HAS_TYP, reason="catalog data not materialised")
+def test_typology_ships_cluster_label_column_by_default():
+    """By default, _emit_typology must add a 'cluster_label' string column with human-
+    readable 'Profile N' values — legend must never show bare integers."""
+    b = _typ_bundle()
+    bundle = b.build()
+    src_id = b._last_typology["source_dataset_id"]
+    ds = next(d for d in bundle["datasets"] if d["id"] == src_id)
+    cols = {c["name"]: c["type"] for c in ds["columns"]}
+    # cluster_label column is declared as string.
+    assert cols.get("cluster_label") == "string", (
+        "cluster_label string column must be declared in the dataset by default")
+    # All rows have a non-empty cluster_label.
+    assert all(r.get("cluster_label") for r in ds["rows"]), (
+        "every row must have a non-empty cluster_label")
+    # Labels are human-readable "Profile N" strings (not bare integer strings).
+    label_vals = {r["cluster_label"] for r in ds["rows"]}
+    assert all(lv.startswith("Profile ") for lv in label_vals), (
+        f"default labels must be 'Profile N' strings, got {label_vals!r}")
+    # The bare 'cluster' integer-string column is still present (integrity gate needs it).
+    assert cols.get("cluster") == "string", "bare 'cluster' column must still be present"
+
+
+@pytest.mark.skipif(not _HAS_TYP, reason="catalog data not materialised")
+def test_typology_color_encoding_uses_cluster_label_by_default():
+    """The default scatter's color channel must bind 'cluster_label', not 'cluster'."""
+    b = _typ_bundle()
+    bundle = b.build()
+    vis = bundle["visuals"][0]
+    spec = vis["vega_lite"]
+    enc = spec.get("encoding", {})
+    color = enc.get("color", {})
+    assert color.get("field") == "cluster_label", (
+        f"color channel must use 'cluster_label', not {color.get('field')!r}")
+
+
+@pytest.mark.skipif(not _HAS_TYP, reason="catalog data not materialised")
+def test_typology_profile_labels_param_overrides_default():
+    """Caller-supplied profile_labels (int -> str) override auto-generated 'Profile N'."""
+    b = BundleBuilder(slug="typology-custom-labels", title="T", dek="D",
+                      topic_tags=["economy"])
+    b.set_expectation("We expected the countries to form no clean groups.")
+    custom = {0: "Low development", 1: "High development", 2: "Mid development",
+              3: "Very high", 4: "Emerging", 5: "Other"}
+    b.add_typology(_FEATURES, year="auto", profile_labels=custom)
+    bundle = b.build()
+    src_id = b._last_typology["source_dataset_id"]
+    ds = next(d for d in bundle["datasets"] if d["id"] == src_id)
+    label_vals = {r["cluster_label"] for r in ds["rows"]}
+    # Every shipped label_val must be one of the caller-supplied values.
+    assert label_vals.issubset(set(custom.values())), (
+        f"cluster_label values must come from profile_labels, got {label_vals!r}")
+    # No "Profile N" auto-labels when caller supplies labels.
+    assert not any(lv.startswith("Profile ") for lv in label_vals), (
+        "auto 'Profile N' labels must not appear when profile_labels supplied")
+
+
+@pytest.mark.skipif(not _HAS_TYP, reason="catalog data not materialised")
+def test_typology_cluster_label_does_not_break_integrity():
+    """Adding cluster_label as a display-only string column must not confuse the integrity
+    gate — the gate checks the 'cluster' partition, ignores string columns."""
+    b = _typ_bundle()
+    bundle = b.build()
+    assert _fatal(bundle) == [], (
+        "cluster_label display column must not cause any fatal integrity findings")
+
+
 # --- submit.py structural validation (end to end through the real validator) ----------
 
 @pytest.mark.skipif(not (_HAS_REG and _HAS_TYP), reason="catalog data not materialised")

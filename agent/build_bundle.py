@@ -2398,7 +2398,8 @@ class BundleBuilder:
 
     def add_typology(self, feature_ids, k=None, year=None, on=None, caption=None,
                      visual_id=None, callout=None, annotations=None, ds_id=None,
-                     min_n=4, x_title=None, y_title=None, tooltip=None):
+                     min_n=4, x_title=None, y_title=None, tooltip=None,
+                     profile_labels=None):
         """Ship a STRUCTURE-FIRST "the population falls into N distinct profiles" finding.
 
         Joins the feature datasets into one cross-section, deterministically clusters the
@@ -2460,12 +2461,13 @@ class BundleBuilder:
             label_lookup=label_lookup, k=k, new_id=new_id, derived_from=list(feature_ids),
             provenance_meta=provenance_meta, note_prefix=note_prefix, caption=caption,
             x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
-            callout=callout, annotations=annotations,
+            callout=callout, annotations=annotations, profile_labels=profile_labels,
         )
 
     def _emit_typology(self, *, rows, feat_fields, ekey, chosen_year, label_lookup, k,
                        new_id, derived_from, provenance_meta, note_prefix, caption,
-                       x_title, y_title, tooltip, visual_id, callout, annotations):
+                       x_title, y_title, tooltip, visual_id, callout, annotations,
+                       profile_labels=None):
         """SHARED downstream of add_typology / add_typology_from_dataset: apply the right-skew
         auto-log transform rule, pick k (the deterministic silhouette pick via the SAME
         _typology_pick_k), cluster via cluster_entities, ship the derived dataset (entity key +
@@ -2497,6 +2499,18 @@ class BundleBuilder:
         # --- Ship rows: entity key + year (string) + country (string) + raw feature values
         # (number) + cluster (string). NO other numeric-declared column, so the gate's
         # feature inference picks up EXACTLY the feature columns. ---
+        # Build the cluster_label map: caller-supplied profile_labels (int -> str) take
+        # precedence; otherwise auto-generate "Profile 1", "Profile 2", ... (1-indexed so
+        # the legend is always human-readable, never bare integers).  Display-only: the
+        # integer `cluster` field (as a string "0"/"1"/...) is kept intact for the integrity
+        # gate which recomputes the partition from that field.
+        _label_map = {}
+        for c in range(resolved_k):
+            if profile_labels and c in profile_labels:
+                _label_map[c] = str(profile_labels[c])
+            else:
+                _label_map[c] = f"Profile {c + 1}"
+
         out_rows = []
         for r, lab in zip(rows, labels):
             nr = {ekey: r[ekey]}
@@ -2506,6 +2520,7 @@ class BundleBuilder:
             for f in feat_fields:
                 nr[f] = float(r[f])
             nr["cluster"] = str(lab)
+            nr["cluster_label"] = _label_map[lab]
             out_rows.append(nr)
 
         columns = [{"name": ekey, "type": "string"}]
@@ -2515,6 +2530,7 @@ class BundleBuilder:
         for f in feat_fields:
             columns.append({"name": f, "type": "number"})
         columns.append({"name": "cluster", "type": "string"})
+        columns.append({"name": "cluster_label", "type": "string"})
 
         # Per-cluster feature means (RAW units) for the caption.
         profiles = []
@@ -2575,10 +2591,10 @@ class BundleBuilder:
             "encoding": {
                 "x": {"field": fx, "type": "quantitative", "title": x_title or fx.replace("_", " ")},
                 "y": {"field": fy, "type": "quantitative", "title": y_title or fy.replace("_", " ")},
-                "color": {"field": "cluster", "type": "nominal", "title": "profile"},
+                "color": {"field": "cluster_label", "type": "nominal", "title": "profile"},
                 "tooltip": tooltip if tooltip is not None else [
                     {"field": "country", "type": "nominal"},
-                    {"field": "cluster", "type": "nominal"},
+                    {"field": "cluster_label", "type": "nominal", "title": "profile"},
                     {"field": fx, "type": "quantitative"},
                     {"field": fy, "type": "quantitative"},
                 ],
@@ -2594,7 +2610,8 @@ class BundleBuilder:
 
     def add_typology_from_dataset(self, dataset_id, features, k=None, caption=None,
                                   ds_id=None, min_n=4, visual_id=None, callout=None,
-                                  annotations=None, x_title=None, y_title=None, tooltip=None):
+                                  annotations=None, x_title=None, y_title=None, tooltip=None,
+                                  profile_labels=None):
         """FRESH-DATA sibling of add_typology: cluster the entities of an in-bundle dataset by
         its `features` columns (>= 2) instead of joining catalog feature datasets.
 
@@ -2651,6 +2668,7 @@ class BundleBuilder:
             provenance_meta=self._fresh_source_meta(dataset_id), note_prefix=note_prefix,
             caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
             visual_id=visual_id, callout=callout, annotations=annotations,
+            profile_labels=profile_labels,
         )
 
     @staticmethod

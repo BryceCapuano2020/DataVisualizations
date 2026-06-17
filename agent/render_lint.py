@@ -114,6 +114,11 @@ SEVERITY = {
     # that ships blind to a browser, so warn (promoted to fatal under --strict) like the
     # other render-breakage tells, not a soft advisory.
     "percent-scale-mismatch": "warn",
+    # A color/legend channel bound to a bare integer-string cluster field ("0", "1", "2")
+    # with no human-readable cluster_label column in the dataset. The legend shows opaque
+    # numbers instead of the profile names the caption describes — a reader-facing blind
+    # spot. Use cluster_label (produced by the builder by default) for the color encoding.
+    "typology-bare-cluster-legend": "warn",
 }
 
 
@@ -1347,6 +1352,44 @@ def _check_percent_scale_mismatch(bundle, vis, where, findings):
                 return  # one finding per visual is enough
 
 
+def _check_typology_bare_cluster_legend(bundle, vis, where, findings):
+    """Warn when the color channel is bound to the bare 'cluster' field (which carries
+    opaque integer strings '0'/'1'/'2') but the dataset has no 'cluster_label' column
+    providing human-readable profile names. The legend then shows bare numbers instead of
+    the profile names described in the caption — a reader-facing blind spot."""
+    vl = vis.get("vega_lite")
+    if not isinstance(vl, dict):
+        return
+    ds = _dataset_by_id(bundle, vis.get("dataset_id"))
+    if ds is None:
+        return
+    # Only trigger when the dataset looks like a typology (has a 'cluster' string column).
+    col_names = {c["name"] for c in ds.get("columns", []) if isinstance(c, dict)}
+    if "cluster" not in col_names:
+        return
+    # Check whether ANY encoding layer binds color to 'cluster' (the bare integer field).
+    has_bare_cluster_color = False
+    for enc, _ in _encoding_specs(vl):
+        ch = _channel(enc, "color")
+        if ch.get("field") == "cluster":
+            has_bare_cluster_color = True
+            break
+    if not has_bare_cluster_color:
+        return
+    # Only warn if cluster_label is absent — if it's present but just not used in color,
+    # the builder authored it correctly and the agent chose a custom encoding.
+    if "cluster_label" in col_names:
+        return
+    findings.append(Finding(
+        "typology-bare-cluster-legend", SEVERITY["typology-bare-cluster-legend"],
+        "color channel is bound to 'cluster' (values '0', '1', '2', ...) with no "
+        "'cluster_label' column in the dataset — the legend shows bare integers instead "
+        "of human-readable profile names. Add a 'cluster_label' string column (the "
+        "builder produces this by default) and bind the color encoding to 'cluster_label'.",
+        where,
+    ))
+
+
 # ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
@@ -1371,6 +1414,7 @@ def run_render_checks(bundle):
         _check_bar_categories(bundle, vis, where, findings)
         _check_skewed_linear_axis(bundle, vis, where, findings)
         _check_percent_scale_mismatch(bundle, vis, where, findings)
+        _check_typology_bare_cluster_legend(bundle, vis, where, findings)
     return findings
 
 

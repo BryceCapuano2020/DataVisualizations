@@ -1116,5 +1116,98 @@ class TestPercentScaleMismatch(unittest.TestCase):
         self.assertFalse(any(f.is_fatal(strict=False) for f in mismatch))
 
 
+class TestTypologyBareClusterLegend(unittest.TestCase):
+    """Guard: color bound to bare 'cluster' field with no 'cluster_label' column warns.
+    Color bound to 'cluster_label' (builder default) is clean.
+    """
+
+    def _typology_ds(self, with_label_col=True):
+        cols = [
+            {"name": "entity", "type": "string"},
+            {"name": "feat_a", "type": "number"},
+            {"name": "feat_b", "type": "number"},
+            {"name": "cluster", "type": "string"},
+        ]
+        if with_label_col:
+            cols.append({"name": "cluster_label", "type": "string"})
+        rows = [
+            {"entity": "A", "feat_a": 1.0, "feat_b": 2.0, "cluster": "0",
+             **({"cluster_label": "Profile 1"} if with_label_col else {})},
+            {"entity": "B", "feat_a": 3.0, "feat_b": 4.0, "cluster": "1",
+             **({"cluster_label": "Profile 2"} if with_label_col else {})},
+        ]
+        return {
+            "id": "typ", "columns": cols, "rows": rows,
+            "source_url": "https://example.com", "publisher": "Test",
+            "license": "CC BY 4.0", "retrieved_at": "2026-06-16T00:00:00Z",
+            "derived_from": ["some-parent"],
+        }
+
+    def _typology_vis(self, color_field="cluster_label"):
+        return {
+            "id": "v1", "dataset_id": "typ", "caption": "Cluster scatter.",
+            "vega_lite": {
+                "mark": {"type": "circle"},
+                "encoding": {
+                    "x": {"field": "feat_a", "type": "quantitative"},
+                    "y": {"field": "feat_b", "type": "quantitative"},
+                    "color": {"field": color_field, "type": "nominal", "title": "profile"},
+                },
+            },
+        }
+
+    def test_bare_cluster_color_no_label_col_warns(self):
+        """Color=cluster with no cluster_label column -> typology-bare-cluster-legend warn."""
+        ds = self._typology_ds(with_label_col=False)
+        vis = self._typology_vis(color_field="cluster")
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        flagged = _by_check(findings, "typology-bare-cluster-legend")
+        self.assertEqual(len(flagged), 1, f"expected one finding; got {findings}")
+        self.assertEqual(flagged[0].severity, "warn")
+
+    def test_cluster_label_color_is_clean(self):
+        """Color=cluster_label (builder default) is clean — no warning fired."""
+        ds = self._typology_ds(with_label_col=True)
+        vis = self._typology_vis(color_field="cluster_label")
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("typology-bare-cluster-legend", _checks(findings))
+
+    def test_bare_cluster_but_label_col_present_is_clean(self):
+        """If cluster_label column exists in the dataset but color is on 'cluster', the
+        dataset is correctly authored (label col present); no warning — the agent chose a
+        custom encoding knowingly."""
+        ds = self._typology_ds(with_label_col=True)
+        vis = self._typology_vis(color_field="cluster")
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("typology-bare-cluster-legend", _checks(findings))
+
+    def test_non_typology_dataset_is_clean(self):
+        """A dataset without a 'cluster' column is not a typology — no false alarm."""
+        ds = _ds("plain", [{"name": "x", "type": "number"}, {"name": "y", "type": "number"}],
+                 [{"x": 1.0, "y": 2.0}])
+        vis = {
+            "id": "v1", "dataset_id": "plain", "caption": "Plain scatter.",
+            "vega_lite": {
+                "mark": "circle",
+                "encoding": {
+                    "x": {"field": "x", "type": "quantitative"},
+                    "y": {"field": "y", "type": "quantitative"},
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("typology-bare-cluster-legend", _checks(findings))
+
+    def test_strict_promotes_to_fatal(self):
+        """typology-bare-cluster-legend is severity='warn', so it's fatal under --strict."""
+        ds = self._typology_ds(with_label_col=False)
+        vis = self._typology_vis(color_field="cluster")
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        flagged = _by_check(findings, "typology-bare-cluster-legend")
+        self.assertTrue(flagged)
+        self.assertTrue(flagged[0].is_fatal(strict=True))
+        self.assertFalse(flagged[0].is_fatal(strict=False))
+
+
 if __name__ == "__main__":
     unittest.main()
