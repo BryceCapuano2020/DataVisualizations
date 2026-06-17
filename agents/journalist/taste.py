@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""taste.py — the canonical reader/writer for the agent's taste memory (`agent/TASTE.md`).
+"""taste.py — the canonical reader/writer for the agent's taste memory (`agents/journalist/TASTE.md`).
 
 Taste memory is the pipeline agent's durable, repo-resident, append-only record of THIS
 owner's concrete editorial calls. It is the compounding layer ON TOP of the static rubric
-(`agent/scoring.md`) and the deterministic critic (`agent/critique.py`): the rubric is the
+(`agents/journalist/scoring.md`) and the deterministic critic (`agents/journalist/critique.py`): the rubric is the
 *general* value function; taste memory is the *accumulating record of this owner's specific
 corrections* so the agent converges on the owner's taste over runs without re-guidance.
 
 This module is shared infrastructure:
-  - `load_lessons()`  parses `agent/TASTE.md` into a list of structured `Lesson` records.
+  - `load_lessons()`  parses `agents/journalist/TASTE.md` into a list of structured `Lesson` records.
   - `append_lesson()` appends a new well-formed record (used by `record_feedback.py`).
   - `format_lesson_block()` renders a `Lesson` to the on-disk record format.
 
@@ -17,8 +17,8 @@ The file is BOTH human-readable Markdown AND trivially machine-parsable: every l
 only the fenced blocks, so prose around them is free to be as rich as a human wants.
 
 CLI:
-    python3 agent/taste.py            # list current lessons (human-readable)
-    python3 agent/taste.py --json     # machine-readable list of lessons
+    python3 agents/journalist/taste.py            # list current lessons (human-readable)
+    python3 agents/journalist/taste.py --json     # machine-readable list of lessons
 
 Exit codes:
     0  parsed and listed (even if zero lessons — a valid empty state).
@@ -31,8 +31,8 @@ import json
 import os
 import sys
 
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TASTE_PATH = os.path.join(_REPO_ROOT, "agent", "TASTE.md")
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+TASTE_PATH = os.path.join(_REPO_ROOT, "agents", "journalist", "TASTE.md")
 
 # Decisions the owner can record. Kept here as the single source of truth so the CLI and
 # the parser agree.

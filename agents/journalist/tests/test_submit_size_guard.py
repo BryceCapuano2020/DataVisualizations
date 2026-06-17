@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for the 2-MiB POST-cap size guard in agent/submit.py.
+"""Tests for the 2-MiB POST-cap size guard in agents/journalist/submit.py.
 
 The load-bearing promises mirrored here:
   * the size guard runs during validation (including --dry-run), so an oversized bundle is
@@ -20,9 +20,9 @@ import unittest
 from contextlib import redirect_stdout
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-_REPO_ROOT = os.path.dirname(_AGENT_DIR)
-for p in (_AGENT_DIR, _REPO_ROOT):
+_JOURNALIST_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(os.path.dirname(_JOURNALIST_DIR))
+for p in (_JOURNALIST_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 

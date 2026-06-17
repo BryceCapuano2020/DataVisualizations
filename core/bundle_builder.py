@@ -14,7 +14,7 @@ human transcribing numbers that a machine should derive. This module removes the
     recomputes with — so they can never disagree with the data.
 
 The guiding invariant: a bundle produced by this builder passes
-`agent/submit.py --dry-run --strict` AND the integrity gate on the FIRST try, because no
+`agents/journalist/submit.py --dry-run --strict` AND the integrity gate on the FIRST try, because no
 load-bearing number is ever typed by hand.
 
 Importable API (the agent calls this instead of writing JSON):
@@ -154,7 +154,7 @@ _MANIFEST = os.path.join(_CATALOG_DIR, "manifest.json")
 
 # The POST-size guard (constants + sizing + over-cap message) lives in the shared
 # bundle_size leaf module imported above — the single source of truth, also used by
-# agent/submit.py.
+# agents/journalist/submit.py.
 
 # Key columns shared with the catalog CSVs (strings, never coerced — they must match
 # the catalog cell-for-cell so row-provenance keys line up). Everything else is a value.

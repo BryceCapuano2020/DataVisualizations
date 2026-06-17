@@ -331,7 +331,7 @@ def test_combined_bundle_passes_submit_dry_run_strict(tmp_path):
     path = tmp_path / "bundle.json"
     b.write(str(path))
     r = subprocess.run(
-        [sys.executable, "agent/submit.py", "--dry-run", "--strict", str(path)],
+        [sys.executable, "agents/journalist/submit.py", "--dry-run", "--strict", str(path)],
         cwd=_REPO_ROOT, capture_output=True, text=True,
     )
     assert r.returncode == 0, r.stdout + r.stderr

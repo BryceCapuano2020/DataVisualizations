@@ -249,11 +249,11 @@ recurring routine and for billing/auth constraints.
 Local dry runs (no server needed):
 
 ```bash
-python3 agent/submit.py --dry-run schema/examples/example-story.json   # schema + integrity
+python3 agents/journalist/submit.py --dry-run schema/examples/example-story.json   # schema + integrity
 python3 core/render_lint.py --strict schema/examples/example-story-annotated.json
-python3 agent/critique.py    --strict schema/examples/example-story-annotated.json
-python3 agent/taste.py                                                  # owner taste memory
-python3 agent/news.py                                                   # live headline harvest
+python3 agents/journalist/critique.py --strict schema/examples/example-story-annotated.json
+python3 agents/journalist/taste.py                                      # owner taste memory
+python3 agents/journalist/news.py                                       # live headline harvest
 ```
 
 ## Building for production

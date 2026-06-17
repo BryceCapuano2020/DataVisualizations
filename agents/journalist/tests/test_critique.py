@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for agent/critique.py — the red-team "hostile editor" critic.
+"""Tests for agents/journalist/critique.py — the red-team "hostile editor" critic.
 
 Run from the repo root with either:
 
@@ -27,9 +27,9 @@ import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-_REPO_ROOT = os.path.dirname(_AGENT_DIR)
-for p in (_AGENT_DIR, _REPO_ROOT):
+_JOURNALIST_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(os.path.dirname(_JOURNALIST_DIR))
+for p in (_JOURNALIST_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
@@ -255,7 +255,7 @@ class TestCLI(unittest.TestCase):
             path = f.name
         try:
             return subprocess.run(
-                [sys.executable, os.path.join(_AGENT_DIR, "critique.py"), *flags, path],
+                [sys.executable, os.path.join(_JOURNALIST_DIR, "critique.py"), *flags, path],
                 capture_output=True, text=True,
             )
         finally:
@@ -312,7 +312,7 @@ class TestExamplesNoFalseAlarm(unittest.TestCase):
             with self.subTest(example=name):
                 path = os.path.join(EXAMPLES_DIR, name)
                 proc = subprocess.run(
-                    [sys.executable, os.path.join(_AGENT_DIR, "critique.py"), "--strict", path],
+                    [sys.executable, os.path.join(_JOURNALIST_DIR, "critique.py"), "--strict", path],
                     capture_output=True, text=True,
                 )
                 self.assertEqual(proc.returncode, 0, msg=f"{name}:\n{proc.stdout}")

@@ -340,7 +340,7 @@ class TestEndToEndAgainstRealValidators(unittest.TestCase):
         )
 
     def test_submit_dry_run_strict_exits_zero(self):
-        r = self._run("agent/submit.py", "--dry-run", "--strict")
+        r = self._run("agents/journalist/submit.py", "--dry-run", "--strict")
         self.assertEqual(r.returncode, 0, msg=r.stdout + r.stderr)
         self.assertIn("VALIDATION PASSED", r.stdout)
         self.assertIn("Clean — no statistical-integrity findings", r.stdout)

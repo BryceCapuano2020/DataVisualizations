@@ -18,7 +18,7 @@ shipped non-derived dataset whose id matches the catalog and whose catalog CSV i
 has a sample of its rows checked against that CSV (fabricated rows under real provenance —
 fatal); if the catalog file isn't materialised we warn rather than fail.
 
-Public API (imported by agent/submit.py):
+Public API (imported by agents/journalist/submit.py):
 
     findings = run_integrity_checks(bundle)   -> list[Finding]
     fatal    = [f for f in findings if f.is_fatal(strict)]
@@ -35,21 +35,14 @@ import os
 import sys
 
 # Make the repo root importable so `from catalog.join import ...` and `from core import ...`
-# resolve even when submit.py is invoked as `python3 agent/submit.py` (which puts agent/ on
-# sys.path, not the repo root).
+# resolve even when submit.py is invoked as `python3 agents/journalist/submit.py` (which puts
+# agents/journalist/ on sys.path, not the repo root).
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 # Claim-integrity layer (genre-neutral prose-vs-statistic lints), now a sibling under core/.
 from core import claim_lint
-
-# Journalism-editorial layer (genre-specific guardrails: causation ban, hypothesis-before-
-# correlation, robustness nudge), which still lives under agent/. Re-exported here so the
-# CAUSAL_PHRASES constant resolves at integrity's namespace for back-compat; the journalist
-# composes the layer's run_editorial_checks alongside this (now genre-neutral) gate so the
-# union of findings is unchanged.
-from agent import editorial_journalist
 
 # ---------------------------------------------------------------------------
 # POLICY — read this block to understand the gate. Tune here.
@@ -73,15 +66,14 @@ CONCENTRATION_TOLERANCE = 0.01
 # Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are
 # JOURNALISM-EDITORIAL checks — they enforce the data-journalist genre's editorial guardrails,
 # not a universal property of a number. Their phrase constants and check logic now live in
-# agent/editorial_journalist.py; the journalist composes that layer alongside this (now
-# genre-neutral) gate so the UNION of findings raised is byte-for-byte unchanged. The banned
-# causal-phrase list is re-exported here (CAUSAL_PHRASES) for any caller/test that referenced it
-# at integrity's namespace.
-CAUSAL_PHRASES = editorial_journalist.CAUSAL_PHRASES
+# agents/journalist/editorial_journalist.py; the journalist composes that layer alongside this
+# (now genre-neutral) gate so the UNION of findings raised is byte-for-byte unchanged. The
+# banned causal-phrase list lives in that journalist module (CAUSAL_PHRASES); core no longer
+# re-exports it — core must not depend on a genre module.
 
 # Checks 3b/3c (mediation-language, categorical-causal-language) are CLAIM-INTEGRITY checks —
 # they police whether prose misrepresents what a certified decomposition statistic licenses,
-# which is genre-neutral. Their phrase constants and check logic now live in agent/claim_lint.py;
+# which is genre-neutral. Their phrase constants and check logic now live in core/claim_lint.py;
 # run_integrity_checks delegates into it (passing this module's Finding + SEVERITY) so the
 # findings raised are byte-for-byte unchanged. The banned-phrase lists are re-exported here
 # (MEDIATION_CAUSAL_PHRASES / CATEGORICAL_CAUSAL_PHRASES) for any caller/test that referenced
@@ -1743,7 +1735,7 @@ def _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings):
 
 
 # Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are
-# JOURNALISM-EDITORIAL checks and now live in agent/editorial_journalist.py. They are NOT raised
+# JOURNALISM-EDITORIAL checks and now live in agents/journalist/editorial_journalist.py. They are NOT raised
 # by run_integrity_checks (this gate is genre-neutral); the journalist composes
 # editorial_journalist.run_editorial_checks alongside this gate so their findings are unchanged.
 

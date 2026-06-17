@@ -4,7 +4,7 @@
 The API server rejects a POST body over 2 MiB
 (internal/api/api.go: http.MaxBytesReader(... 2<<20)) with HTTP 413. To catch an
 oversized bundle BEFORE the POST — and during submit.py --dry-run self-validation —
-both the builder (agent/build_bundle.py) and the submitter (agent/submit.py) need the
+both the builder (core/bundle_builder.py) and the submitter (agents/journalist/submit.py) need the
 same constants, per-dataset sizing, serialized-size measure, and over-cap guidance.
 
 This logic used to be copy-pasted across those two modules ("duplicated ... to avoid

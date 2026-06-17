@@ -15,7 +15,7 @@ that were editorially broken in ways a human editor caught by hand:
     example ("both track wealth").
 
 This module institutionalizes that human editor. It runs DETERMINISTIC "hostile editor"
-checks that attack the four `agent/scoring.md` rubric axes — Novelty, Timeliness,
+checks that attack the four `agents/journalist/scoring.md` rubric axes — Novelty, Timeliness,
 Non-circularity, Synthesis depth — and emits structured, severity-tagged findings that
 tell the agent EXACTLY what to fix. It is a guide, not the hard wall: by design most
 findings are advisory/warn (the integrity gate is what hard-blocks fabrication), but the
@@ -33,7 +33,7 @@ coaching).
 
 CLI (mirrors submit.py / check_dedupe.py):
 
-    python3 agent/critique.py [--strict] [--json] <bundle.json>
+    python3 agents/journalist/critique.py [--strict] [--json] <bundle.json>
 
 Exit codes:
     0  No fatal findings (clean, or only warnings/advisories without --strict).
@@ -49,15 +49,16 @@ import re
 import sys
 
 # Make the repo root importable so `from core import ...` resolves when this script is run as
-# `python3 agent/critique.py` (which puts agent/, not the repo root, on sys.path).
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# `python3 agents/journalist/critique.py` (which puts agents/journalist/, not the repo root, on
+# sys.path).
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 # Claim-integrity layer (genre-neutral prose-vs-statistic lints), now a sibling under core/.
 from core import claim_lint
 
-_SCORING_MD = os.path.join(_REPO_ROOT, "agent", "scoring.md")
+_SCORING_MD = os.path.join(_REPO_ROOT, "agents", "journalist", "scoring.md")
 
 # ---------------------------------------------------------------------------
 # POLICY — read this block to understand the critic. Tune here.
@@ -133,7 +134,7 @@ TAUTOLOGY_PAIRS = [
 ]
 
 # Collinearity thresholds + single-driver/defier phrase lists for Check 6
-# (single-winner-on-collinear) now live in the CLAIM-INTEGRITY layer (agent/claim_lint.py) —
+# (single-winner-on-collinear) now live in the CLAIM-INTEGRITY layer (core/claim_lint.py) —
 # the prose-vs-statistic honesty check is genre-neutral. Re-exported here at the critique
 # namespace so existing callers/tests that referenced VIF_SEVERE / SINGLE_DRIVER_PHRASES / etc.
 # resolve unchanged; run_critique_checks delegates the check into claim_lint (passing this
@@ -580,7 +581,7 @@ def _check_textbook_pattern(bundle, findings):
             "textbook-pattern", SEVERITY["textbook-pattern"],
             f"this reads as an ecological-fallacy 'both track wealth' chestnut: it pairs a "
             f"development driver ({drivers[0]!r}) with a development outcome ({outcomes[0]!r}). "
-            f"Per agent/scoring.md this scores Novelty 0 and is gate-DISQUALIFIED no matter how "
+            f"Per agents/journalist/scoring.md this scores Novelty 0 and is gate-DISQUALIFIED no matter how "
             f"high r is (the archetype is meat×life-expectancy). An informed reader already "
             f"recites it. Either partial out GDP per capita and report whether the link SURVIVES "
             f"(that residual IS the novel finding), or pick a pair where the informed prior is "
@@ -592,7 +593,7 @@ def _check_textbook_pattern(bundle, findings):
         if re.search(pat, text):
             findings.append(Finding(
                 "textbook-pattern", SEVERITY["textbook-pattern"],
-                f"matches the known textbook pattern {label!r} from agent/scoring.md's "
+                f"matches the known textbook pattern {label!r} from agents/journalist/scoring.md's "
                 f"known-pattern penalty list — Novelty 0, gate-disqualified. An informed reader "
                 f"recites this on sight; a high r does not rescue it. Reframe to a question whose "
                 f"answer an informed reader would get wrong, or drop the topic.",
@@ -617,7 +618,7 @@ def _check_circularity(bundle, findings):
                 f"possible true-by-construction finding ({label}): the claim relates "
                 f"{def_hit!r} and {int_hit!r}, which may be definitionally linked (e.g. 'the "
                 f"most oil-intensive economies are oil producers' is near-tautological — "
-                f"producers consuming their own cheap output). Per agent/scoring.md a finding "
+                f"producers consuming their own cheap output). Per agents/journalist/scoring.md a finding "
                 f"you can derive from the variables' DEFINITIONS without data scores "
                 f"Non-circularity 0 and is gate-disqualified. Justify why this relationship "
                 f"could plausibly have come out otherwise, or drop it.",
@@ -646,7 +647,7 @@ def _check_low_synthesis(bundle, findings):
         findings.append(Finding(
             "low-synthesis", SEVERITY["low-synthesis"],
             f"single-series story ({n_datasets} dataset, no derived join, "
-            f"{'no' if not has_stats else 'a'} correlation): per agent/scoring.md a single "
+            f"{'no' if not has_stats else 'a'} correlation): per agents/journalist/scoring.md a single "
             f"already-famous series displayed as-is scores Synthesis-depth 0-1. The high-value "
             f"shapes JOIN a second independently-sourced metric on a shared key (derived_from) "
             f"or partial out a confounder. Add a cross-source/normalized beat, or expect a "
@@ -697,7 +698,7 @@ def _check_evergreen_no_peg(bundle, findings):
     findings.append(Finding(
         "evergreen-no-peg", SEVERITY["evergreen-no-peg"],
         "no `articles` entry, so the bundle carries no visible timeliness peg (Timeliness "
-        "likely 0). Per agent/scoring.md's evergreen floor, a no-peg story is only worth a run "
+        "likely 0). Per agents/journalist/scoring.md's evergreen floor, a no-peg story is only worth a run "
         "when it is strongly novel AND deep (composite >= 9, Novelty >= 2, Synthesis >= 2). "
         "Add the real harvested headline that makes this live now, or confirm it clears the "
         "evergreen floor on its own.",
@@ -712,7 +713,7 @@ def _check_evergreen_no_peg(bundle, findings):
 # "the cause" when the certified model's collinearity (VIF) says a single beta is not
 # separately interpretable. That honesty rule is genre-neutral, so the constants + check
 # logic (VIF bands, single-driver/defier phrase lists, the residuals/defier exemption) now
-# live in agent/claim_lint.py. run_critique_checks delegates into it below, passing this
+# live in core/claim_lint.py. run_critique_checks delegates into it below, passing this
 # module's Finding plus the model/dataset introspection helpers (_bundle_models,
 # _lead_predictor, _is_residual_dataset) that are shared with other critique checks and stay
 # here — so the findings raised are byte-for-byte unchanged.
@@ -756,7 +757,7 @@ def _print_report(findings, strict):
     advisory = [f for f in findings if f.severity == "advisory"]
 
     print("RED-TEAM CRITIQUE (hostile editor)")
-    print("  Attacks the agent/scoring.md axes: Novelty / Timeliness / Non-circularity / Synthesis.")
+    print("  Attacks the agents/journalist/scoring.md axes: Novelty / Timeliness / Non-circularity / Synthesis.")
     if not findings:
         print("  Clean — the finding survived the red-team pass. No editorial findings.")
         return

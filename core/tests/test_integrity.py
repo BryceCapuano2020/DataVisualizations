@@ -376,7 +376,7 @@ class TestRowProvenance(unittest.TestCase):
 
 class TestExamplesPassGate(unittest.TestCase):
     def test_each_example_exits_zero(self):
-        submit = os.path.join(_REPO_ROOT, "agent", "submit.py")
+        submit = os.path.join(_REPO_ROOT, "agents", "journalist", "submit.py")
         for name in EXAMPLE_FILES:
             path = os.path.join(EXAMPLES_DIR, name)
             with self.subTest(example=name):

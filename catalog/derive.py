@@ -1991,7 +1991,7 @@ def within_regress(id_outcome, predictor_ids, entities=None, on=None, log_skewed
     }
 
 
-# Collinearity bands (mirrors agent/critique.py's single-winner gate + multi_regress): a
+# Collinearity bands (mirrors agents/journalist/critique.py's single-winner gate + multi_regress): a
 # decomposition on a severely collinear adjustor set is an unstable artifact, not a finding.
 DECOMP_VIF_SEVERE = 10.0
 DECOMP_VIF_MODERATE = 5.0

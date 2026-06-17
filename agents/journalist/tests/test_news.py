@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for agent/news.py.
+"""Tests for agents/journalist/news.py.
 
 All tests are pure-stdlib unittest and run WITHOUT network access: every HTTP
 call is mocked. Covers RSS + Atom parsing, graceful per-source failure,
@@ -15,13 +15,13 @@ from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
 
-# Ensure the repo root is importable so `from agent import news` works
+# Ensure the repo root is importable so `from agents.journalist import news` works
 # regardless of where unittest is invoked from.
-_REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+_REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from agent import news
+from agents.journalist import news
 
 
 # ---------------------------------------------------------------------------

@@ -24,11 +24,11 @@ Design constraints (match catalog/fetch.py + check_dedupe.py conventions):
     run. Exit nonzero only if EVERY source fails.
 
 Usage:
-    python3 agent/news.py                 # human-readable headlines, grouped by source
-    python3 agent/news.py --json          # machine-readable JSON for the agent
-    python3 agent/news.py --limit 5       # cap headlines per source (default 12)
-    python3 agent/news.py --source bbc    # only the named source(s); repeatable
-    python3 agent/news.py --list-sources  # print the curated source registry and exit
+    python3 agents/journalist/news.py                 # human-readable headlines, grouped by source
+    python3 agents/journalist/news.py --json          # machine-readable JSON for the agent
+    python3 agents/journalist/news.py --limit 5       # cap headlines per source (default 12)
+    python3 agents/journalist/news.py --source bbc    # only the named source(s); repeatable
+    python3 agents/journalist/news.py --list-sources  # print the curated source registry and exit
 
 Exit codes:
     0  At least one source returned headlines.

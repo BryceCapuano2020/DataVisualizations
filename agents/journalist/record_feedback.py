@@ -4,12 +4,12 @@
 This is the durable feedback loop that lets the pipeline agent converge on THIS owner's
 taste over runs WITHOUT re-guidance. When the reviewer publishes or rejects a draft (or
 just wants to record a standing preference), they run this CLI; it appends a structured,
-machine-parsable record to `agent/TASTE.md` (read by `agent/taste.py`). The agent reads
+machine-parsable record to `agents/journalist/TASTE.md` (read by `agents/journalist/taste.py`). The agent reads
 those lessons at the start of every run (Stage 1) and honors them; Stage 6.5 re-checks the
 pick against them.
 
 Usage:
-    python3 agent/record_feedback.py --slug <slug> --decision {publish|reject|note} \\
+    python3 agents/journalist/record_feedback.py --slug <slug> --decision {publish|reject|note} \\
         --reason "<owner's reason>" [--lesson "<distilled durable preference>"] \\
         [--topic "<short label>"] [--date YYYY-MM-DD]
 
@@ -53,7 +53,7 @@ def _today():
 def _build_parser():
     p = argparse.ArgumentParser(
         prog="record_feedback.py",
-        description="Append an owner/reviewer decision to taste memory (agent/TASTE.md).",
+        description="Append an owner/reviewer decision to taste memory (agents/journalist/TASTE.md).",
     )
     p.add_argument("--slug", default="-", help="story slug, or '-' for general guidance")
     p.add_argument("--decision", required=True, choices=list(taste.VALID_DECISIONS))

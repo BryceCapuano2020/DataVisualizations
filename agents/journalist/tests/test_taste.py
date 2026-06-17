@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for agent/taste.py + agent/record_feedback.py — the durable taste memory loop.
+"""Tests for agents/journalist/taste.py + agents/journalist/record_feedback.py — the durable taste memory loop.
 
 Run from the repo root with either:
 
@@ -13,7 +13,7 @@ Covers:
   - a missing --lesson stores the TODO placeholder (non-interactive / --yes);
   - taste memory parses back into structured Lesson records;
   - the SEED entries load and carry the expected lessons;
-  - the real on-disk agent/TASTE.md parses cleanly and includes the seeds;
+  - the real on-disk agents/journalist/TASTE.md parses cleanly and includes the seeds;
   - the taste.py CLI lists lessons and exits 0; --json is valid JSON.
 
 Stdlib only (mirrors the scheduled-agent env — no pip), no network.
@@ -28,9 +28,9 @@ import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-_REPO_ROOT = os.path.dirname(_AGENT_DIR)
-for p in (_AGENT_DIR, _REPO_ROOT):
+_JOURNALIST_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(os.path.dirname(_JOURNALIST_DIR))
+for p in (_JOURNALIST_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
@@ -206,10 +206,10 @@ class RecordFeedbackTests(TempTasteMixin):
 
 
 class RealSeedFileTests(unittest.TestCase):
-    """The actual committed agent/TASTE.md must parse and carry the seeded owner lessons."""
+    """The actual committed agents/journalist/TASTE.md must parse and carry the seeded owner lessons."""
 
     def test_real_taste_md_parses_with_seeds(self):
-        lessons = taste.load_lessons(path=os.path.join(_AGENT_DIR, "TASTE.md"))
+        lessons = taste.load_lessons(path=os.path.join(_JOURNALIST_DIR, "TASTE.md"))
         self.assertGreaterEqual(len(lessons), 5)
         ids = {l.lesson_id for l in lessons}
         for seed in (
@@ -232,7 +232,7 @@ class CliTests(unittest.TestCase):
 
     def _run(self, args):
         return subprocess.run(
-            [sys.executable, os.path.join(_AGENT_DIR, "taste.py")] + args,
+            [sys.executable, os.path.join(_JOURNALIST_DIR, "taste.py")] + args,
             capture_output=True, text=True, cwd=_REPO_ROOT,
         )
 

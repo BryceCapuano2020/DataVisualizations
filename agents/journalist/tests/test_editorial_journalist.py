@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for agent/editorial_journalist.py — the journalism-editorial gate layer.
+"""Tests for agents/journalist/editorial_journalist.py — the journalism-editorial gate layer.
 
 Covers the three checks moved out of integrity.py (causation-language, hypothesis-before-
 correlation, robustness-nudge): that editorial_journalist raises each on a triggering bundle,
@@ -16,9 +16,9 @@ import sys
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-_REPO_ROOT = os.path.dirname(_AGENT_DIR)
-for p in (_AGENT_DIR, _REPO_ROOT):
+_JOURNALIST_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(os.path.dirname(_JOURNALIST_DIR))
+for p in (_JOURNALIST_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 

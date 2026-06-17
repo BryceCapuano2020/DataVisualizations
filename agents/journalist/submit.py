@@ -2,7 +2,7 @@
 """submit.py — Validate a Story bundle and POST it to the DataViz API.
 
 Usage:
-    python3 agent/submit.py [--dry-run] [--strict] <bundle.json>
+    python3 agents/journalist/submit.py [--dry-run] [--strict] <bundle.json>
 
 Options:
     --dry-run    Validate only; skip the POST. Exits nonzero on validation failure.
@@ -34,10 +34,10 @@ try:
 except ImportError:
     _HAS_JSONSCHEMA = False
 
-# Make the repo root importable so `from core import ...` / `from agent import ...` resolve when
-# this entrypoint is run as `python3 agent/submit.py` (which puts agent/, not the repo root, on
-# sys.path).
-_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# Make the repo root importable so `from core import ...` / `from agents.journalist import ...`
+# resolve when this entrypoint is run as `python3 agents/journalist/submit.py` (which puts
+# agents/journalist/, not the repo root, on sys.path).
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
@@ -45,20 +45,20 @@ if _REPO_ROOT not in sys.path:
 # core/): recompute/badge-match, provenance, n-consistency, transforms.
 from core import integrity
 
-# Journalism-editorial gate (stdlib-only, still under agent/). Genre-specific guardrails:
+# Journalism-editorial gate (stdlib-only, under agents/journalist/). Genre-specific guardrails:
 # the causation-language ban, hypothesis-before-correlation, and the robustness nudge.
 # The journalist's total gate is the UNION of integrity (numeric) + editorial_journalist
 # (genre) — composed in run_integrity_report below so no finding is dropped.
-from agent import editorial_journalist
+from agents.journalist import editorial_journalist
 
 # Shared POST-size guard (single source of truth; genre-neutral, now under core/).
 from core import bundle_size
 
 
 # ---------------------------------------------------------------------------
-# Schema path (relative to this file's parent directory)
+# Schema path (relative to the repo root)
 # ---------------------------------------------------------------------------
-_SCHEMA_PATH = Path(__file__).parent.parent / "schema" / "story.schema.json"
+_SCHEMA_PATH = Path(__file__).parent.parent.parent / "schema" / "story.schema.json"
 
 # ---------------------------------------------------------------------------
 # POST size cap. The API server rejects a body over 2 MiB
@@ -502,7 +502,7 @@ def _mark_type(vega_lite: dict) -> str:
 def advisory_notes(bundle: dict) -> list[str]:
     """Non-fatal narrative-arc nudges. These NEVER affect the exit code — a valid
     bundle stays valid. They coach the agent toward a coherent story (directive 7 in
-    agent/PROMPT.md): an ordered 3-5 beat arc on one throughline, not a chart dump."""
+    agents/journalist/PROMPT.md): an ordered 3-5 beat arc on one throughline, not a chart dump."""
     notes: list[str] = []
     if not isinstance(bundle, dict):
         return notes
