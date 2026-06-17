@@ -99,5 +99,28 @@ def test_single_value_raises():
         b.add_historical_percentile("hp-ds", "move")
 
 
+def test_default_spec_has_no_inline_data_and_no_phantom_field():
+    """The observed marker is a CONSTANT rule (datum), not a dataset field, and the
+    spec carries no inline data — so it passes the backend's encoding-field check
+    (every encoding field must be a real dataset column) and the no-inline-data
+    render invariant. Regression for the early build where the rule referenced a
+    phantom 'observed' field via an inline data layer."""
+    b = _builder_with_dataset(_move_rows())
+    b.add_historical_percentile("hp-ds", "move")
+    bundle = b.build()
+    visual = bundle["visuals"][0]
+    spec = visual["vega_lite"]
+    columns = {c["name"] for c in bundle["datasets"][0]["columns"]}
+
+    for layer in spec["layer"]:
+        assert "data" not in layer, "no layer may carry inline data"
+        x = layer["encoding"]["x"]
+        if "field" in x:
+            assert x["field"] in columns, f"encoding field {x['field']!r} must be a real column"
+        else:
+            # the observed marker is a constant datum, not a field
+            assert "datum" in x, "the rule marker must use a datum constant, not a phantom field"
+
+
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))

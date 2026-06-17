@@ -625,6 +625,100 @@
             }
           }
         },
+        "period_return": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["price_field", "period_field", "total_return", "n", "returns"],
+          "description": "OPTIONAL (additive, backward-compatible). A DESCRIPTIVE backward-looking period-return badge: the realized total return of one price/level column across a closed historical window, plus the ordered per-step %-changes. STRICTLY DESCRIPTIVE and BACKWARD-LOOKING — a realized past move, NEVER a forecast, target, or advice. When present (or relationship=='period_return') the integrity gate resolves source_dataset_id and recomputes, from the shipped price and period columns via catalog.derive.period_return_from_rows (drop-missing discipline; duplicate periods collapsed last-wins; sorted ascending by period): the total return AND every per-step pct_change. It FAILS on a mismatch (> relative tolerance), or on a degenerate series (fewer than 2 distinct periods, or a zero prior price that makes a %-change undefined).",
+          "properties": {
+            "price_field": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Column name in source_dataset_id holding the price/level series whose return is measured."
+            },
+            "period_field": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Column name in source_dataset_id that orders the series (e.g. a date); the gate sorts ascending by it."
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 2,
+              "description": "Number of distinct periods kept (drop-missing, last-wins on duplicates); must equal the recomputed count. The returns array has n-1 entries."
+            },
+            "total_return": {
+              "type": "number",
+              "description": "Realized total return over the window as a fraction (last/first - 1). The gate recomputes it."
+            },
+            "first_period": {
+              "type": ["string", "number"],
+              "description": "OPTIONAL. The earliest period value in the window (context)."
+            },
+            "last_period": {
+              "type": ["string", "number"],
+              "description": "OPTIONAL. The latest period value in the window (context)."
+            },
+            "first_price": {
+              "type": "number",
+              "description": "OPTIONAL. Price/level at first_period (context)."
+            },
+            "last_price": {
+              "type": "number",
+              "description": "OPTIONAL. Price/level at last_period (context)."
+            },
+            "returns": {
+              "type": "array",
+              "description": "Ordered per-step %-changes, one per consecutive period pair (n-1 entries). Each item carries the step's period value (under the period_field key) and pct_change; the gate recomputes every pct_change.",
+              "items": {
+                "type": "object",
+                "required": ["pct_change"],
+                "properties": {
+                  "pct_change": {
+                    "type": "number",
+                    "description": "The step return p_t/p_{t-1} - 1 as a fraction."
+                  }
+                },
+                "additionalProperties": { "type": ["string", "number"] }
+              }
+            }
+          }
+        },
+        "historical_percentile": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["move_field", "observed", "percentile_rank", "n"],
+          "description": "OPTIONAL (additive, backward-compatible). A DESCRIPTIVE percentile-rank badge: where a single observed value sits within the historical distribution of one numeric column (the midrank/Hazen percentile rank, ties split symmetrically). STRICTLY DESCRIPTIVE and BACKWARD-LOOKING — where today sits versus its own past, NEVER a prediction or advice. When present (or relationship=='historical_percentile') the integrity gate resolves source_dataset_id and recomputes, from the shipped column via catalog.derive.historical_percentile_from_rows (drop-missing discipline), the rank of the badge's persisted observed value. It FAILS on a mismatch (> absolute tolerance), on an n that does not equal the clean count, or on a degenerate distribution (fewer than 2 clean values).",
+          "properties": {
+            "move_field": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Column name in source_dataset_id holding the numeric distribution the observed value is ranked against."
+            },
+            "observed": {
+              "type": "number",
+              "description": "The single value being ranked (e.g. today's move). Persisted so the gate recomputes the rank of THIS value."
+            },
+            "percentile_rank": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Midrank percentile of observed within move_field's distribution, in [0, 1] (0 = below all history, 1 = above all). The gate recomputes it."
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 2,
+              "description": "Number of clean (drop-missing) historical values the rank was computed on; must equal the recomputed clean count."
+            },
+            "min": {
+              "type": "number",
+              "description": "OPTIONAL. Minimum of the historical distribution (context)."
+            },
+            "max": {
+              "type": "number",
+              "description": "OPTIONAL. Maximum of the historical distribution (context)."
+            }
+          }
+        },
         "pearson_r": {
           "type": "number",
           "minimum": -1,

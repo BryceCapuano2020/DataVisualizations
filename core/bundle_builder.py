@@ -2406,10 +2406,12 @@ class BundleBuilder:
                     },
                 },
                 {
+                    # The observed marker is a CONSTANT rule (datum), not a field on the
+                    # dataset: no inline data and no phantom column, so it passes the
+                    # render invariants and the backend's encoding-field check.
                     "mark": {"type": "rule", "color": "firebrick", "size": 2},
-                    "data": {"values": [{"observed": observed_val}]},
                     "encoding": {
-                        "x": {"field": "observed", "type": "quantitative"},
+                        "x": {"datum": observed_val, "type": "quantitative"},
                     },
                 },
             ],
