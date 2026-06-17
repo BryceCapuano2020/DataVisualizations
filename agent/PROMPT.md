@@ -622,6 +622,43 @@ the surprise land:
     `methodology_note`; if the screen showed a silhouette below ~0.25 (or `fallback(3)`),
     don't headline it as "N distinct profiles" — it's a weak/trivial split, report it honestly.
 
+**Fresh-data devices (the catalog twins, for hand-built / fresh-fetched rows).** When the
+data is NOT a catalog id — you pulled and parsed the raw bytes yourself (the fresh-fetch path
+above), or hand-built the rows — ship it with:
+- **`BundleBuilder.add_fresh_dataset(ds_id, columns, rows, source_url, publisher, license,
+  retrieved_at=None, derived_from=None, methodology_note=None)`** — the supported way to get a
+  fresh dataset into the bundle. `columns` is a list of `{"name", "type"}` (type
+  number/string/date); `rows` are ALREADY-TYPED dicts (key columns as strings, numeric columns
+  as floats — it coerces nothing). Full provenance is required and shipped verbatim. It
+  registers the id so the fresh devices below can fit on its rows.
+- **The `add_*_from_dataset` siblings — `add_regression_from_dataset` /
+  `add_residual_plot_from_dataset` / `add_within_regression_from_dataset` /
+  `add_decomposition_from_dataset` / `add_typology_from_dataset` /
+  `add_change_point_from_dataset`** — the fresh-data twins of the catalog devices. They take an
+  in-bundle `dataset_id` plus column names (no catalog id, no join), run the SAME certified
+  `*_from_rows` cores on the shipped rows with the gate's exact drop-missing discipline (a row
+  is dropped if ANY needed column is non-numeric), and attach the SAME certified badges. Because
+  the badge is computed by the same core the integrity gate recomputes with, the bundle is
+  **recompute-clean by construction** — never hand-type a number. (`predictors` is a list of
+  column names OR `(name, "raw"|"log")` tuples; a bare name gets the same right-skew auto-log
+  treatment as the catalog path.)
+- **Controlling for a confounder on fresh data (e.g. the California wildfire land-area case).**
+  To test whether an apparent signal/null SURVIVES holding a covariate constant, either:
+  - `add_regression_from_dataset(ds, outcome=Y, predictors=[covariate, predictor])` and read
+    `predictor`'s certified `partial_r` off the badge: ≈0 ⇒ the apparent signal WAS the
+    covariate (the null survives); still substantial ⇒ the signal survives the control. (E.g.
+    acres on `[land_area, population]`: if `population`'s `partial_r` collapses to ~0, county
+    acreage tracks land area, not population.) Or:
+  - `add_decomposition_from_dataset(ds, outcome=Y, focal=predictor, adjustors=[covariate])` for
+    the explicit unadjusted→adjusted attenuation: `total_r` (raw association) → `adjusted_r`
+    (after holding the covariate constant). `adjusted_r` near zero ⇒ the covariate accounts for
+    the association. (Decomposition guardrails are FATAL: `|total_r| < 0.1` — nothing to
+    decompose — and a severely collinear focal/adjustor set both fail the gate; keep the raw
+    association non-trivial and the predictors not near-collinear.)
+  This is **STRICTLY DESCRIPTIVE** — an association under adjustment, never a cause. Do not
+  narrate it as mediation / a pathway / "operates through" (the gate's mediation lint bans that
+  on a decomposition).
+
 **The narrative arc.** The reader scrolls title → dek → finding/expectation → each visual in
 order. A reliable shape — **at least 5 beats** (expand a function into two beats rather than
 padding; a distribution or a second decomposition is a real beat):
