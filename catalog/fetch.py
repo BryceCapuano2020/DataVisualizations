@@ -191,13 +191,17 @@ def now_rfc3339() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def http_get(url: str, timeout: int = 60) -> bytes:
+def http_get(url: str, timeout: int = 60, user_agent: str = None) -> bytes:
     """Fetch url, returning the raw bytes.
+
+    user_agent overrides the default USER_AGENT header when provided (some hosts,
+    e.g. SEC EDGAR, require a descriptive caller UA); default None keeps the
+    module's USER_AGENT unchanged.
 
     Raises ValueError if the response body exceeds MAX_RESPONSE_MB.
     Raises urllib.error.URLError / urllib.error.HTTPError on network errors.
     """
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+    req = urllib.request.Request(url, headers={"User-Agent": user_agent or USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         chunks = []
         total = 0
