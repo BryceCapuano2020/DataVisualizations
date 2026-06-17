@@ -1,0 +1,322 @@
+{
+  "slug": "sp500-index-explainer",
+  "title": "The S&P 500's Recent Climb, Read From the Level Series",
+  "dek": "A descriptive explainer of where the index level has moved and where its latest daily change sits in its own recent history.",
+  "topic_tags": [
+    "markets",
+    "equities",
+    "index",
+    "sp500"
+  ],
+  "status": "draft",
+  "published_at": null,
+  "datasets": [
+    {
+      "id": "sp500_daily_close",
+      "columns": [
+        {
+          "name": "ticker",
+          "type": "string"
+        },
+        {
+          "name": "date",
+          "type": "date"
+        },
+        {
+          "name": "close",
+          "type": "number"
+        }
+      ],
+      "rows": [
+        {
+          "ticker": "SP500",
+          "date": "2026-06-01",
+          "close": 5000.0
+        },
+        {
+          "ticker": "SP500",
+          "date": "2026-06-02",
+          "close": 5050.0
+        },
+        {
+          "ticker": "SP500",
+          "date": "2026-06-03",
+          "close": 5080.0
+        },
+        {
+          "ticker": "SP500",
+          "date": "2026-06-04",
+          "close": 5130.0
+        },
+        {
+          "ticker": "SP500",
+          "date": "2026-06-05",
+          "close": 5100.0
+        },
+        {
+          "ticker": "SP500",
+          "date": "2026-06-08",
+          "close": 5170.0
+        },
+        {
+          "ticker": "SP500",
+          "date": "2026-06-09",
+          "close": 5210.0
+        },
+        {
+          "ticker": "SP500",
+          "date": "2026-06-10",
+          "close": 5260.0
+        },
+        {
+          "ticker": "SP500",
+          "date": "2026-06-11",
+          "close": 5320.0
+        },
+        {
+          "ticker": "SP500",
+          "date": "2026-06-12",
+          "close": 5400.0
+        }
+      ],
+      "source_url": "https://fred.stlouisfed.org/series/SP500",
+      "publisher": "Federal Reserve Bank of St. Louis (FRED)",
+      "license": "Public domain (U.S. Government work)",
+      "retrieved_at": "2026-06-12T21:00:00Z"
+    },
+    {
+      "id": "sp500_daily_pct_change",
+      "columns": [
+        {
+          "name": "date",
+          "type": "date"
+        },
+        {
+          "name": "daily_pct_change",
+          "type": "number"
+        }
+      ],
+      "rows": [
+        {
+          "date": "2026-06-02",
+          "daily_pct_change": 0.01
+        },
+        {
+          "date": "2026-06-03",
+          "daily_pct_change": 0.005941
+        },
+        {
+          "date": "2026-06-04",
+          "daily_pct_change": 0.009843
+        },
+        {
+          "date": "2026-06-05",
+          "daily_pct_change": -0.005848
+        },
+        {
+          "date": "2026-06-08",
+          "daily_pct_change": 0.013725
+        },
+        {
+          "date": "2026-06-09",
+          "daily_pct_change": 0.007737
+        },
+        {
+          "date": "2026-06-10",
+          "daily_pct_change": 0.009597
+        },
+        {
+          "date": "2026-06-11",
+          "daily_pct_change": 0.011407
+        },
+        {
+          "date": "2026-06-12",
+          "daily_pct_change": 0.015038
+        }
+      ],
+      "source_url": "https://fred.stlouisfed.org/series/SP500",
+      "publisher": "Federal Reserve Bank of St. Louis (FRED)",
+      "license": "Public domain (U.S. Government work)",
+      "retrieved_at": "2026-06-12T21:00:00Z",
+      "derived_from": [
+        "sp500_daily_close"
+      ],
+      "methodology_note": "Per-day percentage change of close, computed as (close_t - close_{t-1}) / close_{t-1} from the FRED SP500 level series."
+    }
+  ],
+  "visuals": [
+    {
+      "id": "v1-sp500_daily_close",
+      "dataset_id": "sp500_daily_close",
+      "caption": "Close over date: total return +8.0%.",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "mark": {
+          "type": "line",
+          "point": true
+        },
+        "encoding": {
+          "x": {
+            "field": "date",
+            "type": "temporal",
+            "title": "Date"
+          },
+          "y": {
+            "field": "close",
+            "type": "quantitative",
+            "title": "Close"
+          }
+        }
+      },
+      "stats": {
+        "relationship": "period_return",
+        "source_dataset_id": "sp500_daily_close",
+        "n": 10,
+        "period_return": {
+          "price_field": "close",
+          "period_field": "date",
+          "n": 10,
+          "first_period": "2026-06-01",
+          "last_period": "2026-06-12",
+          "first_price": 5000.0,
+          "last_price": 5400.0,
+          "total_return": 0.08,
+          "returns": [
+            {
+              "date": "2026-06-02",
+              "pct_change": 0.01
+            },
+            {
+              "date": "2026-06-03",
+              "pct_change": 0.005941
+            },
+            {
+              "date": "2026-06-04",
+              "pct_change": 0.009843
+            },
+            {
+              "date": "2026-06-05",
+              "pct_change": -0.005848
+            },
+            {
+              "date": "2026-06-08",
+              "pct_change": 0.013725
+            },
+            {
+              "date": "2026-06-09",
+              "pct_change": 0.007737
+            },
+            {
+              "date": "2026-06-10",
+              "pct_change": 0.009597
+            },
+            {
+              "date": "2026-06-11",
+              "pct_change": 0.011407
+            },
+            {
+              "date": "2026-06-12",
+              "pct_change": 0.015038
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "v2-sp500_daily_pct_change",
+      "dataset_id": "sp500_daily_pct_change",
+      "caption": "Daily pct change: observed 0.02 sits at the 94% percentile of 9 historical values.",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "layer": [
+          {
+            "mark": {
+              "type": "tick"
+            },
+            "encoding": {
+              "x": {
+                "field": "daily_pct_change",
+                "type": "quantitative",
+                "title": "Daily pct change"
+              }
+            }
+          },
+          {
+            "mark": {
+              "type": "rule",
+              "color": "firebrick",
+              "size": 2
+            },
+            "encoding": {
+              "x": {
+                "datum": 0.015038,
+                "type": "quantitative"
+              }
+            }
+          }
+        ]
+      },
+      "stats": {
+        "relationship": "historical_percentile",
+        "source_dataset_id": "sp500_daily_pct_change",
+        "n": 9,
+        "historical_percentile": {
+          "move_field": "daily_pct_change",
+          "observed": 0.015038,
+          "percentile_rank": 0.944444,
+          "n": 9,
+          "min": -0.005848,
+          "max": 0.015038
+        }
+      }
+    }
+  ],
+  "articles": [],
+  "agent_type": "market-research",
+  "payload": {
+    "as_of": "2026-06-12T21:00:00Z",
+    "subject": {
+      "kind": "index",
+      "name": "S&P 500",
+      "ticker": "SP500",
+      "source": "FRED SP500"
+    },
+    "coverage": {
+      "covered": [
+        "Daily index level (close) over the trailing two weeks",
+        "Total period return across the window",
+        "Where the latest daily change sits within the window's own distribution"
+      ],
+      "gaps": [
+        {
+          "what": "Constituent-level breadth (advancers vs decliners)",
+          "reason": "Single-name daily data from Stooq was unavailable for the full constituent set at retrieval time, so breadth could not be verified.",
+          "as_of": "2026-06-12T21:00:00Z"
+        }
+      ]
+    },
+    "sections": [
+      {
+        "kind": "move",
+        "heading": "The level series over the window",
+        "prose": "Over the trailing two weeks the index level rose from 5,000 to 5,400. The chart traces the daily close; the certified period-return summary records the total move across the window from first to last observation.",
+        "visual_ids": [
+          "v1-sp500_daily_close"
+        ]
+      },
+      {
+        "kind": "limits",
+        "heading": "What this explainer does not establish",
+        "prose": "This is a descriptive read of a short level series and one distribution. It attributes nothing to any cause, covers a two-week window only, and the percentile describes the historical distribution shown rather than any broader population.",
+        "visual_ids": [
+          "v2-sp500_daily_pct_change"
+        ]
+      }
+    ],
+    "watch_items": [
+      "Whether the latest daily change stays inside the window's observed range",
+      "Whether constituent breadth data becomes available to complement the level read"
+    ],
+    "limits": "Descriptive only. The figures summarize a short, recent level series and one daily-change distribution; they do not attribute the move to any driver, do not extend beyond the window shown, and make no claim about what comes next."
+  }
+}

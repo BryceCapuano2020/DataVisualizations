@@ -18,6 +18,13 @@ import (
 // agent_type resolves to this (the default genre).
 const genreJournalist = "journalist"
 
+// genreMarketResearch is the agent_type value for the market-research genre — the
+// first payload-bearing genre. Unlike journalist it REQUIRES a non-empty
+// top-level `payload` (validated against #/$defs/MarketResearchPayload by the JSON
+// Schema); the genre table's payloadRequired flag is the structural belt-and-
+// suspenders mirror of that schema requirement.
+const genreMarketResearch = "market-research"
+
 // defaultGenre is the genre assumed when a bundle carries no agent_type.
 const defaultGenre = genreJournalist
 
@@ -67,6 +74,18 @@ var genreTable = map[string]genreRule{
 		requiredTopLevel:  journalistRequiredTopLevel,
 		forbiddenTopLevel: nil,
 		payloadRequired:   false,
+	},
+	// market-research shares the genre-neutral base envelope (reusing
+	// baseRequiredTopLevel — the single source of truth for the shared shape,
+	// NOT a duplicated literal) and forbids nothing, but REQUIRES a non-empty
+	// top-level payload. That payloadRequired flag is the structural mirror of
+	// the JSON Schema's market-research allOf branch, which validates the payload
+	// against #/$defs/MarketResearchPayload.
+	genreMarketResearch: {
+		name:              genreMarketResearch,
+		requiredTopLevel:  baseRequiredTopLevel,
+		forbiddenTopLevel: nil,
+		payloadRequired:   true,
 	},
 }
 

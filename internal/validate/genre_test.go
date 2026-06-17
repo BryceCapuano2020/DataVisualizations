@@ -31,6 +31,52 @@ func TestResolveGenreExplicitJournalist(t *testing.T) {
 	}
 }
 
+// TestResolveGenreMarketResearch: agent_type:"market-research" resolves to a rule
+// that requires payload (the structural mirror of the schema's allOf branch).
+func TestResolveGenreMarketResearch(t *testing.T) {
+	rule, err := resolveGenre(&Story{AgentType: "market-research"})
+	if err != nil {
+		t.Fatalf("expected agent_type:'market-research' to resolve, got: %v", err)
+	}
+	if rule.name != genreMarketResearch {
+		t.Errorf("expected genre %q, got %q", genreMarketResearch, rule.name)
+	}
+	if !rule.payloadRequired {
+		t.Error("expected market-research rule to require a payload")
+	}
+	// It shares the genre-neutral base envelope (same backing slice).
+	if !reflect.DeepEqual(rule.requiredTopLevel, baseRequiredTopLevel) {
+		t.Errorf("expected market-research to share baseRequiredTopLevel, got %v", rule.requiredTopLevel)
+	}
+}
+
+// TestEnforceGenreMarketResearchPayload: a market-research bundle missing payload
+// is rejected; one carrying a non-empty payload is accepted (mirrors the
+// journalist no-op assertions, but exercising the payloadRequired gate).
+func TestEnforceGenreMarketResearchPayload(t *testing.T) {
+	rule := genreTable[genreMarketResearch]
+	base := map[string]json.RawMessage{}
+	for _, f := range baseRequiredTopLevel {
+		base[f] = json.RawMessage(`null`)
+	}
+	// Missing payload -> rejected, error cites payload.
+	errs := enforceGenre(rule, base)
+	if len(errs) == 0 {
+		t.Fatal("expected market-research without payload to be rejected, got none")
+	}
+	if !contains(errs[0], "payload") {
+		t.Errorf("expected error to mention 'payload', got: %v", errs)
+	}
+	// With a non-empty payload -> accepted.
+	withPayload := map[string]json.RawMessage{"payload": json.RawMessage(`{"as_of":"x"}`)}
+	for k, v := range base {
+		withPayload[k] = v
+	}
+	if errs := enforceGenre(rule, withPayload); len(errs) != 0 {
+		t.Fatalf("expected market-research with payload to be accepted, got: %v", errs)
+	}
+}
+
 // TestResolveGenreUnknownErrors is the defense-in-depth guard: a Story struct
 // built directly (bypassing the JSON-Schema enum) with an unregistered genre is
 // rejected by resolveGenre, even though Bundle() would normally never reach this
