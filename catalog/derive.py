@@ -1057,6 +1057,106 @@ def decompose_association_from_rows(rows, outcome_field, focal_spec, adjustor_sp
 
 
 # ---------------------------------------------------------------------------
+# Deterministic concentration / inequality (the "how unevenly distributed" primitive).
+# ---------------------------------------------------------------------------
+
+def _coerce_nonneg(v):
+    """Coerce v to a non-negative float, else None. Accepts int/float and numeric strings
+    (mirrors integrity._coerce_number — bools and blanks rejected); a successfully-coerced
+    NEGATIVE value returns the sentinel float('-inf') so a caller can distinguish 'missing /
+    non-numeric -> drop' from 'present but negative -> Gini undefined, bail'."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        f = float(v)
+    elif isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return None
+        try:
+            f = float(s)
+        except ValueError:
+            return None
+    else:
+        return None
+    return f if f >= 0 else float("-inf")
+
+
+def _clean_nonneg_values(rows, value_field):
+    """Extract the clean non-negative float list for `value_field` across `rows`, applying
+    the module's drop-missing discipline: a row whose value_field is missing/non-numeric is
+    SKIPPED (so n is the clean count). Returns (values, ok): ok is False if ANY present value
+    is negative (concentration/Gini is undefined for negatives — the caller must bail with
+    None). Shared by gini_from_rows and topk_share_from_rows so the extraction is identical."""
+    values = []
+    for r in rows:
+        c = _coerce_nonneg(r.get(value_field))
+        if c is None:
+            continue  # missing / non-numeric -> drop
+        if c == float("-inf"):
+            return [], False  # a present negative -> undefined
+        values.append(c)
+    return values, True
+
+
+def gini_from_rows(rows, value_field):
+    """DESCRIPTIVE concentration recompute core (the integrity-gate target): the Gini
+    coefficient of one non-negative numeric column `value_field` across `rows`.
+
+    Sort the clean values ascending as x_(1..n) and apply the exact sorted-rank formula::
+
+        G = (2 * Σ_{i=1}^n i·x_(i)) / (n · Σx) − (n+1)/n        (i is the 1-based rank)
+
+    G lies in [0, 1): 0 = perfectly even (a constant column), higher = more concentrated.
+
+    DETERMINISM CONTRACT (the integrity gate recomputes THIS exact way from the shipped rows
+    + the badge's value_column, so a clean badge matches): values are pulled with the module's
+    drop-missing coercion (a row whose value_field is missing/non-numeric is skipped, so n is
+    the clean count), then sorted ascending in full float precision (no rounding).
+
+    Returns None when n < 2, Σx <= 0, or ANY present value is negative (Gini is undefined for
+    negatives) — degenerate inputs the caller treats as 'nothing to certify'."""
+    values, ok = _clean_nonneg_values(rows, value_field)
+    if not ok:
+        return None  # a negative value — Gini undefined
+    n = len(values)
+    if n < 2:
+        return None
+    total = sum(values)
+    if total <= 0:
+        return None
+    values.sort()  # ascending: x_(1) .. x_(n)
+    weighted = sum((i + 1) * x for i, x in enumerate(values))  # Σ i·x_(i), i 1-based
+    return (2.0 * weighted) / (n * total) - (n + 1.0) / n
+
+
+def topk_share_from_rows(rows, value_field, k):
+    """DESCRIPTIVE concentration recompute core: the share of `value_field`'s column total
+    held by the top `k` rows — sort the clean values DESCENDING, return sum(top k) / sum(all).
+
+    DETERMINISM CONTRACT (the integrity gate recomputes THIS exact way): values are pulled
+    with the module's drop-missing coercion (missing/non-numeric rows skipped), then sorted
+    descending in full float precision; if k >= n the share is exactly 1.0.
+
+    Returns None when n < 1, k < 1, Σ <= 0, or ANY present value is negative."""
+    if k < 1:
+        return None
+    values, ok = _clean_nonneg_values(rows, value_field)
+    if not ok:
+        return None  # a negative value — share undefined
+    n = len(values)
+    if n < 1:
+        return None
+    total = sum(values)
+    if total <= 0:
+        return None
+    if k >= n:
+        return 1.0
+    values.sort(reverse=True)  # descending: top first
+    return sum(values[:k]) / total
+
+
+# ---------------------------------------------------------------------------
 # Deterministic clustering / typology (the "N distinct profiles" primitive).
 # ---------------------------------------------------------------------------
 

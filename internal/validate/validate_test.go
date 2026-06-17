@@ -617,6 +617,60 @@ func TestDecompositionRequiresFields(t *testing.T) {
 	}
 }
 
+// concentrationBadge returns a minimal well-formed concentration/inequality badge.
+func concentrationBadge() map[string]any {
+	return map[string]any{
+		"relationship":      "concentration",
+		"source_dataset_id": "a",
+		"n":                 100,
+		"concentration": map[string]any{
+			"value_column": "y",
+			"gini":         0.42,
+			"n":            100,
+			"top_k":        5,
+			"top_k_share":  0.31,
+		},
+	}
+}
+
+// TestConcentrationBadgeValidates: the additive concentration badge + enum value validate.
+func TestConcentrationBadgeValidates(t *testing.T) {
+	m := baseStory()
+	visuals := m["visuals"].([]any)
+	visuals[0].(map[string]any)["stats"] = concentrationBadge()
+	m["visuals"] = visuals
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected concentration badge to validate, got: %v", err)
+	}
+}
+
+// TestConcentrationRejectsUnknownProperty: additionalProperties:false still bites — adding
+// `concentration` did not loosen the badge.
+func TestConcentrationRejectsUnknownProperty(t *testing.T) {
+	m := baseStory()
+	badge := concentrationBadge()
+	badge["concentration"].(map[string]any)["bogus"] = true
+	visuals := m["visuals"].([]any)
+	visuals[0].(map[string]any)["stats"] = badge
+	m["visuals"] = visuals
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected an unknown concentration property to be rejected, got nil")
+	}
+}
+
+// TestConcentrationRequiresFields: a concentration missing a required field is rejected.
+func TestConcentrationRequiresFields(t *testing.T) {
+	m := baseStory()
+	badge := concentrationBadge()
+	delete(badge["concentration"].(map[string]any), "gini")
+	visuals := m["visuals"].([]any)
+	visuals[0].(map[string]any)["stats"] = badge
+	m["visuals"] = visuals
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected a concentration missing gini to be rejected, got nil")
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 ||
 		func() bool {

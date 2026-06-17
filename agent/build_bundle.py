@@ -87,6 +87,8 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     segment_series_from_rows,
     decompose_association,
     decompose_association_from_rows,
+    gini_from_rows,
+    topk_share_from_rows,
     _ols_multi,
     _is_right_skewed,
     multi_join,
@@ -310,6 +312,7 @@ class BundleBuilder:
         self._last_change_point = None  # metadata from the most recent add_change_point call
         self._last_within = None  # metadata from the most recent add_within_regression call
         self._last_decomposition = None  # metadata from the most recent add_decomposition call
+        self._last_concentration = None  # metadata from the most recent add_concentration call
 
     # --- story-level setters (chainable) ---
 
@@ -1998,6 +2001,131 @@ class BundleBuilder:
             x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
             callout=callout, annotations=annotations,
         )
+
+    def add_concentration(self, dataset_id, value, top_k=None, caption=None, category=None,
+                          visual_id=None, callout=None, annotations=None,
+                          x_title=None, y_title=None, tooltip=None):
+        """Ship a CERTIFIED descriptive concentration/inequality summary over one column of an
+        ALREADY-IN-BUNDLE dataset: the Gini coefficient of `value` and (optionally) the share
+        of its total held by the top `top_k` rows.
+
+        Concentration reads an existing non-negative numeric column — there is NO catalog
+        auto-add and NO new derived dataset; the badge's source_dataset_id IS `dataset_id`, so
+        the integrity gate recomputes gini / top_k_share straight from that dataset's shipped
+        rows via catalog.derive.gini_from_rows / topk_share_from_rows (drop-missing discipline).
+
+        `value` is the numeric column to measure; `category` is the label column for the
+        default ranked bar's x axis (default: the first declared string column, falling back to
+        a synthesized row-index). `top_k`, when given, adds the top-k share to the badge and the
+        caption. Raises ValueError if `value` is not a declared column, if fewer than 2 values
+        are clean, or if the column is degenerate (all-zero/negative -> gini undefined).
+        Returns the visual id."""
+        ds = self._dataset(dataset_id)
+        declared = {c["name"] for c in ds["columns"]}
+        if value not in declared:
+            raise ValueError(
+                f"column {value!r} is not declared on dataset {dataset_id!r} "
+                f"(have {sorted(declared)}).")
+
+        # Clean non-negative values via the SAME cores the gate recomputes with. n is the
+        # drop-missing clean count, so it matches the gate by construction.
+        gini = gini_from_rows(ds["rows"], value)
+        if gini is None:
+            # Distinguish "too few / negative" from a generic degeneracy for a clear message.
+            clean = [self._coerce_number(r.get(value)) for r in ds["rows"]]
+            clean = [c for c in clean if c is not None]
+            if any(c < 0 for c in clean):
+                raise ValueError(
+                    f"column {value!r} on dataset {dataset_id!r} has negative value(s); the "
+                    "Gini coefficient is undefined for negative quantities.")
+            if len(clean) < 2:
+                raise ValueError(
+                    f"column {value!r} on dataset {dataset_id!r} has fewer than 2 clean "
+                    f"numeric values ({len(clean)}); concentration needs at least 2.")
+            raise ValueError(
+                f"column {value!r} on dataset {dataset_id!r} is degenerate (sum <= 0); the "
+                "Gini coefficient is undefined.")
+
+        # n = the clean (drop-missing) count, identical to the gate's recompute n.
+        n = sum(1 for r in ds["rows"] if self._coerce_number(r.get(value)) is not None)
+
+        conc = {
+            "value_column": value,
+            "gini": _round_or_none(gini, 6),
+            "n": n,
+        }
+        share = None
+        if top_k is not None:
+            share = topk_share_from_rows(ds["rows"], value, top_k)
+            if share is None:
+                raise ValueError(
+                    f"top_k={top_k!r} share could not be computed on column {value!r} of "
+                    f"dataset {dataset_id!r} (k < 1 or degenerate column).")
+            conc["top_k"] = int(top_k)
+            conc["top_k_share"] = _round_or_none(share, 6)
+
+        badge = {
+            "relationship": "concentration",
+            "source_dataset_id": dataset_id,
+            "n": n,
+            "concentration": conc,
+        }
+
+        # --- Default visual: a ranked DESCENDING bar of `value` by a category label. ---
+        if category is None:
+            category = next(
+                (c["name"] for c in ds["columns"] if c.get("type") == "string"), None)
+        if category is not None and category not in declared:
+            raise ValueError(
+                f"category column {category!r} is not declared on dataset {dataset_id!r}.")
+
+        if category is not None:
+            x_field = category
+            x_enc = {"field": x_field, "type": "nominal", "sort": "-y",
+                     "title": x_title or x_field.replace("_", " ")}
+        else:
+            # No string column — synthesize a stable row-index label so the bar still ranks.
+            x_field = "rank_index"
+            x_enc = {"field": x_field, "type": "nominal", "sort": "-y",
+                     "title": x_title or "rank"}
+
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "mark": {"type": "bar"},
+            "encoding": {
+                "x": x_enc,
+                "y": {"field": value, "type": "quantitative",
+                      "title": y_title or value.replace("_", " ")},
+            },
+        }
+        if x_field == "rank_index":
+            # Materialize the index field on a per-visual transform so the spec is self-contained.
+            spec["transform"] = [{"window": [{"op": "row_number", "as": "rank_index"}],
+                                  "sort": [{"field": value, "order": "descending"}]}]
+        if tooltip is not None:
+            spec["encoding"]["tooltip"] = tooltip
+
+        if caption is None:
+            caption = (
+                f"{value.replace('_', ' ').capitalize()} is distributed with a Gini "
+                f"coefficient of {gini:.2f}")
+            if top_k is not None:
+                caption += (
+                    f"; the top {int(top_k)} = {share:.0%} of the total "
+                    f"{value.replace('_', ' ')}")
+            caption += "."
+
+        vid = self.add_visual(
+            dataset_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=badge,
+        )
+        self._last_concentration = {
+            "visual_id": vid, "source_dataset_id": dataset_id,
+            "value_column": value, "gini": gini, "n": n,
+            "top_k": (int(top_k) if top_k is not None else None),
+            "top_k_share": share,
+        }
+        return vid
 
     def add_typology(self, feature_ids, k=None, year=None, on=None, caption=None,
                      visual_id=None, callout=None, annotations=None, ds_id=None,

@@ -55,6 +55,12 @@ PEARSON_TOLERANCE = 0.02
 # real difference means a fabricated/edited number, not floating-point drift.
 MODEL_TOLERANCE = 0.02
 
+# Check 1d (concentration badge): recomputed gini / top_k_share may differ from the claimed
+# value by at most this. gini and the share are unitless quantities in [0, 1], and the builder
+# rounds them to 6 decimals, so a clean recompute matches FAR tighter than this — a genuine
+# edit to the shipped column moves either number by much more.
+CONCENTRATION_TOLERANCE = 0.01
+
 # Check 3: causation lint. A correlation is a fact; an explanation is prose.
 # These phrases, matched case-insensitively on word boundaries, are BANNED in
 # dek / finding / visual captions. FATAL by default (preserves the site's
@@ -222,6 +228,22 @@ except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _derive_is_right_skewed = None
     _STRUCTURE_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
+# Same discipline for the concentration cores. gini_from_rows / topk_share_from_rows recompute
+# a concentration badge's Gini and top-k share from the shipped value column. We IMPORT and
+# call these (never reimplement the formula) so the shipped numbers match by construction; if
+# the import fails a concentration badge is treated as unverifiable (a stat-linkage failure),
+# exactly like the model core.
+try:
+    from catalog.derive import (
+        gini_from_rows as _gini_from_rows,
+        topk_share_from_rows as _topk_share_from_rows,
+    )
+    _CONCENTRATION_CORE_SOURCE = "catalog.derive (gini_from_rows + topk_share_from_rows)"
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _gini_from_rows = None
+    _topk_share_from_rows = None
+    _CONCENTRATION_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
+
 
 def _pearson(xs, ys):
     """Pearson r over paired samples. Returns None if n<3 or a side is constant.
@@ -375,6 +397,13 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     if (isinstance(stats.get("decomposition"), dict)
             or stats.get("relationship") == "decomposition"):
         _verify_decomposition(bundle, stats, where, findings)
+
+    # --- Check 1d: concentration badge — recompute & certify the descriptive inequality
+    # summary. Fires when a concentration object is present OR relationship=="concentration".
+    # The gate recomputes gini (and top_k_share when present) from the shipped value column.
+    if (isinstance(stats.get("concentration"), dict)
+            or stats.get("relationship") == "concentration"):
+        _verify_concentration(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
     if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
@@ -1289,6 +1318,172 @@ def _verify_decomposition(bundle, stats, where, findings):
             where,
         ))
     # else (all within tolerance, non-degenerate, not collinear): verified clean — silence.
+
+
+def _verify_concentration(bundle, stats, where, findings):
+    """Recompute & certify a DESCRIPTIVE concentration/inequality badge from the shipped rows.
+    Resolves source_dataset_id, confirms the value_column is a declared column, rebuilds the
+    clean numeric values (drop-missing discipline), enforces n-consistency, and recomputes —
+    via the shared cores catalog.derive.gini_from_rows / topk_share_from_rows — the Gini and
+    (when top_k is present) the top-k share. A real mismatch (> CONCENTRATION_TOLERANCE) is
+    fatal stat-verification; a structural problem (bad shape, missing column, core returns
+    None) is fatal stat-linkage. Reuses the SAME cores that produced the badge, so a clean
+    badge matches by construction. Descriptive throughout — it certifies how unevenly a column
+    is distributed, never a claim about why."""
+    conc = stats.get("concentration")
+    if not isinstance(conc, dict):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.relationship=='concentration' but stats.concentration is missing/invalid. "
+            "A concentration badge must carry a 'concentration' object (value_column + gini + "
+            "n, optionally top_k + top_k_share) so the gate can recompute it from the shipped "
+            "rows.",
+            where,
+        ))
+        return
+    if _gini_from_rows is None or _topk_share_from_rows is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.concentration is present but the shared concentration cores "
+            "(catalog.derive.gini_from_rows / topk_share_from_rows) could not be imported, so "
+            "it cannot be recomputed and certified.",
+            where,
+        ))
+        return
+
+    value_column = conc.get("value_column")
+    if not isinstance(value_column, str) or not value_column:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.concentration.value_column must be a non-empty column name.", where,
+        ))
+        return
+    claimed_gini = conc.get("gini")
+    if not isinstance(claimed_gini, (int, float)) or isinstance(claimed_gini, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.concentration.gini must be a number to verify the concentration.", where,
+        ))
+        return
+    claimed_n = conc.get("n")
+    if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.concentration.n must be an integer (the clean row count).", where,
+        ))
+        return
+    claimed_k = conc.get("top_k")
+    claimed_share = conc.get("top_k_share")
+    has_topk = claimed_k is not None or claimed_share is not None
+    if has_topk:
+        if not isinstance(claimed_k, int) or isinstance(claimed_k, bool):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                "stats.concentration.top_k must be an integer when a top-k share is claimed.",
+                where,
+            ))
+            return
+        if not isinstance(claimed_share, (int, float)) or isinstance(claimed_share, bool):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                "stats.concentration.top_k_share must be a number when top_k is set.", where,
+            ))
+            return
+
+    src_id = stats.get("source_dataset_id")
+    if not isinstance(src_id, str) or not src_id:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.concentration is present but stats.source_dataset_id is missing/invalid. "
+            "A concentration badge must name the dataset whose shipped rows it was computed "
+            "from so the gate can recompute it.",
+            where,
+        ))
+        return
+    ds = _dataset_by_id(bundle, src_id)
+    if ds is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.source_dataset_id={src_id!r} does not resolve to any dataset id in this "
+            "story, so stats.concentration cannot be recomputed.",
+            where,
+        ))
+        return
+
+    declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    if value_column not in declared:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.concentration.value_column={value_column!r} is absent from the declared "
+            f"columns of dataset {src_id!r}. The concentration cannot be recomputed.",
+            where,
+        ))
+        return
+
+    # Build clean numeric values over value_column (drop-missing discipline — a row whose
+    # value is missing/non-numeric is dropped, so n is the clean count).
+    clean_values = []
+    for row in ds.get("rows", []):
+        if not isinstance(row, dict):
+            continue
+        v = _coerce_number(row.get(value_column))
+        if v is None:
+            continue
+        clean_values.append(v)
+
+    if int(claimed_n) != len(clean_values):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.concentration.n={int(claimed_n)} does not equal the {len(clean_values)} "
+            f"fully-numeric values in {src_id!r} for column {value_column!r}. Set n to the "
+            "recomputed clean count.",
+            where,
+        ))
+        return
+
+    rec_gini = _gini_from_rows(ds.get("rows", []), value_column)
+    if rec_gini is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.concentration could not be recomputed from dataset {src_id!r}: column "
+            f"{value_column!r} is degenerate (fewer than 2 clean values, a non-positive total, "
+            "or a negative value — the Gini coefficient is undefined).",
+            where,
+        ))
+        return
+
+    if abs(rec_gini - float(claimed_gini)) > CONCENTRATION_TOLERANCE:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.concentration.gini={float(claimed_gini):.4f} does NOT match the value "
+            f"recomputed from the shipped rows of {src_id!r}: actual gini={rec_gini:.4f} "
+            f"(|Δ|={abs(rec_gini - float(claimed_gini)):.4f} > tol {CONCENTRATION_TOLERANCE}). "
+            "A number you did not compute is prose.",
+            where,
+        ))
+
+    if has_topk:
+        rec_share = _topk_share_from_rows(ds.get("rows", []), value_column, int(claimed_k))
+        if rec_share is None:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.concentration.top_k_share could not be recomputed from {src_id!r}: "
+                f"top_k={int(claimed_k)} is invalid (k < 1) or column {value_column!r} is "
+                "degenerate.",
+                where,
+            ))
+            return
+        if abs(rec_share - float(claimed_share)) > CONCENTRATION_TOLERANCE:
+            findings.append(Finding(
+                "stat-verification", SEVERITY["stat-verification"],
+                f"stats.concentration.top_k_share={float(claimed_share):.4f} does NOT match the "
+                f"value recomputed from {src_id!r}: actual share={rec_share:.4f} "
+                f"(|Δ|={abs(rec_share - float(claimed_share)):.4f} > tol "
+                f"{CONCENTRATION_TOLERANCE}). The share is sum(top {int(claimed_k)}) / sum(all) "
+                "of the shipped value column.",
+                where,
+            ))
+    # else (gini and any top-k share within tolerance): verified clean — silence.
 
 
 def _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings):

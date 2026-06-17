@@ -107,6 +107,28 @@ describe('StatsBadge', () => {
     expect(screen.queryByText('Correlation')).not.toBeInTheDocument();
   });
 
+  it('renders a concentration badge with Gini, top-k share and a no-why line', () => {
+    const stats: VisualStats = {
+      relationship: 'concentration',
+      concentration: {
+        value_column: 'co2_emissions',
+        gini: 0.61,
+        n: 194,
+        top_k: 5,
+        top_k_share: 0.58,
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText('Concentration')).toBeInTheDocument();
+    expect(screen.getByText('0.61')).toBeInTheDocument(); // Gini
+    expect(screen.getByText('58%')).toBeInTheDocument(); // top-5 share
+    expect(screen.getByText('194')).toBeInTheDocument();
+    expect(screen.getByText(/not a claim about why/i)).toBeInTheDocument();
+    // It must not present itself as another badge.
+    expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
+    expect(screen.queryByText('Association decomposition')).not.toBeInTheDocument();
+  });
+
   it('renders a regression badge without crashing when predictors are missing fields', () => {
     const stats = {
       relationship: 'regression',

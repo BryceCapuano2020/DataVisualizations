@@ -278,8 +278,8 @@
       "properties": {
         "relationship": {
           "type": "string",
-          "enum": ["correlation", "regression", "decomposition"],
-          "description": "The kind of association reported. 'correlation' is a single bivariate Pearson r; 'regression' is a multi-predictor OLS reported in the 'model' badge (standardized betas / partial r / R^2); 'decomposition' is a DESCRIPTIVE variance-decomposition reported in the 'decomposition' badge — it splits an observed bivariate association into the part that remains after adjusting for an adjustor set and the share statistically accounted for by that set. ALL THREE are descriptive (curiosity, not causation): a decomposition reports how an association attenuates after adjustment, NOT that anything is mediated, transmitted, or causally channelled. The enum leaves room to grow without weakening the no-causation guardrail."
+          "enum": ["correlation", "regression", "decomposition", "concentration"],
+          "description": "The kind of association reported. 'correlation' is a single bivariate Pearson r; 'regression' is a multi-predictor OLS reported in the 'model' badge (standardized betas / partial r / R^2); 'decomposition' is a DESCRIPTIVE variance-decomposition reported in the 'decomposition' badge — it splits an observed bivariate association into the part that remains after adjusting for an adjustor set and the share statistically accounted for by that set; 'concentration' is a DESCRIPTIVE inequality summary reported in the 'concentration' badge — the Gini coefficient (and optional top-k share) of how unevenly one column is distributed across rows. ALL are descriptive (curiosity, not causation): a decomposition reports how an association attenuates after adjustment, NOT that anything is mediated, transmitted, or causally channelled, and a concentration reports how uneven a distribution is, NOT why. The enum leaves room to grow without weakening the no-causation guardrail."
         },
         "model": {
           "type": "object",
@@ -417,6 +417,41 @@
               "type": "integer",
               "minimum": 1,
               "description": "Number of observations the decomposition was computed on; must equal the recomputed row count."
+            }
+          }
+        },
+        "concentration": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value_column", "gini", "n"],
+          "description": "OPTIONAL (additive, backward-compatible). A DESCRIPTIVE concentration/inequality badge: the Gini coefficient of one non-negative numeric column (and, optionally, the share of that column's total held by its top k rows). STRICTLY DESCRIPTIVE — it summarizes how unevenly the column is distributed across rows, NOT why, and asserts nothing about cause. When present (or relationship=='concentration') the integrity gate resolves source_dataset_id and recomputes, from the shipped value column via catalog.derive.gini_from_rows / topk_share_from_rows (drop-missing discipline): the Gini and (when top_k is set) the top-k share. It FAILS on a mismatch (> tolerance), on a degenerate column (fewer than 2 clean values, a non-positive total, or any negative value — the Gini is undefined), or on an n that does not equal the clean row count.",
+          "properties": {
+            "value_column": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Column name in source_dataset_id holding the non-negative numeric values whose distribution is summarized."
+            },
+            "gini": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "Gini coefficient in [0, 1] of value_column across the shipped rows (0 = perfectly even, higher = more concentrated). The gate recomputes it."
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 2,
+              "description": "Number of clean (drop-missing) values the concentration was computed on; must equal the recomputed clean count."
+            },
+            "top_k": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "OPTIONAL. The k of the top-k share: how many of the highest rows the top_k_share covers."
+            },
+            "top_k_share": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1,
+              "description": "OPTIONAL. The share of value_column's total held by the top top_k rows (sum of the top k / sum of all). Present iff top_k is. The gate recomputes it."
             }
           }
         },

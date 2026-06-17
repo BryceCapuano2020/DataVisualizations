@@ -1,5 +1,5 @@
 import React from 'react';
-import type { VisualStats, RegressionModel, Decomposition } from '../types/story';
+import type { VisualStats, RegressionModel, Decomposition, Concentration } from '../types/story';
 
 interface StatsBadgeProps {
   stats: VisualStats;
@@ -192,13 +192,62 @@ const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }
 };
 
 /**
+ * DESCRIPTIVE concentration/inequality badge. Shows the Gini coefficient of one
+ * column and, when present, the share of the column total held by its top k rows.
+ * STRICTLY DESCRIPTIVE: a description of how unevenly the column is distributed —
+ * never a claim about why. The honesty line says so plainly.
+ */
+const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> = ({
+  conc,
+}) => {
+  const n = conc.n;
+  const hasTopK = typeof conc.top_k === 'number' && typeof conc.top_k_share === 'number';
+  return (
+    <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
+          <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
+          Concentration
+        </span>
+        <span className="font-serif text-[15px] text-ink">
+          Gini&nbsp;=&nbsp;
+          <span className="font-semibold tabular-nums">{conc.gini.toFixed(2)}</span>
+        </span>
+        {hasTopK && (
+          <span className="font-serif text-[15px] text-ink">
+            top&nbsp;{conc.top_k}&nbsp;=&nbsp;
+            <span className="font-semibold tabular-nums">
+              {Math.round((conc.top_k_share as number) * 100)}%
+            </span>
+          </span>
+        )}
+        {typeof n === 'number' && (
+          <span className="font-serif text-[15px] text-ink-light">
+            n&nbsp;=&nbsp;<span className="tabular-nums">{n}</span>
+          </span>
+        )}
+      </div>
+      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
+        A description of how unevenly {conc.value_column} is distributed — not a claim about
+        why.
+      </p>
+    </div>
+  );
+};
+
+/**
  * "Curiosity, not causation" — a deliberate editorial badge for a relationship
  * chart. A `correlation` surfaces Pearson r, n, optional 95% CI, and a
  * robustness note; a `regression` surfaces a multivariate model badge; a
- * `decomposition` surfaces a descriptive association-decomposition. All carry an
- * honest reminder that this is an association, not a cause.
+ * `decomposition` surfaces a descriptive association-decomposition; a
+ * `concentration` surfaces a descriptive inequality summary. All carry an honest
+ * reminder that this is an association, not a cause.
  */
 export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
+  if (stats.relationship === 'concentration' || stats.concentration) {
+    if (!stats.concentration) return null;
+    return <ConcentrationBadge stats={stats} conc={stats.concentration} />;
+  }
   if (stats.relationship === 'decomposition' || stats.decomposition) {
     if (!stats.decomposition) return null;
     return <DecompositionBadge stats={stats} decomp={stats.decomposition} />;

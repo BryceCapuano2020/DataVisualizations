@@ -116,19 +116,40 @@ export interface Decomposition {
 }
 
 /**
+ * A DESCRIPTIVE concentration/inequality summary — the Gini coefficient (and optional
+ * top-k share) of how unevenly one column is distributed across rows. Mirrors
+ * catalog/derive.py::gini_from_rows / topk_share_from_rows and what the integrity gate
+ * recomputes. STRICTLY DESCRIPTIVE: it reports how uneven a distribution is, never why.
+ */
+export interface Concentration {
+  /** Column whose distribution is summarized. */
+  value_column: string;
+  /** Gini coefficient in [0, 1] (0 = perfectly even, higher = more concentrated). */
+  gini: number;
+  /** Number of clean (drop-missing) values the concentration was computed on. */
+  n: number;
+  /** OPTIONAL. The k of the top-k share. */
+  top_k?: number;
+  /** OPTIONAL. Share of the column total held by the top `top_k` rows. */
+  top_k_share?: number;
+}
+
+/**
  * Honest "curiosity, not causation" statistics for a relationship chart. Part of
  * the editorial voice — surfaced as a deliberate badge near the caption. A
  * `correlation` carries a single bivariate `pearson_r`; a `regression` carries a
- * multi-predictor `model`; a `decomposition` carries a `decomposition` badge. All
- * are descriptive, never causal.
+ * multi-predictor `model`; a `decomposition` carries a `decomposition` badge; a
+ * `concentration` carries a `concentration` badge. All are descriptive, never causal.
  */
 export interface VisualStats {
-  relationship: 'correlation' | 'regression' | 'decomposition';
+  relationship: 'correlation' | 'regression' | 'decomposition' | 'concentration';
   pearson_r?: number;
   /** Multivariate OLS fit, present for `relationship === 'regression'`. */
   model?: RegressionModel;
   /** Association-decomposition, present for `relationship === 'decomposition'`. */
   decomposition?: Decomposition;
+  /** Concentration/inequality summary, present for `relationship === 'concentration'`. */
+  concentration?: Concentration;
   n?: number;
   ci_low?: number;
   ci_high?: number;
