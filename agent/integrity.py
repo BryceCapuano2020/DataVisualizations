@@ -196,12 +196,14 @@ try:
     from catalog.derive import regress_from_rows as _regress_from_rows
     from catalog.derive import within_regress_from_rows as _within_regress_from_rows
     from catalog.derive import decompose_association_from_rows as _decompose_from_rows
+    from catalog.derive import eta_squared_from_rows as _eta_squared_from_rows
     _MODEL_CORE_SOURCE = ("catalog.derive.regress_from_rows (+ within_regress_from_rows "
-                          "+ decompose_association_from_rows)")
+                          "+ decompose_association_from_rows + eta_squared_from_rows)")
 except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _regress_from_rows = None
     _within_regress_from_rows = None
     _decompose_from_rows = None
+    _eta_squared_from_rows = None
     _MODEL_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
 # Same discipline for the two structure-first cores. residuals_from_rows recomputes the
@@ -404,6 +406,14 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     if (isinstance(stats.get("concentration"), dict)
             or stats.get("relationship") == "concentration"):
         _verify_concentration(bundle, stats, where, findings)
+
+    # --- Check 1e: categorical-decomposition badge — recompute & certify the descriptive
+    # between-group variance decomposition (eta^2). Fires when a categorical_decomposition
+    # object is present OR relationship=="categorical_decomposition". The gate recomputes eta^2
+    # (the share of the outcome's variance accounted for by the grouping) from the shipped rows.
+    if (isinstance(stats.get("categorical_decomposition"), dict)
+            or stats.get("relationship") == "categorical_decomposition"):
+        _verify_categorical_decomposition(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
     if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
@@ -1484,6 +1494,201 @@ def _verify_concentration(bundle, stats, where, findings):
                 where,
             ))
     # else (gini and any top-k share within tolerance): verified clean — silence.
+
+
+def _verify_categorical_decomposition(bundle, stats, where, findings):
+    """Recompute & certify a DESCRIPTIVE between-group variance decomposition (eta^2) badge from
+    the shipped rows. Resolves source_dataset_id, confirms the outcome + group columns are
+    declared, rebuilds the clean rows (outcome coerced to a number; group kept RAW, present and
+    non-blank — the drop-missing discipline eta_squared_from_rows uses), enforces n-consistency,
+    and recomputes — via the shared core catalog.derive.eta_squared_from_rows — eta_squared and
+    the group count k. A real mismatch (> MODEL_TOLERANCE on the unitless eta^2) is fatal
+    stat-verification; a structural problem (bad shape, missing column, degenerate decomposition)
+    is fatal stat-linkage. Reuses the SAME core that produced the badge, so a clean badge matches
+    by construction.
+
+    NOTE there is deliberately NO 'degenerate' guard on a SMALL eta^2: unlike a near-zero
+    correlation-decomposition (nothing to decompose), a small share of variance accounted for is
+    itself an honest descriptive finding ('the grouping accounts for only 6% of the spread'). The
+    only structural failure is a decomposition that cannot be formed at all (< 2 groups, a
+    constant outcome, or < 2 rows — the core returns None). Descriptive throughout — it certifies
+    a variance-accounted-for fact, never that the grouping causes the outcome."""
+    cd = stats.get("categorical_decomposition")
+    if not isinstance(cd, dict):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.relationship=='categorical_decomposition' but "
+            "stats.categorical_decomposition is missing/invalid. A categorical-decomposition "
+            "badge must carry a 'categorical_decomposition' object (outcome + group + "
+            "eta_squared + k + n) so the gate can recompute it from the shipped rows.",
+            where,
+        ))
+        return
+    if _eta_squared_from_rows is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.categorical_decomposition is present but the shared core "
+            "(catalog.derive.eta_squared_from_rows) could not be imported, so it cannot be "
+            "recomputed and certified.",
+            where,
+        ))
+        return
+
+    outcome = cd.get("outcome")
+    group = cd.get("group")
+    if not isinstance(outcome, str) or not outcome:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.categorical_decomposition.outcome must be a non-empty column name.", where,
+        ))
+        return
+    if not isinstance(group, str) or not group:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.categorical_decomposition.group must be a non-empty column name (the "
+            "categorical grouping column).",
+            where,
+        ))
+        return
+    if outcome == group:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.categorical_decomposition names the same column as both outcome and group; "
+            "they must be distinct columns.",
+            where,
+        ))
+        return
+
+    claimed_eta = cd.get("eta_squared")
+    if not isinstance(claimed_eta, (int, float)) or isinstance(claimed_eta, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.categorical_decomposition.eta_squared must be a number to verify the "
+            "decomposition.",
+            where,
+        ))
+        return
+    claimed_k = cd.get("k")
+    if not isinstance(claimed_k, int) or isinstance(claimed_k, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.categorical_decomposition.k must be an integer (the number of groups).",
+            where,
+        ))
+        return
+    claimed_n = cd.get("n")
+    if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.categorical_decomposition.n must be an integer (the clean row count).", where,
+        ))
+        return
+
+    src_id = stats.get("source_dataset_id")
+    if not isinstance(src_id, str) or not src_id:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.categorical_decomposition is present but stats.source_dataset_id is "
+            "missing/invalid. A categorical-decomposition badge must name the dataset whose "
+            "shipped rows it was computed from so the gate can recompute it.",
+            where,
+        ))
+        return
+    ds = _dataset_by_id(bundle, src_id)
+    if ds is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.source_dataset_id={src_id!r} does not resolve to any dataset id in this "
+            "story, so stats.categorical_decomposition cannot be recomputed.",
+            where,
+        ))
+        return
+
+    declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    missing = [c for c in (outcome, group) if c not in declared]
+    if missing:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.categorical_decomposition names column(s) {missing!r} absent from the "
+            f"declared columns of dataset {src_id!r}. The decomposition cannot be recomputed.",
+            where,
+        ))
+        return
+
+    # Build clean rows the SAME way eta_squared_from_rows does: outcome must coerce to a number;
+    # the group must be present and non-blank, kept RAW (categorical — never float-coerced).
+    clean_rows = []
+    bad = 0
+    for row in ds.get("rows", []):
+        if not isinstance(row, dict):
+            continue
+        y = _coerce_number(row.get(outcome))
+        g = row.get(group)
+        if y is None or g is None or (isinstance(g, str) and not g.strip()):
+            bad += 1
+            continue
+        clean_rows.append({outcome: y, group: g})
+
+    if len(clean_rows) < 2:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.categorical_decomposition cannot be recomputed: dataset {src_id!r} yields "
+            f"only {len(clean_rows)} clean row(s) over columns {[outcome, group]!r} (need >= 2; "
+            f"{bad} row(s) dropped for a missing/non-numeric outcome or a missing group).",
+            where,
+        ))
+        return
+
+    if int(claimed_n) != len(clean_rows):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.categorical_decomposition.n={int(claimed_n)} does not equal the "
+            f"{len(clean_rows)} clean rows in {src_id!r} over columns {[outcome, group]!r}. Set "
+            "n to the recomputed clean count.",
+            where,
+        ))
+        return
+
+    try:
+        rec = _eta_squared_from_rows(clean_rows, outcome, group)
+    except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.categorical_decomposition could not be recomputed from dataset {src_id!r}: "
+            f"the shared core raised {type(e).__name__}: {e}.",
+            where,
+        ))
+        return
+    if not isinstance(rec, dict) or rec.get("eta_squared") is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.categorical_decomposition could not be recomputed from dataset {src_id!r}: "
+            "the decomposition is degenerate — fewer than 2 distinct groups, a constant outcome "
+            "(no variance to apportion), or fewer than 2 rows.",
+            where,
+        ))
+        return
+
+    if int(claimed_k) != rec["k"]:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.categorical_decomposition.k={int(claimed_k)} does NOT match the "
+            f"{rec['k']} distinct group(s) recomputed from column {group!r} of the shipped rows "
+            f"of {src_id!r}. Set k to the recomputed group count.",
+            where,
+        ))
+
+    if abs(rec["eta_squared"] - float(claimed_eta)) > MODEL_TOLERANCE:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.categorical_decomposition.eta_squared={float(claimed_eta):.4f} does NOT match "
+            f"the value recomputed from the shipped rows of {src_id!r}: actual "
+            f"eta^2={rec['eta_squared']:.4f} (|Δ|={abs(rec['eta_squared'] - float(claimed_eta)):.4f}"
+            f" > tol {MODEL_TOLERANCE}). eta^2 is between-group SS / total SS of the shipped "
+            "outcome grouped by the shipped group column — a number you did not compute is prose.",
+            where,
+        ))
+    # else (eta^2 and k within tolerance): verified clean — silence == pass.
 
 
 def _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings):
