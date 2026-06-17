@@ -223,6 +223,14 @@ export interface Story {
   visuals: Visual[];
   /** Optional: the genre-permissive bundle contract allows bundles with no articles. */
   articles?: Article[];
+  /**
+   * Genre of the producing agent, used to pick a frontend renderer. ABSENT means
+   * 'journalist' (the original, default genre) — existing data without this field
+   * stays valid and renders via the journalist renderer.
+   */
+  agent_type?: string;
+  /** Optional genre-specific payload carried by non-journalist agents. */
+  payload?: Record<string, unknown>;
 }
 
 // Summary shape returned by GET /api/stories (list)

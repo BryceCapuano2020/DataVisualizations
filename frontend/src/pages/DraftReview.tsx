@@ -2,11 +2,8 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { useParams, Link, useNavigate } from 'react-router-dom';
 import { getDraft, publishStory, rejectStory } from '../api/client';
 import type { Story } from '../types/story';
-import { StoryHeader } from '../components/StoryHeader';
-import { VisualBlock } from '../components/VisualBlock';
 import { SourceList } from '../components/SourceList';
-import { RelatedArticles } from '../components/RelatedArticles';
-import { FindingReveal } from '../components/FindingReveal';
+import { getRenderer } from '../renderers/registry';
 
 const TOKEN_KEY = 'dataviz_admin_token';
 
@@ -113,9 +110,9 @@ export const DraftReview: React.FC = () => {
     );
   }
 
-  const datasetMap = Object.fromEntries(story.datasets.map(d => [d.id, d]));
   const busy = actionState === 'publishing' || actionState === 'rejecting';
   const done = actionState === 'done';
+  const renderer = getRenderer(story.agent_type);
 
   // Shared action buttons for both the top and bottom bars. Rejecting is a
   // two-step confirm so a single misclick can't delete a draft.
@@ -184,25 +181,21 @@ export const DraftReview: React.FC = () => {
         </div>
       </div>
 
-      {/* Full story rendering — identical to StoryPage */}
+      {/* Full story rendering — identical to StoryPage, via the genre registry.
+          The source list slot adds the prominent review chrome — the whole
+          point of review — without changing the rest of the body. */}
       <article>
-        <StoryHeader story={story} />
-        <FindingReveal finding={story.finding} expectation={story.expectation} />
-        {story.visuals.map(visual => {
-          const dataset = datasetMap[visual.dataset_id];
-          if (!dataset) return null;
-          return <VisualBlock key={visual.id} visual={visual} dataset={dataset} />;
+        {React.createElement(renderer, {
+          story,
+          renderSourceList: datasets => (
+            <div className="mb-2 mt-14">
+              <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-300/90">
+                Review sourcing carefully before publishing
+              </p>
+              <SourceList datasets={datasets} />
+            </div>
+          ),
         })}
-
-        {/* Source list is rendered prominently — the whole point of review */}
-        <div className="mb-2 mt-14">
-          <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-300/90">
-            Review sourcing carefully before publishing
-          </p>
-          <SourceList datasets={story.datasets} />
-        </div>
-
-        <RelatedArticles articles={story.articles} />
       </article>
 
       {/* Secondary action bar at the bottom for long stories */}

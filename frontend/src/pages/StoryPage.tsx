@@ -2,11 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { getStory } from '../api/client';
 import type { Story } from '../types/story';
-import { StoryHeader } from '../components/StoryHeader';
-import { VisualBlock } from '../components/VisualBlock';
-import { SourceList } from '../components/SourceList';
-import { RelatedArticles } from '../components/RelatedArticles';
-import { FindingReveal } from '../components/FindingReveal';
+import { getRenderer } from '../renderers/registry';
 import exampleStory from '../data/example-story.json';
 
 /** Residual columns that mark a "defiers" (residuals-as-subject) dataset. */
@@ -70,8 +66,8 @@ export const StoryPage: React.FC = () => {
     );
   }
 
-  const datasetMap = Object.fromEntries(story.datasets.map(d => [d.id, d]));
   const structureFirst = isStructureFirstStory(story);
+  const renderer = getRenderer(story.agent_type);
 
   return (
     <article className="mx-auto max-w-3xl px-4 py-12 sm:px-6 sm:py-16">
@@ -86,19 +82,10 @@ export const StoryPage: React.FC = () => {
           Dev mode — rendering bundled example story (API not reachable).
         </div>
       )}
-      <StoryHeader story={story} />
-      <FindingReveal
-        finding={story.finding}
-        expectation={story.expectation}
-        variant={structureFirst ? 'structure' : 'flip'}
-      />
-      {story.visuals.map(visual => {
-        const dataset = datasetMap[visual.dataset_id];
-        if (!dataset) return null;
-        return <VisualBlock key={visual.id} visual={visual} dataset={dataset} />;
+      {React.createElement(renderer, {
+        story,
+        findingVariant: structureFirst ? 'structure' : 'flip',
       })}
-      <SourceList datasets={story.datasets} />
-      <RelatedArticles articles={story.articles} />
       <div className="mt-14 border-t border-surface-border pt-6">
         <Link
           to="/"
