@@ -98,6 +98,57 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
 )
 
 # ---------------------------------------------------------------------------
+# Field-name humanizer — used for axis title fallbacks throughout the builder.
+# ---------------------------------------------------------------------------
+
+# A small, conservative acronym map.  Keys are lowercase words; values are the
+# display forms.  Do NOT add anything you're not certain about — a wrong entry
+# is worse than falling back to the generic "capitalize first word" heuristic.
+_FIELD_ACRONYMS = {
+    "gdp": "GDP",
+    "lprs": "LPRs",
+    "us": "US",
+    "uk": "UK",
+    "eu": "EU",
+    "un": "UN",
+    "co2": "CO₂",
+    "ghg": "GHG",
+}
+
+
+def _humanize_field(name: str) -> str:
+    """Convert a snake_case column name to a short, readable axis title.
+
+    Strategy:
+      1. Split on underscores.
+      2. Upcase tokens that appear in _FIELD_ACRONYMS.
+      3. Capitalize the first non-acronym token that starts the label.
+      4. Join with spaces.
+
+    Examples:
+      country          → "Country"
+      total            → "Total"
+      gdp_per_capita   → "GDP per capita"
+      life_expectancy  → "Life expectancy"
+      lprs             → "LPRs"
+    """
+    tokens = name.split("_")
+    result = []
+    first_plain = True
+    for tok in tokens:
+        lower = tok.lower()
+        if lower in _FIELD_ACRONYMS:
+            result.append(_FIELD_ACRONYMS[lower])
+            first_plain = False  # acronym "consumed" the first position
+        elif first_plain:
+            result.append(tok.capitalize())
+            first_plain = False
+        else:
+            result.append(lower)
+    return " ".join(result)
+
+
+# ---------------------------------------------------------------------------
 # Catalog locations (the single source of verbatim rows + provenance).
 # ---------------------------------------------------------------------------
 
@@ -796,9 +847,9 @@ class BundleBuilder:
 
         encoding = {
             "x": {"field": x, "type": "quantitative",
-                  "title": x_title or x},
+                  "title": x_title or _humanize_field(x)},
             "y": {"field": y, "type": "quantitative",
-                  "title": y_title or y},
+                  "title": y_title or _humanize_field(y)},
         }
         # Optional axis-scale overrides (e.g. a log axis) — display only; stats stay raw.
         x_scale_spec = self._normalize_scale(x_scale)
@@ -1640,9 +1691,9 @@ class BundleBuilder:
             "mark": {"type": "circle", "opacity": 0.5},
             "encoding": {
                 "x": {"field": f"{pred0}_within", "type": "quantitative",
-                      "title": x_title or f"{pred0.replace('_', ' ')} (within entity)"},
+                      "title": x_title or f"{_humanize_field(pred0)} (within entity)"},
                 "y": {"field": f"{outcome_field}_within", "type": "quantitative",
-                      "title": y_title or f"{outcome_field.replace('_', ' ')} (within entity)"},
+                      "title": y_title or f"{_humanize_field(outcome_field)} (within entity)"},
                 "tooltip": tooltip if tooltip is not None else tooltip_default,
             },
         }
@@ -1955,11 +2006,11 @@ class BundleBuilder:
             "mark": {"type": "circle", "opacity": 0.8, "size": 70},
             "encoding": {
                 "x": {"field": focal_field, "type": "quantitative",
-                      "title": x_title or focal_field.replace("_", " ")},
+                      "title": x_title or _humanize_field(focal_field)},
                 "y": {"field": outcome_field, "type": "quantitative",
-                      "title": y_title or outcome_field.replace("_", " ")},
+                      "title": y_title or _humanize_field(outcome_field)},
                 "color": {"field": adj_fields[0], "type": "quantitative",
-                          "title": adj_fields[0].replace("_", " ")},
+                          "title": _humanize_field(adj_fields[0])},
                 "tooltip": tooltip if tooltip is not None else [
                     {"field": "country", "type": "nominal"},
                     {"field": focal_field, "type": "quantitative"},
@@ -2119,7 +2170,7 @@ class BundleBuilder:
         if category is not None:
             x_field = category
             x_enc = {"field": x_field, "type": "nominal", "sort": "-y",
-                     "title": x_title or x_field.replace("_", " ")}
+                     "title": x_title or _humanize_field(x_field)}
         else:
             # No string column — synthesize a stable row-index label so the bar still ranks.
             x_field = "rank_index"
@@ -2132,7 +2183,7 @@ class BundleBuilder:
             "encoding": {
                 "x": x_enc,
                 "y": {"field": value, "type": "quantitative",
-                      "title": y_title or value.replace("_", " ")},
+                      "title": y_title or _humanize_field(value)},
             },
         }
         if x_field == "rank_index":
@@ -2374,9 +2425,9 @@ class BundleBuilder:
         # within-group spread the eta^2 quantifies. A single mark, so it renders without per-layer
         # data wiring; the group is the nominal x, the outcome the quantitative y.
         x_enc = {"field": group_field, "type": "nominal",
-                 "title": x_title or group_field.replace("_", " ")}
+                 "title": x_title or _humanize_field(group_field)}
         y_enc = {"field": outcome_field, "type": "quantitative",
-                 "title": y_title or outcome_field.replace("_", " ")}
+                 "title": y_title or _humanize_field(outcome_field)}
         spec = {
             "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
             "mark": {"type": "boxplot", "extent": 1.5},
@@ -2589,8 +2640,8 @@ class BundleBuilder:
             "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
             "mark": {"type": "circle", "opacity": 0.8, "size": 80},
             "encoding": {
-                "x": {"field": fx, "type": "quantitative", "title": x_title or fx.replace("_", " ")},
-                "y": {"field": fy, "type": "quantitative", "title": y_title or fy.replace("_", " ")},
+                "x": {"field": fx, "type": "quantitative", "title": x_title or _humanize_field(fx)},
+                "y": {"field": fy, "type": "quantitative", "title": y_title or _humanize_field(fy)},
                 "color": {"field": "cluster_label", "type": "nominal", "title": "profile"},
                 "tooltip": tooltip if tooltip is not None else [
                     {"field": "country", "type": "nominal"},
@@ -2991,9 +3042,9 @@ class BundleBuilder:
         layer1 = {
             "mark": {"type": "line", "color": "#cccccc", "opacity": 0.5, "point": False},
             "encoding": {
-                "x": {"field": "year", "type": "quantitative", "title": x_title or "year"},
+                "x": {"field": "year", "type": "quantitative", "title": x_title or "Year"},
                 "y": {"field": vcol, "type": "quantitative",
-                      "title": y_title or vcol.replace("_", " ")},
+                      "title": y_title or _humanize_field(vcol)},
             },
         }
         layer2 = {
@@ -3159,13 +3210,13 @@ class BundleBuilder:
                 stats["robustness"] = robustness
 
         encoding = {
-            "x": {"field": x, "type": "quantitative", "title": x_title or x},
-            "y": {"field": y, "type": "quantitative", "title": y_title or y},
-            "size": {"field": size, "type": "quantitative", "title": size_title or size},
+            "x": {"field": x, "type": "quantitative", "title": x_title or _humanize_field(x)},
+            "y": {"field": y, "type": "quantitative", "title": y_title or _humanize_field(y)},
+            "size": {"field": size, "type": "quantitative", "title": size_title or _humanize_field(size)},
         }
         if color is not None:
             encoding["color"] = {"field": color, "type": "quantitative",
-                                 "title": color_title or color}
+                                 "title": color_title or _humanize_field(color)}
         if tooltip is not None:
             encoding["tooltip"] = tooltip
         spec = {
@@ -3221,15 +3272,15 @@ class BundleBuilder:
                 stats["robustness"] = robustness
 
         inner_enc = {
-            "x": {"field": x, "type": "quantitative", "title": x_title or x},
-            "y": {"field": y, "type": "quantitative", "title": y_title or y},
+            "x": {"field": x, "type": "quantitative", "title": x_title or _humanize_field(x)},
+            "y": {"field": y, "type": "quantitative", "title": y_title or _humanize_field(y)},
         }
         if tooltip is not None:
             inner_enc["tooltip"] = tooltip
         inner_mark = ({"type": "line", "interpolate": "monotone", "strokeWidth": 2}
                       if mark == "line"
                       else {"type": mark, "opacity": 0.7, "size": 45})
-        facet_def = {"field": facet, "type": "nominal", "title": facet.replace("_", " ")}
+        facet_def = {"field": facet, "type": "nominal", "title": _humanize_field(facet)}
         if columns_per_row is not None:
             facet_def["columns"] = int(columns_per_row)
         spec = {

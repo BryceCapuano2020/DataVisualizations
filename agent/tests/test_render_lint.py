@@ -415,12 +415,85 @@ class TestCleanChart(unittest.TestCase):
             "caption": "Life expectancy against GDP per capita across ten countries.",
             "annotations": [{"type": "point", "x": 5000, "y": 65, "text": "midpoint"}],
             "vega_lite": {"mark": "point",
-                          "encoding": {"x": {"field": "gdp", "type": "quantitative"},
-                                       "y": {"field": "life", "type": "quantitative"},
-                                       "color": {"field": "region", "type": "nominal"}}},
+                          "encoding": {
+                              "x": {"field": "gdp", "type": "quantitative",
+                                    "title": "GDP per capita (int-$)"},
+                              "y": {"field": "life", "type": "quantitative",
+                                    "title": "Life expectancy (years)"},
+                              "color": {"field": "region", "type": "nominal"},
+                          }},
         }
         findings = render_lint.run_render_checks(_bundle([ds], [vis]))
         self.assertEqual(findings, [])
+
+
+# ---------------------------------------------------------------------------
+# axis-raw-field-title: bar chart with raw-field-name titles should be flagged.
+# ---------------------------------------------------------------------------
+
+# Sentinel so we can distinguish "pass None as title" from "don't set title at all".
+_MISSING = object()
+
+
+class TestAxisRawFieldTitle(unittest.TestCase):
+    """The advisory fires when x or y axis title is absent or equals the raw field name."""
+
+    def _bar_bundle(self, x_title, y_title):
+        rows = [{"country": c, "total": v}
+                for c, v in [("India", 127010), ("China", 105560), ("Philippines", 42590)]]
+        ds = _ds("totals", [
+            {"name": "country", "type": "string"}, {"name": "total", "type": "number"},
+        ], rows)
+        enc_x = {"field": "country", "type": "nominal", "sort": "-y"}
+        enc_y = {"field": "total", "type": "quantitative"}
+        if x_title is not _MISSING:
+            enc_x["title"] = x_title
+        if y_title is not _MISSING:
+            enc_y["title"] = y_title
+        vis = {
+            "id": "v-bar", "dataset_id": "totals",
+            "caption": "Green cards by country of birth.",
+            "vega_lite": {
+                "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+                "mark": {"type": "bar"},
+                "encoding": {"x": enc_x, "y": enc_y},
+            },
+        }
+        return _bundle([ds], [vis])
+
+    def test_raw_field_name_as_title_fires_advisory(self):
+        """title='country' on x and title='total' on y → both should produce advisories."""
+        findings = render_lint.run_render_checks(self._bar_bundle("country", "total"))
+        checks = [f.check for f in findings]
+        self.assertIn("axis-raw-field-title", checks,
+                      f"expected axis-raw-field-title advisory; got {checks!r}")
+        # Should be advisory severity, never warn/fatal.
+        for f in findings:
+            if f.check == "axis-raw-field-title":
+                self.assertEqual(f.severity, "advisory")
+
+    def test_missing_title_fires_advisory(self):
+        """No title at all on either axis → advisories for both."""
+        findings = render_lint.run_render_checks(self._bar_bundle(_MISSING, _MISSING))
+        checks = [f.check for f in findings]
+        self.assertIn("axis-raw-field-title", checks,
+                      f"expected axis-raw-field-title when title absent; got {checks!r}")
+
+    def test_human_readable_title_does_not_fire(self):
+        """Explicit human-readable titles → no axis-raw-field-title advisory."""
+        findings = render_lint.run_render_checks(
+            self._bar_bundle("Country of birth", "Green cards issued"))
+        raw_findings = [f for f in findings if f.check == "axis-raw-field-title"]
+        self.assertEqual(raw_findings, [],
+                         f"unexpected advisory with explicit titles: {raw_findings!r}")
+
+    def test_humanized_capitalized_title_does_not_fire(self):
+        """A title like 'Country' (capitalized) is acceptable — builder default output."""
+        findings = render_lint.run_render_checks(
+            self._bar_bundle("Country", "Total"))
+        raw_findings = [f for f in findings if f.check == "axis-raw-field-title"]
+        self.assertEqual(raw_findings, [],
+                         f"unexpected advisory for capitalized title: {raw_findings!r}")
 
 
 # ---------------------------------------------------------------------------

@@ -119,6 +119,12 @@ SEVERITY = {
     # numbers instead of the profile names the caption describes — a reader-facing blind
     # spot. Use cluster_label (produced by the builder by default) for the color encoding.
     "typology-bare-cluster-legend": "warn",
+    # A positional (x or y) encoding whose title is absent or equals the raw field name —
+    # either missing entirely (Vega-Lite falls back to the column identifier) or set to a
+    # bare snake_case token or an all-lowercase single word that is identical to the field
+    # name. Reader sees "total", "country", "gdp_per_capita" on the axis label instead of
+    # a human-readable title. Advisory (coaching), never promoted to warn/fatal.
+    "axis-raw-field-title": "advisory",
 }
 
 
@@ -1390,6 +1396,67 @@ def _check_typology_bare_cluster_legend(bundle, vis, where, findings):
     ))
 
 
+def _is_raw_field_title(title, field):
+    """Return True when *title* looks like the raw column identifier rather than a
+    human-readable label.  We flag two patterns:
+      • title is None / empty (Vega-Lite will fall back to the field name).
+      • title equals the field name verbatim (e.g. title="total", field="total").
+      • title is a bare snake_case string (contains "_" but no other decoration) or an
+        all-lowercase single token — both are the signature of an un-humanized fallback.
+    We do NOT flag when the title is obviously different from the field name (e.g. the
+    author wrote a descriptive label) — only the raw-field-name case."""
+    if not title:        # None, "", or zero-length
+        return True
+    if not isinstance(title, str):
+        return False
+    t = title.strip()
+    if not t:
+        return True
+    # Exact match with the field name.
+    if field and t == field:
+        return True
+    # A bare snake_case string with no spaces, no digits beyond a trailing one, all lower:
+    # e.g. "gdp_per_capita", "life_expectancy".  If the author wrote "Life expectancy" or
+    # "GDP per capita" this does NOT fire.
+    if "_" in t and t == t.lower() and " " not in t:
+        return True
+    # A single all-lowercase word (no spaces, no uppercase) that equals the field name
+    # — e.g. title="country", field="country".
+    if " " not in t and t == t.lower() and field and t == field.lower():
+        return True
+    return False
+
+
+def _check_axis_raw_field_title(bundle, vis, where, findings):
+    """Advisory: flag x or y encoding whose title is absent or is the raw field name,
+    so the author knows to supply a human-readable label before publishing."""
+    vl = vis.get("vega_lite")
+    if not isinstance(vl, dict):
+        return
+    # Inspect top-level encoding only (most charts); composite specs are complex enough
+    # that the author is already writing custom JSON, so false-alarm risk is higher.
+    enc = _top_encoding(vl)
+    if not enc:
+        return
+    # Skip geoshape — no meaningful x/y axes.
+    if _is_geoshape(vl):
+        return
+    for axis in ("x", "y"):
+        ch = _channel(enc, axis)
+        if not ch:
+            continue
+        field = ch.get("field") if isinstance(ch.get("field"), str) else None
+        title = ch.get("title")
+        if _is_raw_field_title(title, field):
+            findings.append(Finding(
+                "axis-raw-field-title", SEVERITY["axis-raw-field-title"],
+                f"{axis}-axis title is {title!r} — looks like the raw field name "
+                f"({field!r}). Set an explicit human-readable title so Vega-Lite "
+                "doesn't display the column identifier on the axis label.",
+                where,
+            ))
+
+
 # ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
@@ -1415,6 +1482,7 @@ def run_render_checks(bundle):
         _check_skewed_linear_axis(bundle, vis, where, findings)
         _check_percent_scale_mismatch(bundle, vis, where, findings)
         _check_typology_bare_cluster_legend(bundle, vis, where, findings)
+        _check_axis_raw_field_title(bundle, vis, where, findings)
     return findings
 
 
