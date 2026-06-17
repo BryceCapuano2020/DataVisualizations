@@ -229,6 +229,21 @@ class TestLowSynthesis(unittest.TestCase):
         b = _bundle(finding="x and y relate.", derived=True, n_datasets=3, r=0.5)
         self.assertNotIn("low-synthesis", _checks(critique.run_critique_checks(b)))
 
+    def test_fresh_dataset_with_methodology_note_not_flagged(self):
+        # A fresh join shipped as a single table (add_fresh_dataset) has no derived_from
+        # but DOES carry a non-empty methodology_note documenting the synthesis. Mirrors
+        # submit.advisory_notes: documented synthesis must NOT trip low-synthesis.
+        b = _bundle(finding="x and y relate.", n_datasets=1, derived=False, r=0.5)
+        b["datasets"][0]["methodology_note"] = "Joined OWID GDP onto WB population on iso3."
+        self.assertNotIn("low-synthesis", _checks(critique.run_critique_checks(b)),
+                         msg="a documented fresh-dataset synthesis must not flag low-synthesis")
+
+    def test_single_dataset_blank_methodology_note_still_flagged(self):
+        # A whitespace-only methodology_note is NOT documented synthesis -> still flags.
+        b = _bundle(finding="The rate fell 62 percent.", n_datasets=1, derived=False, r=None)
+        b["datasets"][0]["methodology_note"] = "   "
+        self.assertIn("low-synthesis", _checks(critique.run_critique_checks(b)))
+
 
 # ---------------------------------------------------------------------------
 # Check 5: evergreen without a peg.

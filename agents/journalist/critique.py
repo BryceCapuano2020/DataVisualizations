@@ -635,15 +635,30 @@ def _has_derived(bundle):
     return any(isinstance(ds, dict) and ds.get("derived_from") for ds in datasets)
 
 
+def _has_documented_synthesis(bundle):
+    """True if the bundle did real in-bundle synthesis: a derived_from (inner-join) dataset,
+    OR a non-derived dataset carrying a non-empty methodology_note — a fresh join shipped as a
+    single table via core/bundle_builder.add_fresh_dataset. Mirrors submit.advisory_notes'
+    `has_documented_synthesis` clause so the low-synthesis advisory and the submit derived_from
+    nudge agree on what counts as synthesis (and neither cries wolf on a legit fresh join)."""
+    datasets = bundle.get("datasets") if isinstance(bundle.get("datasets"), list) else []
+    return _has_derived(bundle) or any(
+        isinstance(ds, dict) and isinstance(ds.get("methodology_note"), str)
+        and ds.get("methodology_note").strip()
+        for ds in datasets
+    )
+
+
 def _check_low_synthesis(bundle, findings):
     datasets = bundle.get("datasets") if isinstance(bundle.get("datasets"), list) else []
     n_datasets = len([d for d in datasets if isinstance(d, dict)])
-    has_derived = _has_derived(bundle)
+    has_synthesis = _has_documented_synthesis(bundle)
     has_stats = bool(_bundle_pearson_rs(bundle))
 
-    # The low-synthesis tell: one famous series shown as-is. A single dataset, no derived
-    # join, no correlation -> scoring.md Synthesis 0/1 ("a single famous series displayed").
-    if n_datasets <= 1 and not has_derived:
+    # The low-synthesis tell: one famous series shown as-is. A single dataset, no documented
+    # synthesis (no derived join or methodology_note), no correlation -> scoring.md Synthesis
+    # 0/1 ("a single famous series displayed").
+    if n_datasets <= 1 and not has_synthesis:
         findings.append(Finding(
             "low-synthesis", SEVERITY["low-synthesis"],
             f"single-series story ({n_datasets} dataset, no derived join, "
@@ -654,7 +669,7 @@ def _check_low_synthesis(bundle, findings):
             f"low-synthesis pick.",
             "(root)",
         ))
-    elif not has_derived:
+    elif not has_synthesis:
         findings.append(Finding(
             "low-synthesis", SEVERITY["low-synthesis"],
             f"{n_datasets} datasets but none is derived (no derived_from inner-join). The "
