@@ -637,7 +637,13 @@ function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   const xField = enc.x?.field;
   const yField = enc.y?.field;
   const seriesField = enc.color?.field ?? enc.detail?.field;
-  const baseEnc = { x: enc.x, y: enc.y, color: enc.color, detail: enc.detail };
+  // We can label each series at its final x when there's a series field AND an x to take the
+  // max of — that direct, in-place label beats a color legend (a lookup task on a phone).
+  const hasEndLabels = !!(seriesField && xField);
+  // When end-of-line labels identify each line, the color legend is redundant clutter — hide
+  // it but keep the colors (mirrors the bump/slope labelers).
+  const colorEnc = hasEndLabels && enc.color ? { ...enc.color, legend: null } : enc.color;
+  const baseEnc = { x: enc.x, y: enc.y, color: colorEnc, detail: enc.detail };
   const tooltip = enc.tooltip ?? defaultTooltip(enc);
   const seriesVals = seriesField ? distinctValues(rows, seriesField) : [];
 
@@ -729,6 +735,28 @@ function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
       transform: [{ filter: { param: 'hover', empty: false } }],
       mark: { type: 'point', filled: true, size: 110, stroke: cssBackground(), strokeWidth: 2 },
       encoding: { ...baseEnc, tooltip },
+    });
+  }
+
+  // Label each series at its final x so the lines are identifiable IN PLACE (a phone-friendly
+  // read) rather than via a color legend. joinaggregate max → robust to row order; mirrors the
+  // bump/slope end-of-line labelers. The label inherits the series color via baseEnc.
+  if (hasEndLabels) {
+    layers.push({
+      transform: [
+        { joinaggregate: [{ op: 'max', field: xField, as: '__maxX' }], groupby: [seriesField] },
+        { filter: `datum[${JSON.stringify(xField)}] === datum.__maxX` },
+      ],
+      mark: {
+        type: 'text',
+        align: 'left',
+        baseline: 'middle',
+        dx: 8,
+        font: '"Libre Franklin", system-ui, sans-serif',
+        fontSize: 10.5,
+        fontWeight: 600,
+      },
+      encoding: { ...baseEnc, text: { field: seriesField } },
     });
   }
 

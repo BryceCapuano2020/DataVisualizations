@@ -459,6 +459,40 @@ describe('enhanceSpec — multi-series line shared tooltip', () => {
     expect(africa).toBeTruthy();
     expect((africa as Record<string, unknown>).title).toBe('Sub-Saharan Africa');
   });
+
+  it('labels each series at its final x in place of a color legend', () => {
+    const rows = [
+      { year: 2010, region: 'Sub-Saharan Africa', rate: 110 },
+      { year: 2010, region: 'East Asia', rate: 55 },
+      { year: 2011, region: 'Sub-Saharan Africa', rate: 100 },
+      { year: 2011, region: 'East Asia', rate: 50 },
+    ];
+    const spec = {
+      mark: { type: 'line' },
+      encoding: {
+        x: { field: 'year', type: 'quantitative' },
+        y: { field: 'rate', type: 'quantitative' },
+        color: { field: 'region', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows) as Record<string, unknown>;
+    const layers = enhanced.layer as Record<string, unknown>[];
+    // An end-of-line text layer exists, labeled by the series field, gated by a max-x filter.
+    const textLayer = layers.find(
+      l => (l.mark as Record<string, unknown>)?.type === 'text',
+    ) as Record<string, unknown> | undefined;
+    expect(textLayer).toBeTruthy();
+    const textEnc = textLayer!.encoding as Record<string, Record<string, unknown>>;
+    expect(textEnc.text.field).toBe('region');
+    expect(JSON.stringify(textLayer!.transform)).toContain('joinaggregate');
+    expect(JSON.stringify(textLayer!.transform)).toContain('__maxX');
+    // The now-redundant color legend is hidden (but colors stay).
+    const colored = layers
+      .map(l => (l.encoding as Record<string, Record<string, unknown>> | undefined)?.color)
+      .find(Boolean) as Record<string, unknown>;
+    expect(colored.legend).toBe(null);
+    expect(colored.field).toBe('region');
+  });
 });
 
 // ── Strip / beeswarm gets jitter ───────────────────────────────────────────
