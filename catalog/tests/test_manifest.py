@@ -49,12 +49,22 @@ _TICKER_DATE_REQUIRED = [
     "source_url", "publisher", "license", "value_columns",
     "ticker", "cadence", "notes",
 ]
+# fred_series entries are NATIONAL single-series FRED CSVs keyed on [series_id, date]
+# at full date granularity. Like the other FRED paths they carry NO value_header (the
+# value column is the fixed `value` series, not an OWID column name) but additionally
+# declare the FRED `series_id` fetch.py downloads.
+_FRED_SERIES_REQUIRED = [
+    "id", "title", "domain", "entity_grain", "join_keys",
+    "source_url", "publisher", "license", "value_columns",
+    "series_id", "cadence", "notes",
+]
 
 _GRAIN_JOIN_KEYS = {
     "country_year": ["iso3", "year"],
     "us_state": ["fips", "year"],
     "us_county": ["fips", "year"],
     "ticker_date": ["ticker", "date"],
+    "fred_series": ["series_id", "date"],
 }
 
 # Required-field set per grain (fetch.py reads each of these on that grain's path).
@@ -63,6 +73,7 @@ _GRAIN_REQUIRED = {
     "us_state": _US_STATE_REQUIRED,
     "us_county": _US_COUNTY_REQUIRED,
     "ticker_date": _TICKER_DATE_REQUIRED,
+    "fred_series": _FRED_SERIES_REQUIRED,
 }
 
 

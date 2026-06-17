@@ -78,6 +78,14 @@ STOOQ_DATE_COL: str = "Date"
 STOOQ_CLOSE_COL: str = "Close"
 STOOQ_VOLUME_COL: str = "Volume"
 
+# FRED single-series CSV endpoint for NATIONAL macro/price series (daily yields,
+# monthly CPI, the SP500 index level, etc). Unlike the us_state/us_county FRED paths
+# this keeps the FULL observation_date (it does NOT collapse to one value per year)
+# and does NOT iterate a {STATE}/{FIPS} template — it fetches one national series id.
+# FRED ids are case-sensitive uppercase (DGS10, SP500, CPIAUCSL); the id is substituted
+# verbatim and a fred_series manifest entry may carry an explicit source_url override.
+FRED_SERIES_URL: str = "https://fred.stlouisfed.org/graph/fredgraph.csv?id={SERIES}"
+
 
 # ---------------------------------------------------------------------------
 # Reference tables (embedded so we stay stdlib-only)
@@ -395,6 +403,31 @@ def _parse_fred_csv(raw: bytes):
     return obs
 
 
+def _parse_fred_series_csv(raw: bytes):
+    """Parse a single-series FRED CSV (header `observation_date,<SERIESID>`) into a list
+    of (date:str, value:float) observations, keeping the FULL observation_date (YYYY-MM-DD)
+    rather than collapsing to a year. Blank values and the missing-marker '.' FRED uses are
+    skipped, as are any rows that don't parse as a float. Raises ValueError if the CSV has no
+    rows or no parseable observation. Date-level sibling of _parse_fred_csv (which the
+    annual us_state/us_county paths use); both are kept deliberately."""
+    text = raw.decode("utf-8-sig")
+    rows = list(csv.reader(text.splitlines()))
+    if len(rows) < 2:
+        raise ValueError("no data rows")
+    obs = []
+    for r in rows[1:]:
+        if len(r) < 2 or r[1] in ("", "."):
+            continue
+        date, val = r[0], r[1]
+        try:
+            obs.append((date, float(val)))
+        except ValueError:
+            continue
+    if not obs:
+        raise ValueError("no parseable observations")
+    return obs
+
+
 def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
     url_template = entry["source_url"]          # contains {STATE}
     out_value_col = entry["value_columns"][0]
@@ -627,6 +660,68 @@ def fetch_ticker_date_entry(entry: dict) -> tuple[list, list, dict]:
 
 
 # ---------------------------------------------------------------------------
+# FRED national single-series (date-level macro/price) handling
+# ---------------------------------------------------------------------------
+
+def fetch_fred_series(series_id: str, *, source_url: str = None,
+                      timeout: int = 60) -> tuple[list, list, dict]:
+    """Fetch a NATIONAL FRED single-series CSV for one series id and emit tidy long
+    [series_id, date, value] rows at FULL date granularity (no year collapse).
+
+    Importable + callable standalone with just a series_id (agent-fresh): builds the
+    FRED URL from FRED_SERIES_URL, substituting the series_id AS-GIVEN (FRED ids are
+    case-sensitive uppercase like DGS10/SP500/CPIAUCSL — they are NOT lower-cased),
+    unless an explicit source_url override is given (manifest entry / fixture). The
+    raw bytes are fetched via http_get and parsed in code (stdlib only).
+
+    FRED's single-series CSV header is `observation_date,<SERIESID>`; blank values and
+    the missing-marker '.' are skipped, as are rows whose value doesn't parse as a float.
+    The emitted series_id is upper-cased; the date is the full ISO date (YYYY-MM-DD).
+    Rows are sorted ascending by date. Raises ValueError if 0 usable rows remain.
+    Coverage mirrors the fetch_stooq shape.
+    """
+    url = source_url or FRED_SERIES_URL.replace("{SERIES}", series_id)
+    raw = http_get(url, timeout=timeout)
+
+    obs = _parse_fred_series_csv(raw)
+    series_upper = series_id.strip().upper()
+
+    out_headers = ["series_id", "date", "value"]
+    out_rows = [[series_upper, date, value] for date, value in obs]
+    out_rows.sort(key=lambda row: row[1])
+    if not out_rows:
+        raise ValueError(
+            f"FRED series {series_upper!r} yielded 0 usable rows after parse "
+            f"(all values blank/'.'/non-numeric?). url {url}."
+        )
+
+    coverage = {
+        "rows": len(out_rows),
+        "series_id": series_upper,
+        "first_date": out_rows[0][1],
+        "last_date": out_rows[-1][1],
+        "source_url": url,
+    }
+    return out_headers, out_rows, coverage
+
+
+def fetch_fred_series_entry(entry: dict) -> tuple[list, list, dict]:
+    """Manifest-driven wrapper around fetch_fred_series, analogous to fetch_ticker_date_entry.
+
+    Reads entry['series_id'] (the curated FRED series id) and an optional entry['source_url']
+    (the FRED single-series CSV URL for that id) and returns fetch_fred_series's tidy
+    [series_id, date, value] output + coverage. The entry carries the curated metadata
+    (title, publisher, license, etc.); the data shape comes from fetch_fred_series."""
+    series_id = entry.get("series_id")
+    if not series_id:
+        raise ValueError(
+            f"Manifest entry {entry.get('id')!r} (fred_series) is missing the required "
+            "'series_id' field naming the FRED series to fetch."
+        )
+    return fetch_fred_series(series_id, source_url=entry.get("source_url"))
+
+
+# ---------------------------------------------------------------------------
 # Categorical entity classification (region + income group).
 #
 # These OWID grapher CSVs are Entity,Code,Year,<label> just like the numeric series,
@@ -835,6 +930,15 @@ def process_entry(entry: dict) -> dict:
             f"# Stooq daily price CSV; ticker={coverage['ticker']}; url={coverage['source_url']}\n"
             f"# rows={coverage['rows']} ({coverage['first_date']}..{coverage['last_date']})\n",
         )
+    elif grain == "fred_series":
+        headers, rows, coverage = fetch_fred_series_entry(entry)
+        # save a marker raw file noting the single-series FRED fetch (atomic)
+        raw_path = DATA_DIR / f"{eid}.raw"
+        _atomic_write_text(
+            raw_path,
+            f"# FRED single-series CSV; series_id={coverage['series_id']}; url={coverage['source_url']}\n"
+            f"# rows={coverage['rows']} ({coverage['first_date']}..{coverage['last_date']})\n",
+        )
     else:
         raw = http_get(entry["source_url"])
         raw_path = DATA_DIR / f"{eid}.raw"
@@ -887,6 +991,9 @@ def main():
                          f"fips={cov.get('distinct_fips')}")
             elif grain == "ticker_date":
                 extra = (f"ticker={cov.get('ticker')}, "
+                         f"{cov.get('first_date')}..{cov.get('last_date')}")
+            elif grain == "fred_series":
+                extra = (f"series_id={cov.get('series_id')}, "
                          f"{cov.get('first_date')}..{cov.get('last_date')}")
             else:
                 extra = f"iso3={cov.get('distinct_iso3')}, m49_mapped={cov.get('m49_mapped')}"
