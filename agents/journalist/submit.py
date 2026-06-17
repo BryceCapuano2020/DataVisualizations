@@ -581,7 +581,10 @@ def advisory_notes(bundle: dict) -> list[str]:
             "Add beats that each introduce a NEW dimension, or drop the topic if the "
             "data can't sustain an arc."
         )
-    elif n_vis > 5:
+    # A 3-7 beat arc is acceptable; only 8+ visuals reads as padding. Raw visual
+    # count alone is a weak signal, so set the bar high to avoid crying wolf on a
+    # legitimately structured 6- or 7-beat arc.
+    elif n_vis > 7:
         notes.append(
             f"{n_vis} visuals — likely padded. A tight arc beats a ramble; cut any beat "
             "that doesn't advance the single throughline."
@@ -591,13 +594,23 @@ def advisory_notes(bundle: dict) -> list[str]:
     has_derived = any(
         isinstance(ds, dict) and ds.get("derived_from") for ds in datasets
     )
+    # A non-derived dataset carrying a non-empty methodology_note is documented
+    # in-bundle synthesis (e.g. a fresh join shipped as a single table via
+    # core/bundle_builder.add_fresh_dataset). Such a story already did real
+    # synthesis, so the derived_from nudge would be redundant bloat — only fire
+    # when there's neither a derived_from dataset NOR a documented one.
+    has_documented_synthesis = has_derived or any(
+        isinstance(ds, dict) and isinstance(ds.get("methodology_note"), str)
+        and ds.get("methodology_note").strip()
+        for ds in datasets
+    )
     if len(datasets) < 2:
         notes.append(
             f"Only {len(datasets)} dataset(s). An arc that 'relates' two metrics needs a "
             "second independently-sourced series and a derived_from join. Single-dataset "
             "stories rarely clear the throughline bar."
         )
-    elif not has_derived:
+    elif not has_documented_synthesis:
         notes.append(
             "No dataset has 'derived_from'. The highest-value beat relates two metrics on "
             "a shared key via a derived (inner-join) dataset plotted as a scatter — "
