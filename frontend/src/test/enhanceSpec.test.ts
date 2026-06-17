@@ -348,6 +348,94 @@ describe('enhanceSpec — layered/composite marks get a default tooltip', () => 
   });
 });
 
+// ── Stacked bar: order channel follows color legend sort ───────────────────
+
+describe('enhanceSpec — stacked bar stack order follows legend', () => {
+  const SORT_ORDER = ['Employment', 'Family', 'Diversity lottery', 'Refugee / asylee', 'Other'];
+
+  it('propagates color.sort onto an existing order channel that has no sort', () => {
+    const spec = {
+      mark: 'bar',
+      encoding: {
+        x: { field: 'year', type: 'ordinal' },
+        y: { field: 'count', type: 'quantitative', stack: true },
+        color: { field: 'admission_class', type: 'nominal', sort: SORT_ORDER },
+        order: { field: 'admission_class' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const enc = enhanced.encoding as Record<string, unknown>;
+    const order = enc.order as Record<string, unknown>;
+    expect(order).toBeDefined();
+    expect(order.sort).toEqual(SORT_ORDER);
+  });
+
+  it('does NOT override an order channel that already has its own sort', () => {
+    const customSort = ['Other', 'Family'];
+    const spec = {
+      mark: 'bar',
+      encoding: {
+        x: { field: 'year', type: 'ordinal' },
+        y: { field: 'count', type: 'quantitative', stack: true },
+        color: { field: 'admission_class', type: 'nominal', sort: SORT_ORDER },
+        order: { field: 'admission_class', sort: customSort },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const enc = enhanced.encoding as Record<string, unknown>;
+    const order = enc.order as Record<string, unknown>;
+    // author-supplied sort must survive untouched
+    expect(order.sort).toEqual(customSort);
+  });
+
+  it('synthesizes an order channel from color.sort when no order channel exists', () => {
+    const spec = {
+      mark: 'bar',
+      encoding: {
+        x: { field: 'year', type: 'ordinal' },
+        y: { field: 'count', type: 'quantitative', stack: true },
+        color: { field: 'admission_class', type: 'nominal', sort: SORT_ORDER },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const enc = enhanced.encoding as Record<string, unknown>;
+    const order = enc.order as Record<string, unknown> | undefined;
+    expect(order).toBeDefined();
+    expect(order!.field).toBe('admission_class');
+    expect(order!.sort).toEqual(SORT_ORDER);
+  });
+
+  it('does NOT synthesize an order channel for grouped bars (xOffset)', () => {
+    const spec = {
+      mark: 'bar',
+      encoding: {
+        x: { field: 'year', type: 'ordinal' },
+        xOffset: { field: 'admission_class', type: 'nominal' },
+        y: { field: 'count', type: 'quantitative' },
+        color: { field: 'admission_class', type: 'nominal', sort: SORT_ORDER },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const enc = enhanced.encoding as Record<string, unknown>;
+    // grouped bar — no order channel should be synthesized
+    expect(enc.order).toBeUndefined();
+  });
+
+  it('leaves bars with no color sort array untouched (no order injection)', () => {
+    const spec = {
+      mark: 'bar',
+      encoding: {
+        x: { field: 'year', type: 'ordinal' },
+        y: { field: 'count', type: 'quantitative', stack: true },
+        color: { field: 'admission_class', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
+    const enc = enhanced.encoding as Record<string, unknown>;
+    expect(enc.order).toBeUndefined();
+  });
+});
+
 // ── Annotation band draws exactly once (no per-row stacking) ───────────────
 
 describe('annotateSpec — x-band draws a single rect, not one per data row', () => {

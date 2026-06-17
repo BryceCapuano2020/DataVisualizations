@@ -835,6 +835,30 @@ function enhanceMultiSeriesBar(spec: AnyRec): AnyRec {
 
   const existingTransforms: AnyRec[] = Array.isArray(spec.transform) ? spec.transform : [];
 
+  // Propagate color/detail sort onto the order channel so stack segments follow
+  // the legend order rather than alphabetical default.  Only applies to stacked
+  // bars (no xOffset/yOffset grouping).
+  const isGrouped = enc.xOffset !== undefined || enc.yOffset !== undefined;
+  let orderEnc: AnyRec | undefined = enc.order;
+  if (!isGrouped) {
+    // Find a series channel (color or detail) that carries an explicit sort array.
+    const seriesCh: AnyRec | undefined = enc.color ?? enc.detail;
+    const seriesSort: unknown = seriesCh?.sort;
+    const seriesField: string | undefined = seriesCh?.field;
+    if (Array.isArray(seriesSort) && seriesSort.length > 0 && seriesField) {
+      if (enc.order) {
+        // Align existing order channel's sort when it targets the same field and
+        // has no pre-existing sort (author intent wins if sort is already set).
+        if (enc.order.field === seriesField && enc.order.sort === undefined) {
+          orderEnc = { ...enc.order, sort: seriesSort };
+        }
+      } else {
+        // Synthesize an order channel so the stack follows the legend.
+        orderEnc = { field: seriesField, sort: seriesSort };
+      }
+    }
+  }
+
   return {
     ...spec,
     ...(extraTransforms.length > 0 ? { transform: [...extraTransforms, ...existingTransforms] } : {}),
@@ -842,6 +866,7 @@ function enhanceMultiSeriesBar(spec: AnyRec): AnyRec {
     mark: { ...markBase, type: 'bar', cornerRadiusEnd: 2 },
     encoding: {
       ...enc,
+      ...(orderEnc !== undefined ? { order: orderEnc } : {}),
       opacity: { condition: { param: 'barhover', value: 1, empty: true }, value: 0.5 },
       tooltip,
     },
