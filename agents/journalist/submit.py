@@ -112,6 +112,17 @@ VALID_COLUMN_TYPES = {"number", "string", "date"}
 VALID_STATUSES     = {"draft", "published"}
 SLUG_PATTERN_CHARS = set("abcdefghijklmnopqrstuvwxyz0123456789-")
 
+# Annotation type -> required keys. Mirrors schema rule (5) in schema/story.schema.json
+# (sync with the Annotation oneOf there and internal/validate/validate.go). Structural
+# fallback so the annotation-enum contract is enforced even when jsonschema is absent.
+ANNOTATION_REQUIRED_KEYS = {
+    "point": ("x", "y", "text"),
+    "x-threshold": ("value",),
+    "y-threshold": ("value",),
+    "x-band": ("start", "end"),
+    "y-band": ("start", "end"),
+}
+
 
 def _is_rfc3339(s) -> bool:
     """Accept any string that Python's fromisoformat can parse as a datetime."""
@@ -477,6 +488,32 @@ def structural_validate(bundle: dict) -> list[str]:
         # model.n (when present) must equal the badge-level stats.n.
         errors += _validate_stats_model(vis.get("stats"), f"{vprefix}.stats")
 
+        # annotations (OPTIONAL): when present, each must carry a known type and the
+        # required keys for that type. Structural fallback for schema rule (5) so the
+        # annotation-enum contract holds even when jsonschema is absent.
+        anns = vis.get("annotations")
+        if isinstance(anns, list):
+            for k, ann in enumerate(anns):
+                aprefix = f"{vprefix}.annotations[{k}]"
+                if not isinstance(ann, dict):
+                    continue  # skip non-dict annotations gracefully
+                atype = ann.get("type")
+                if atype not in ANNOTATION_REQUIRED_KEYS:
+                    errors.append(
+                        f"{aprefix}: 'type' must be one of "
+                        f"{sorted(ANNOTATION_REQUIRED_KEYS)}, got {atype!r}."
+                    )
+                    continue
+                missing = [
+                    key for key in ANNOTATION_REQUIRED_KEYS[atype]
+                    if ann.get(key) is None
+                ]
+                if missing:
+                    errors.append(
+                        f"{aprefix}: annotation type {atype!r} requires "
+                        f"{list(ANNOTATION_REQUIRED_KEYS[atype])}; missing/null key(s): {missing}."
+                    )
+
     # --- articles (OPTIONAL: journalism-specific narrative envelope) ---
     # Absent is fine (a non-journalist bundle omits it). When PRESENT it must be
     # a well-formed array of articles — the data-shape rules stay strict.
@@ -705,6 +742,7 @@ def validate(bundle: dict, schema: dict) -> tuple[bool, list[str]]:
         errors += jsonschema_validate(bundle, schema)
     else:
         print("  jsonschema library not available — running structural checks only.")
+        print("  ⚠ SCHEMA NOT VALIDATED (jsonschema not installed) — structural checks only; exit 0 here does NOT mean schema-validated.")
 
     print("  Running cross-field / structural checks.")
     errors += structural_validate(bundle)
