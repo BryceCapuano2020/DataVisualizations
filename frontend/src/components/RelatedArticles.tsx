@@ -2,7 +2,7 @@ import React from 'react';
 import type { Article } from '../types/story';
 
 interface RelatedArticlesProps {
-  articles: Article[];
+  articles?: Article[];
 }
 
 function formatDate(iso: string): string {
@@ -12,7 +12,7 @@ function formatDate(iso: string): string {
 }
 
 export const RelatedArticles: React.FC<RelatedArticlesProps> = ({ articles }) => {
-  if (articles.length === 0) return null;
+  if (!articles || articles.length === 0) return null;
   return (
     <section className="mt-12">
       <div className="mb-6 flex items-center gap-3">

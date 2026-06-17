@@ -221,7 +221,8 @@ export interface Story {
   published_at: string | null;
   datasets: Dataset[];
   visuals: Visual[];
-  articles: Article[];
+  /** Optional: the genre-permissive bundle contract allows bundles with no articles. */
+  articles?: Article[];
 }
 
 // Summary shape returned by GET /api/stories (list)
