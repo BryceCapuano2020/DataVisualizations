@@ -59,6 +59,11 @@ import agents.journalist.genre  # noqa: F401 — import for the self-registratio
 # Shared POST-size guard (single source of truth; genre-neutral, now under core/).
 from core import bundle_size
 
+# Genre-neutral per-report workspace sidecar (core/). After a successful POST we copy
+# the certified bundle into reports/<slug>/ and finalize its manifest — best-effort, so
+# a sidecar hiccup never undoes a submission that already reached the API.
+from core import report_workspace
+
 
 # ---------------------------------------------------------------------------
 # Schema path (relative to the repo root)
@@ -749,6 +754,21 @@ def post_bundle(bundle_json: str, api_base: str, auth_token: str) -> None:
         sys.exit(1)
 
 
+def finalize_workspace(bundle: dict, reports_root: str | None = None) -> None:
+    """Best-effort: record a just-submitted bundle in its reports/<slug>/ workspace.
+
+    Genre-neutral — works for any agent_type (the helper reads slug/title/agent_type
+    off the bundle). Wrapped so a sidecar failure prints a warning but never changes
+    submit's exit status: the bundle already reached the API, and losing the workspace
+    record must not look like a failed submission.
+    """
+    try:
+        root = report_workspace.finalize_on_submit(bundle, reports_root=reports_root)
+        print(f"\nWorkspace finalized: {root}")
+    except Exception as e:  # noqa: BLE001 — sidecar is best-effort; submit already succeeded
+        print(f"\n[warn] could not finalize report workspace: {e}", file=sys.stderr)
+
+
 def main():
     args = sys.argv[1:]
     dry_run = "--dry-run" in args
@@ -850,6 +870,10 @@ def main():
     bundle_json = json.dumps(bundle)
 
     post_bundle(bundle_json, api_base, auth_token)
+
+    # POST succeeded (post_bundle exits non-zero otherwise). Persist the certified
+    # bundle + manifest into the report's workspace sidecar. Best-effort by design.
+    finalize_workspace(bundle)
 
 
 if __name__ == "__main__":
