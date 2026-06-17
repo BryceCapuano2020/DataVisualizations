@@ -793,3 +793,59 @@ describe('enhanceSpec — normalize-stacked bar tooltip', () => {
     expect(shareEntry).toBeUndefined();
   });
 });
+
+// ── Bar value-label collision guard ───────────────────────────────────────────
+
+// Walk the enhanced spec's layer array and find text-mark layers whose
+// encoding.text.field equals the given field name.
+function findValueLabelLayers(enhanced: unknown, valueField: string): unknown[] {
+  const rec = enhanced as Record<string, unknown>;
+  const layers = rec.layer as unknown[] | undefined;
+  if (!Array.isArray(layers)) return [];
+  return layers.filter(l => {
+    const layer = l as Record<string, unknown>;
+    const mark = layer.mark as Record<string, unknown> | undefined;
+    if (!mark || mark.type !== 'text') return false;
+    const enc = layer.encoding as Record<string, unknown> | undefined;
+    const text = enc?.text as Record<string, unknown> | undefined;
+    return text?.field === valueField;
+  });
+}
+
+function makeBarRows(categories: string[], valueField = 'value', catField = 'category') {
+  return categories.map(c => ({ [catField]: c, [valueField]: Math.random() * 1000 }));
+}
+
+describe('enhanceSpec — bar value labels', () => {
+  const barSpec = {
+    mark: 'bar',
+    encoding: {
+      x: { field: 'category', type: 'nominal' },
+      y: { field: 'value', type: 'quantitative' },
+    },
+  };
+
+  it('drops value-label text layer when there are many categories (>12)', () => {
+    const manyCategories = Array.from({ length: 15 }, (_, i) => `Cat${i + 1}`);
+    const rows = makeBarRows(manyCategories);
+    const enhanced = enhanceSpec(barSpec as VegaLiteSpec, rows);
+    const labelLayers = findValueLabelLayers(enhanced, 'value');
+    expect(labelLayers).toHaveLength(0);
+  });
+
+  it('keeps value-label text layer when there are few categories (<=12)', () => {
+    const fewCategories = Array.from({ length: 5 }, (_, i) => `Cat${i + 1}`);
+    const rows = makeBarRows(fewCategories);
+    const enhanced = enhanceSpec(barSpec as VegaLiteSpec, rows);
+    const labelLayers = findValueLabelLayers(enhanced, 'value');
+    expect(labelLayers.length).toBeGreaterThan(0);
+  });
+
+  it('keeps value labels when rows are absent (graceful fallback, no crash)', () => {
+    expect(() => enhanceSpec(barSpec as VegaLiteSpec, [])).not.toThrow();
+    // With no rows, distinctValues returns [], catCount=0, tooManyBars=false → labels kept
+    const enhanced = enhanceSpec(barSpec as VegaLiteSpec, []);
+    const labelLayers = findValueLabelLayers(enhanced, 'value');
+    expect(labelLayers.length).toBeGreaterThan(0);
+  });
+});

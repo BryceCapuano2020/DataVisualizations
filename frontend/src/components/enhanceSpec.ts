@@ -347,7 +347,14 @@ function enhanceArea(spec: AnyRec): AnyRec {
 
 // Upgrade a single-series BAR with hover emphasis (non-hovered bars dim) and
 // value labels at the end of each bar.
-function enhanceBar(spec: AnyRec): AnyRec {
+//
+// Value labels are dropped when the chart has more than VALUE_LABEL_CAP categories:
+// on a typical container width, ~12+ thin bars leave too little horizontal space
+// between bar centres for the text to fit without collision — a smear is worse
+// than no label (the y-axis already conveys magnitude).
+const VALUE_LABEL_CAP = 12;
+
+function enhanceBar(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   const enc: AnyRec = spec.encoding ?? {};
   const color = seriesColor(spec, palette().accent);
   const tooltip = enc.tooltip;
@@ -357,6 +364,8 @@ function enhanceBar(spec: AnyRec): AnyRec {
     enc.x?.type === 'quantitative' && (enc.y?.type === 'nominal' || enc.y?.type === 'ordinal');
   const valueEnc = horizontal ? enc.x : enc.y;
   const valueField = valueEnc?.field;
+  // Categorical position field (the bar's domain axis).
+  const catField = horizontal ? enc.y?.field : enc.x?.field;
 
   const markBase = typeof spec.mark === 'object' ? spec.mark : {};
 
@@ -384,8 +393,12 @@ function enhanceBar(spec: AnyRec): AnyRec {
 
   const layers: AnyRec[] = [barLayer];
 
-  // Value labels — only when we can identify the quantitative field.
-  if (valueField) {
+  // Value labels — only when we can identify the quantitative field AND the
+  // category count is small enough to avoid collision.
+  const catCount = catField ? distinctValues(rows, catField).length : 0;
+  const tooManyBars = catField && catCount > VALUE_LABEL_CAP;
+
+  if (valueField && !tooManyBars) {
     const labelEnc: AnyRec = horizontal
       ? { x: enc.x, y: enc.y }
       : { x: enc.x, y: enc.y };
@@ -1332,7 +1345,7 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
     return makeResponsive(series ? responsive : enhanceArea(responsive));
   }
   if (mt === 'bar') {
-    return makeResponsive(series ? enhanceMultiSeriesBar(responsive) : enhanceBar(responsive));
+    return makeResponsive(series ? enhanceMultiSeriesBar(responsive) : enhanceBar(responsive, rows));
   }
   if (mt === 'point' || mt === 'circle' || mt === 'square') {
     // One categorical + one quantitative axis ⇒ a strip/beeswarm distribution;
