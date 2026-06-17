@@ -1358,6 +1358,72 @@ def period_return_from_rows(rows, price_field, period_field):
     }
 
 
+def historical_percentile_from_rows(rows, move_field, observed=None):
+    """DESCRIPTIVE percentile-rank recompute core (the integrity-gate target): where a single
+    observed value sits within the historical distribution of one numeric column `move_field`
+    across `rows` — a univariate statistic like gini/top_k_share.
+
+    The historical distribution is the clean numeric column `move_field`. The `observed` value
+    is the one point being ranked against it. If `observed` is None it DEFAULTS to the value of
+    `move_field` in the LAST row of `rows` (in input order) that carries a numeric move_field —
+    the "where does today's move sit in history" reading (the dataset is given most-recent last).
+    If `observed` is supplied it is coerced to float and ranked as-is.
+
+    Percentile rank (the midrank / Hazen-style definition, which splits ties symmetrically)::
+
+        percentile_rank = (#{v < observed} + 0.5 · #{v == observed}) / N
+
+    where v ranges over the N clean historical values and N is the clean count. The result lies
+    in [0, 1].
+
+    DETERMINISM CONTRACT (the integrity gate recomputes THIS exact way from the shipped rows +
+    the badge's move_field and the badge's persisted `observed`, so a clean badge matches):
+    historical values are pulled with the module's drop-missing coercion (a row whose move_field
+    is missing/non-numeric is skipped, so N is the clean count); comparisons use full float
+    precision (no rounding); the strict-less + half-equal counts above are computed exactly.
+
+    Returns a dict::
+
+        {"move_field":..., "observed": float, "n": N,
+         "percentile_rank": float (in [0,1]), "min": float, "max": float}
+
+    Returns None when N < 2 (a percentile needs a distribution), or when `observed` is None and
+    no row carries a numeric move_field (nothing to rank) — degeneracies the caller treats as
+    'nothing to certify'."""
+    vals = []
+    last_numeric = None
+    for r in rows:
+        c = _coerce_number(r.get(move_field))
+        if c is None:
+            continue  # missing / non-numeric -> drop
+        vals.append(c)
+        last_numeric = c  # track the last clean value for the observed default
+
+    n = len(vals)
+    if n < 2:
+        return None  # a percentile needs a distribution
+
+    if observed is None:
+        if last_numeric is None:
+            return None  # nothing to rank
+        observed = last_numeric
+    else:
+        observed = float(observed)
+
+    below = sum(1 for v in vals if v < observed)
+    equal = sum(1 for v in vals if v == observed)
+    percentile_rank = (below + 0.5 * equal) / n
+
+    return {
+        "move_field": move_field,
+        "observed": observed,
+        "n": n,
+        "percentile_rank": percentile_rank,
+        "min": min(vals),
+        "max": max(vals),
+    }
+
+
 # ---------------------------------------------------------------------------
 # Deterministic clustering / typology (the "N distinct profiles" primitive).
 # ---------------------------------------------------------------------------

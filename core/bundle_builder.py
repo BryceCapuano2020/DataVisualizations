@@ -88,6 +88,7 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     gini_from_rows,
     topk_share_from_rows,
     period_return_from_rows,
+    historical_percentile_from_rows,
     _ols_multi,
     _is_right_skewed,
     multi_join,
@@ -370,6 +371,7 @@ class BundleBuilder:
         self._last_concentration = None  # metadata from the most recent add_concentration call
         self._last_categorical_decomposition = None  # from the most recent add_categorical_decomposition
         self._last_period_return = None  # metadata from the most recent add_period_return call
+        self._last_historical_percentile = None  # metadata from the most recent add_historical_percentile call
 
     # --- story-level setters (chainable) ---
 
@@ -2334,6 +2336,102 @@ class BundleBuilder:
             "visual_id": vid, "source_dataset_id": dataset_id,
             "price_field": price, "period_field": period, "n": n,
             "total_return": total_return,
+        }
+        return vid
+
+    def add_historical_percentile(self, dataset_id, move, observed=None, caption=None,
+                                  visual_id=None, callout=None, annotations=None, x_title=None,
+                                  y_title=None, tooltip=None):
+        """Ship a CERTIFIED descriptive historical-percentile summary over an ALREADY-IN-BUNDLE
+        dataset: where a single observed value sits within the historical distribution of one
+        numeric column `move` — the percentile rank (a univariate statistic like gini/top_k_share).
+
+        Historical percentile reads one existing column — there is NO catalog auto-add and NO new
+        derived dataset; the badge's source_dataset_id IS `dataset_id`, so the integrity gate
+        recomputes the rank straight from that dataset's shipped rows via
+        catalog.derive.historical_percentile_from_rows (drop-missing discipline).
+
+        `move` is the numeric distribution column. `observed` is the value being ranked; if None it
+        DEFAULTS to the value of `move` in the LAST row of the dataset (the "where does today's move
+        sit in history" reading — the dataset is given most-recent last). The exact `observed` used
+        is persisted in the badge so the gate ranks the SAME point. Raises ValueError if `move` is
+        not declared, or if the distribution is degenerate (fewer than 2 clean numeric values, or
+        `observed` is None and no row carries a numeric move). Builds a default tick distribution of
+        `move` with a rule at `observed`. Returns the visual id."""
+        ds = self._dataset(dataset_id)
+        declared = {c["name"] for c in ds["columns"]}
+        if move not in declared:
+            raise ValueError(
+                f"column {move!r} is not declared on dataset {dataset_id!r} "
+                f"(have {sorted(declared)}).")
+
+        # Recompute via the SAME core the gate recomputes with, so the badge matches by
+        # construction. Pass observed through (None -> core defaults to the last numeric row).
+        rec = historical_percentile_from_rows(ds["rows"], move, observed=observed)
+        if rec is None:
+            raise ValueError(
+                f"historical percentile of {move!r} on dataset {dataset_id!r} is degenerate "
+                "(fewer than 2 clean numeric values, or no observed value to rank); the percentile "
+                "is undefined.")
+
+        n = rec["n"]
+        observed_val = rec["observed"]
+        rank = rec["percentile_rank"]
+        mn = rec["min"]
+        mx = rec["max"]
+
+        badge = {
+            "relationship": "historical_percentile",
+            "source_dataset_id": dataset_id,
+            "n": n,
+            "historical_percentile": {
+                "move_field": move,
+                "observed": _round_or_none(observed_val, 6),
+                "percentile_rank": _round_or_none(rank, 6),
+                "n": n,
+                "min": _round_or_none(mn, 6),
+                "max": _round_or_none(mx, 6),
+            },
+        }
+
+        # --- Default visual: a tick distribution of `move` with a rule marking `observed`. ---
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "layer": [
+                {
+                    "mark": {"type": "tick"},
+                    "encoding": {
+                        "x": {"field": move, "type": "quantitative",
+                              "title": x_title or _humanize_field(move)},
+                    },
+                },
+                {
+                    "mark": {"type": "rule", "color": "firebrick", "size": 2},
+                    "data": {"values": [{"observed": observed_val}]},
+                    "encoding": {
+                        "x": {"field": "observed", "type": "quantitative"},
+                    },
+                },
+            ],
+        }
+        if y_title is not None:
+            spec["layer"][0]["encoding"].setdefault("y", {})["title"] = y_title
+        if tooltip is not None:
+            spec["layer"][0]["encoding"]["tooltip"] = tooltip
+
+        if caption is None:
+            caption = (
+                f"{move.replace('_', ' ').capitalize()}: observed {observed_val:.2f} sits at the "
+                f"{rank:.0%} percentile of {n} historical values.")
+
+        vid = self.add_visual(
+            dataset_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=badge,
+        )
+        self._last_historical_percentile = {
+            "visual_id": vid, "source_dataset_id": dataset_id,
+            "move_field": move, "observed": observed_val, "n": n,
+            "percentile_rank": rank,
         }
         return vid
 

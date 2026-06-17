@@ -71,6 +71,13 @@ CONCENTRATION_TOLERANCE = 0.01
 # much more.
 PERIOD_RETURN_TOLERANCE = 0.02
 
+# Check 1g (historical_percentile badge): recomputed percentile_rank may differ from the claimed
+# value by at most this, ABSOLUTE. percentile_rank is already a fraction in [0, 1], so an absolute
+# 0.01 band is the right scale (a relative band would be meaningless near 0); the builder rounds
+# to 6 decimals, so a clean recompute matches FAR tighter — a genuine edit to a shipped move value
+# or the claimed observed moves the rank by much more.
+HISTORICAL_PERCENTILE_TOLERANCE = 0.01
+
 # Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are
 # JOURNALISM-EDITORIAL checks — they enforce the data-journalist genre's editorial guardrails,
 # not a universal property of a number. Their phrase constants and check logic now live in
@@ -242,6 +249,18 @@ try:
 except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _period_return_from_rows = None
     _PERIOD_RETURN_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
+
+# Same discipline for the historical-percentile core. historical_percentile_from_rows recomputes
+# a historical_percentile badge's percentile rank of the claimed observed value within the shipped
+# move_field column. We IMPORT and call it (never reimplement the arithmetic) so the shipped number
+# matches by construction; if the import fails the badge is treated as unverifiable (a stat-linkage
+# failure), exactly like the concentration / period-return cores.
+try:
+    from catalog.derive import historical_percentile_from_rows as _historical_percentile_from_rows
+    _HISTORICAL_PERCENTILE_CORE_SOURCE = "catalog.derive (historical_percentile_from_rows)"
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _historical_percentile_from_rows = None
+    _HISTORICAL_PERCENTILE_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
 
 def _pearson(xs, ys):
@@ -419,6 +438,15 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     if (isinstance(stats.get("period_return"), dict)
             or stats.get("relationship") == "period_return"):
         _verify_period_return(bundle, stats, where, findings)
+
+    # --- Check 1g: historical_percentile badge — recompute & certify the percentile rank of an
+    # observed value within the historical distribution of one numeric column. Fires when a
+    # historical_percentile object is present OR relationship=="historical_percentile". The gate
+    # recomputes the rank of the badge's CLAIMED observed value from the shipped move column via
+    # catalog.derive.historical_percentile_from_rows.
+    if (isinstance(stats.get("historical_percentile"), dict)
+            or stats.get("relationship") == "historical_percentile"):
+        _verify_historical_percentile(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
     if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
@@ -1665,6 +1693,145 @@ def _verify_period_return(bundle, stats, where, findings):
             ))
             return
     # else (total return and every per-step change within tolerance): verified clean — silence.
+
+
+def _verify_historical_percentile(bundle, stats, where, findings):
+    """Recompute & certify a DESCRIPTIVE historical-percentile badge from the shipped rows.
+    Resolves source_dataset_id, confirms the move_field is a declared column, and recomputes —
+    via the shared core catalog.derive.historical_percentile_from_rows, passing the badge's
+    CLAIMED observed value so the gate ranks the SAME point the badge claims (never re-deriving
+    observed from the last row, which would spuriously reject a legitimately explicit observed)
+    — the percentile rank. A real mismatch on percentile_rank (> HISTORICAL_PERCENTILE_TOLERANCE,
+    absolute) is fatal stat-verification; a structural problem (bad shape, missing column, core
+    returns None, an n disagreement) is fatal stat-linkage. Reuses the SAME core that produced the
+    badge, so a clean badge matches by construction. Descriptive throughout — it certifies where an
+    observed value sits within a historical distribution, never a claim about why."""
+    hp = stats.get("historical_percentile")
+    if not isinstance(hp, dict):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.relationship=='historical_percentile' but stats.historical_percentile is "
+            "missing/invalid. A historical_percentile badge must carry a 'historical_percentile' "
+            "object (move_field + observed + percentile_rank + n) so the gate can recompute it "
+            "from the shipped rows.",
+            where,
+        ))
+        return
+    if _historical_percentile_from_rows is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.historical_percentile is present but the shared historical-percentile core "
+            "(catalog.derive.historical_percentile_from_rows) could not be imported, so it cannot "
+            "be recomputed and certified.",
+            where,
+        ))
+        return
+
+    move_field = hp.get("move_field")
+    if not isinstance(move_field, str) or not move_field:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.historical_percentile.move_field must be a non-empty column name.", where,
+        ))
+        return
+    claimed_observed = hp.get("observed")
+    if not isinstance(claimed_observed, (int, float)) or isinstance(claimed_observed, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.historical_percentile.observed must be a number (the value being ranked).",
+            where,
+        ))
+        return
+    claimed_rank = hp.get("percentile_rank")
+    if not isinstance(claimed_rank, (int, float)) or isinstance(claimed_rank, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.historical_percentile.percentile_rank must be a number to verify the rank.",
+            where,
+        ))
+        return
+    if not (0.0 <= float(claimed_rank) <= 1.0):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.historical_percentile.percentile_rank={float(claimed_rank)} is out of the "
+            "[0, 1] range a percentile rank must occupy.",
+            where,
+        ))
+        return
+    claimed_n = hp.get("n")
+    if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.historical_percentile.n must be an integer (the clean count of historical "
+            "values).", where,
+        ))
+        return
+
+    src_id = stats.get("source_dataset_id")
+    if not isinstance(src_id, str) or not src_id:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.historical_percentile is present but stats.source_dataset_id is missing/"
+            "invalid. A historical_percentile badge must name the dataset whose shipped rows it "
+            "was computed from so the gate can recompute it.",
+            where,
+        ))
+        return
+    ds = _dataset_by_id(bundle, src_id)
+    if ds is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.source_dataset_id={src_id!r} does not resolve to any dataset id in this "
+            "story, so stats.historical_percentile cannot be recomputed.",
+            where,
+        ))
+        return
+
+    declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    if move_field not in declared:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.historical_percentile references column {move_field!r}, absent from the "
+            f"declared columns of dataset {src_id!r}. The percentile rank cannot be recomputed.",
+            where,
+        ))
+        return
+
+    rec = _historical_percentile_from_rows(
+        ds.get("rows", []), move_field, observed=float(claimed_observed)
+    )
+    if rec is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.historical_percentile could not be recomputed from dataset {src_id!r}: column "
+            f"{move_field!r} is degenerate (fewer than 2 clean numeric values — a percentile needs "
+            "a distribution).",
+            where,
+        ))
+        return
+
+    if int(claimed_n) != rec["n"]:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.historical_percentile.n={int(claimed_n)} does not equal the {rec['n']} clean "
+            f"values recomputed from {src_id!r} for {move_field!r}. Set n to the recomputed count.",
+            where,
+        ))
+        return
+
+    if abs(rec["percentile_rank"] - float(claimed_rank)) > HISTORICAL_PERCENTILE_TOLERANCE:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.historical_percentile.percentile_rank={float(claimed_rank):.4f} does NOT match "
+            f"the value recomputed from the shipped rows of {src_id!r}: actual "
+            f"percentile_rank={rec['percentile_rank']:.4f} "
+            f"(|Δ|={abs(rec['percentile_rank'] - float(claimed_rank)):.4f} > tol "
+            f"{HISTORICAL_PERCENTILE_TOLERANCE:.4f}) for observed={float(claimed_observed):.4f}. "
+            "A number you did not compute is prose.",
+            where,
+        ))
+        return
+    # else (percentile rank within tolerance and n consistent): verified clean — silence.
 
 
 def _verify_categorical_decomposition(bundle, stats, where, findings):
