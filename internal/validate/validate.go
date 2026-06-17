@@ -256,6 +256,23 @@ func Bundle(raw json.RawMessage) (*Story, error) {
 		errs = append(errs, validateStats(vis)...)
 	}
 
+	// 7. Genre-aware enforcement. Runs AFTER schema + cross-field passes. Resolve
+	// the genre (agent_type, else journalist) and apply its top-level contract.
+	// For journalist this is a no-op — every required field is already guaranteed
+	// by the schema's top-level `required` and nothing is forbidden — so it can
+	// never reject a bundle the schema accepted. The unknown-genre branch is
+	// defense-in-depth (the agent_type enum already rejects unknowns upstream).
+	rule, gerr := resolveGenre(&story)
+	if gerr != nil {
+		errs = append(errs, gerr.Error())
+	} else {
+		var top map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &top); err != nil {
+			return nil, &ValidationError{Errors: []string{"decode error: " + err.Error()}}
+		}
+		errs = append(errs, enforceGenre(rule, top)...)
+	}
+
 	if len(errs) > 0 {
 		return nil, &ValidationError{Errors: errs}
 	}
