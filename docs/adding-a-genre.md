@@ -1,0 +1,155 @@
+# Adding a genre
+
+The Story bundle is the one data contract; each **agent genre** declares its own required
+format on top of it. A genre is wired through a **four-seam registry** — schema, Go,
+Python, frontend — plus one example bundle. Absence of an `agent_type` always resolves to
+the **journalist** default at every seam, so existing bundles keep validating and rendering
+unchanged.
+
+This guide walks the four seams in order, with the exact file paths and the minimal change
+each needs. **Consulting** is the first non-default genre and the reference implementation
+for everything below — grep for `consulting` in each file to see the worked example. We use
+a hypothetical `data-engineer` genre as the running placeholder.
+
+## Key invariant (read first)
+
+> The certified data core — `core/integrity.py` (recompute-every-stat-from-raw-rows) and
+> the integrity gate it powers — stays **genre-blind**. A new genre never touches the data
+> math. `datasets`, `visuals`, and the recomputed stats are the only sourced, certified
+> surfaces; a genre adds **only** an `agent_type` value and, optionally, a structured
+> `payload`. If your genre needs to relax or change a numeric check, stop — that is not a
+> genre concern.
+
+## Seam 1 — Schema branch (`schema/story.schema.json` → embedded copy)
+
+The schema is **dual-file** and must stay **byte-identical**:
+
+- `schema/story.schema.json` — **canonical**, used by `agents/journalist/submit.py` for
+  client-side pre-validation.
+- `internal/validate/story.schema.json` — an `//go:embed` copy compiled into the Go binary
+  (the copy the server actually enforces).
+
+`TestSchemaFilesByteIdentical` in `internal/validate/schema_sync_test.go` fails if they
+drift. **Always edit the canonical root file first, then copy it verbatim to the embedded
+path** (e.g. `cp schema/story.schema.json internal/validate/story.schema.json`).
+
+In the canonical file:
+
+1. **Add the enum value.** Add your genre's name to the `agent_type` property's `enum`. The
+   enum — not the `allOf` — is what rejects an unknown genre.
+2. **Add a `<Genre>Payload` $def** (only if your genre needs a structured payload). Define
+   it under `$defs` named `<Genre>Payload` (e.g. `ConsultingPayload`), following the
+   convention documented in the `$comment-genre-payload-slot` key. Journalist has no payload
+   $def — its `payload` stays the loose generic object.
+3. **Add an `allOf` if/then block.** Add one block to the top-level `allOf`. Its `if`
+   **must** carry `"required": ["agent_type"]` plus `"properties": { "agent_type": { "const":
+   "<genre>" } }`. That guard is why an **absent** `agent_type` matches no block — so no
+   `then` fires and the bundle is validated purely by the journalist-default top-level shape
+   (full back-compat). The `then` adds the genre's constraints, e.g. for consulting it makes
+   `payload` required and `$ref`s `#/$defs/ConsultingPayload`. A genre with no extra schema
+   constraints can use `"then": true` (as journalist does).
+4. **Copy canonical → embedded**, then run `go test ./internal/validate/...` so
+   `TestSchemaFilesByteIdentical` passes.
+
+## Seam 2 — Go genre table (`internal/validate/genre.go`)
+
+Add a const for the new `agent_type` value and a `genreTable` entry:
+
+- Share the genre-neutral envelope via the existing `baseRequiredTopLevel` slice for
+  `requiredTopLevel` (do **not** duplicate the literal — both journalist and consulting
+  reference the same backing slice; adding requirements the schema does not also require
+  would reject bundles the schema accepts).
+- Set `forbiddenTopLevel` (usually `nil`) and `payloadRequired` (consulting sets it `true`
+  as defense-in-depth alongside the schema's `then`, catching a `Story` built directly that
+  bypassed schema validation).
+
+`resolveGenre` (absent `agent_type` → `defaultGenre`, unknown → error) and `enforceGenre`
+run inside `Bundle()` in `internal/validate/validate.go`, **after** JSON-Schema validation
+and the cross-field passes. No change to `Bundle()` is needed — that is the point of the
+table.
+
+## Seam 3 — Python registry (`core/genre.py` + `agents/<genre>/genre.py`)
+
+`core/genre.py` is the **genre-neutral** protocol: the `Genre` dataclass and the
+`register`/`resolve` registry, with `DEFAULT_AGENT_TYPE = "journalist"`. It must stay
+import-clean of `agents/*` — dependencies flow downward only, never the reverse.
+
+Create `agents/<genre>/genre.py` that **self-registers** at import time (mirror
+`agents/consulting/genre.py`):
+
+1. `from core import genre as genre_core`.
+2. Define the genre's `required_top_level` envelope (the consulting/journalist base is the
+   same 8 fields; `payload` is not listed — its presence is enforced by the schema and the
+   payload validator).
+3. Build a `genre_core.Genre(agent_type=..., required_top_level=..., payload_validator=...,
+   editorial_checks=...)` and call `genre_core.register(...)` at module scope. Registration
+   is idempotent (last-writer-wins), so repeated test imports are safe.
+4. **Hooks** (both optional, default `None` == no-op):
+   - `payload_validator(bundle) -> list[str]` — the authoring/submit-side mirror of the
+     schema's payload check (consulting's `validate_consulting_payload` checks `prose` +
+     `recommendations`). It asserts **nothing** about datasets/visuals/stats.
+   - `editorial_checks(bundle, finding_factory) -> findings` — genre-specific editorial
+     findings (the journalist adapts `editorial_journalist.run_editorial_checks`; consulting
+     supplies none).
+
+`agents/journalist/submit.py` resolves the genre from the bundle's `agent_type`
+(`genre_core.resolve(...)`, absent → journalist) and applies its `required_top_level` plus
+the payload/editorial hooks. Importing the genre package is what registers it, so an
+entrypoint must `import agents.<genre>.genre` for its side effect before resolving.
+
+Add tests under `agents/<genre>/tests/` (see `agents/consulting/tests/`). Run them with
+unittest discover (this repo does **not** use pytest):
+
+```bash
+python3 -m unittest discover -s agents/<genre>/tests -p "test_*.py"
+```
+
+## Seam 4 — Frontend renderer (`frontend/src/renderers/registry.ts`)
+
+Create `frontend/src/renderers/<Genre>Renderer.tsx` that **reuses the shared data/visual
+layer** — `StoryHeader`, `VisualBlock`, `SourceList` — and renders the genre's extra
+payload on top (see `ConsultingRenderer.tsx`, which defensively narrows the loose
+`story.payload` to its own shape and still draws the shared layer if the payload is
+malformed).
+
+Register it in `frontend/src/renderers/registry.ts`:
+
+```ts
+const registry: Record<string, StoryRenderer> = {
+  journalist: JournalistStoryRenderer,
+  consulting: ConsultingRenderer,
+  // <genre>: <Genre>Renderer,
+};
+```
+
+`getRenderer(agent_type)` falls back to the journalist renderer for an absent **or** unknown
+`agent_type` (with a `console.warn`), so an unexpected genre never breaks rendering.
+`StoryPage.tsx` calls `getRenderer(story.agent_type)`. Add a case to
+`frontend/src/test/registry.test.ts`.
+
+## Storage, authoring, and example
+
+- **Storage needs nothing per-genre.** The `agent_type` column added in store migration v2
+  (`internal/store/store.go`) is generic and nullable; `NULL` means the journalist default
+  (no backfill).
+- **Authoring:** `core/bundle_builder.py` exposes `set_agent_type(...)` and `set_payload(...)`.
+  They emit the keys **only when set**, so a journalist bundle stays byte-identical (no
+  `agent_type` key, never stamped to `"journalist"`).
+- **Add an example** under `schema/examples/` (see `schema/examples/consulting-story.json`)
+  and add tests at each layer (Go `internal/validate/consulting_test.go`, Python
+  `agents/consulting/tests/`, frontend `registry.test.ts`).
+- **Wire the new Python suite into CI.** The suites are discovered per-directory, so add a
+  discover step for `agents/<genre>/tests` to `.github/workflows/ci.yml` (mirroring the
+  `agents/consulting/tests` step) — otherwise the suite never runs in CI.
+
+## Checklist
+
+- [ ] `agent_type` enum value added (canonical schema)
+- [ ] `<Genre>Payload` $def added (if structured payload) + `allOf` if/then block with the
+      `required: [agent_type]` guard
+- [ ] embedded copy synced; `go test ./internal/validate/...` green (byte-identity test)
+- [ ] `genreTable` entry in `internal/validate/genre.go` (shares `baseRequiredTopLevel`)
+- [ ] `agents/<genre>/genre.py` self-registers a `Genre` (+ hooks) + tests + CI discover step
+- [ ] `<Genre>Renderer.tsx` + `registry.ts` entry + `registry.test.ts` case
+- [ ] example under `schema/examples/`
+- [ ] data math untouched — `core/integrity.py` stays genre-blind

@@ -43,6 +43,15 @@ Vega-Lite visuals + optional articles) validated end to end. The contract carrie
 optional `agent_type` field (enum, default `journalist`) and an optional loose `payload`
 object to support future agent types.
 
+Each agent **genre** declares its own required format through a four-seam **genre
+registry**: the JSON Schema (`agent_type` enum + per-genre `allOf` if/then + `<Genre>Payload`
+$defs), the Go genre table (`internal/validate/genre.go`), the Python registry
+(`core/genre.py` + per-genre self-registration under `agents/<genre>/genre.py`), and the
+frontend renderer registry (`frontend/src/renderers/registry.ts`). Absent `agent_type`
+resolves to the journalist default at every seam, and the certified data core stays
+genre-blind. **Consulting** is the first non-default genre (it adds a structured
+`payload`). To add one, see [`docs/adding-a-genre.md`](docs/adding-a-genre.md).
+
 | Layer | Stack | Location |
 |-------|-------|----------|
 | Data contract | JSON Schema (draft 2020-12) | `schema/`, `internal/validate/` |
@@ -87,10 +96,14 @@ resolves to a `Dataset` in the same story, every encoded column exists, every da
 carries full provenance. A single bearer token (`AUTH_TOKEN`) guards write/admin
 endpoints. Layout: `cmd/server`, `internal/api`, `internal/store`, `internal/validate`.
 
-> The schema lives in **two** files that must stay in sync: `schema/story.schema.json`
-> (used by `agents/journalist/submit.py` for client-side pre-validation) and
-> `internal/validate/story.schema.json` (embedded into the Go binary). The Go server
-> enforces its embedded copy.
+> The schema is a **dual-file** contract that must stay byte-identical:
+> `schema/story.schema.json` is **canonical** (used by `agents/journalist/submit.py`
+> for client-side pre-validation), and `internal/validate/story.schema.json` is an
+> `//go:embed` copy compiled into the Go binary (the copy the server enforces).
+> `TestSchemaFilesByteIdentical` in
+> [`internal/validate/schema_sync_test.go`](internal/validate/schema_sync_test.go)
+> fails if they drift. **Any schema edit must touch BOTH files** — edit the canonical
+> root file, then copy it verbatim to the embedded path.
 
 | Method | Path | Auth | Purpose |
 |--------|------|------|---------|
@@ -230,20 +243,21 @@ passes schema validation — always run `mapcheck.py` first.
 ## Testing
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs three jobs: Go, Python,
-and Frontend. The Python job runs **three** discover steps sequentially (the suites share
-the package name `tests`, so a single rootdir collection collides — each must be
-discovered per-directory).
+and Frontend. The Python suites share the package name `tests`, so a single rootdir
+collection collides — each must be discovered **per-directory**. This repo uses
+`unittest`, **not** pytest. CI runs the `core/`, `agents/journalist/`,
+`agents/consulting/`, and `catalog/` suites as separate discover steps.
 
 ```bash
 # Go: build, vet, unit tests (schema + cross-field validation, store, handlers)
 go build ./... && go vet ./... && go test ./...
 
-# Python — run the three suites SEPARATELY (package-name collision if combined):
-python3 -m unittest discover -s core/tests              -p "test_*.py"
-python3 -m unittest discover -s agents/journalist/tests -p "test_*.py"
-python3 -m unittest discover -s catalog/tests           -p "test_*.py"
-# (If you prefer pytest: `pytest core/tests`, `pytest agents/journalist/tests`,
-#  and `pytest catalog/tests` in separate invocations.)
+# Python — run each suite SEPARATELY with unittest discover (package-name collision
+# if combined; this repo uses unittest, not pytest):
+python3 -m unittest discover -s core/tests               -p "test_*.py"
+python3 -m unittest discover -s agents/journalist/tests  -p "test_*.py"
+python3 -m unittest discover -s agents/consulting/tests  -p "test_*.py"
+python3 -m unittest discover -s catalog/tests            -p "test_*.py"
 
 # Frontend: typecheck, lint, build, and vitest
 cd frontend && npx tsc --noEmit && npm run lint && npm run build && npm test
