@@ -15,23 +15,34 @@ unchanged. This file covers only what is genre-specific to consulting.
 
 Consulting work often runs on **internal or client-provided data** (spreadsheets,
 extracts, files you were handed), which is exactly the data you must not lose to /tmp.
-Pick your `slug` early and work inside `reports/<slug>/` from the start, via the
-genre-neutral helper:
+Pick a **throwaway slug** early and work inside `reports/<slug>/` from the start, via the
+genre-neutral helper — don't lock the slug to a finding before the data picks the story;
+`ws.rename("the-real-slug")` once it does.
 
 ```python
 from core.report_workspace import ReportWorkspace
-ws = ReportWorkspace.create(slug="your-slug", title="Engagement title", agent_type="consulting")
+ws = ReportWorkspace.create(slug="scratch-2026-06", title="Engagement title", agent_type="consulting")
 ```
 
 - **Raw inputs → `reports/<slug>/raw/`**, verbatim, with provenance and a content hash —
   fetched files *and* internal/given spreadsheets:
   `ws.register_raw("/path/to/internal.xlsx", source="<client extract / URL / origin>")`.
-- **Your scripts → `reports/<slug>/scripts/`**, each with a one-line purpose:
-  `ws.register_script("derive_margins.py", purpose="…")`.
+  Pass a structured `fetch=` record for a flaky source, and `skip_if_hash_matches=True` to
+  skip the re-copy on an unchanged re-run.
+- **Register each script the moment you write it — don't batch at the end** — each with a
+  one-line purpose and its lineage edges:
+  `ws.register_script("derive_margins.py", purpose="…", consumes=[...], produces=[...])`.
+- **Intermediate/joined tables → `register_derived`**, e.g.
+  `ws.register_derived("margins.csv", produced_by="derive_margins.py")`, so the lineage
+  (raw → script → derived → bundle) isn't a black box. `derived/` is human provenance
+  ONLY — every certified badge is recomputed from the rows shipped in the bundle, never
+  from a derived file.
 - The manifest (`reports/<slug>/manifest.json`) is the auditable index the helper keeps
   current. The certified bundle is copied in and the manifest finalized automatically on a
-  successful submit — you do not hand-write it. If the slug changes, `ws.rename("new-slug")`
-  moves the folder and keeps the manifest consistent.
+  successful submit — you do not hand-write it. If local validation passes but the live
+  POST hasn't landed (or a stale server rejected it), `ws.mark_certified(bundle)` records
+  the validated bundle in the `certified` limbo; a real successful submit advances it to
+  `submitted`.
 
 `reports/` is gitignored — it never enters version control, which is what lets it hold
 proprietary client material safely. (Serving any of this raw material to the frontend, and

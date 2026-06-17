@@ -415,24 +415,38 @@ the surviving candidates by composite order rather than forcing a gate-failed on
 
 ### Stage 4 — Fetch / assemble the real data
 
-**Open your report workspace first — never work out of /tmp.** Pick your `slug` now
-(lowercase, hyphen-separated, URL-safe — the same one the bundle will carry in Stage 5)
-and create `reports/<slug>/` via the genre-neutral helper, then keep every byte you
-gather inside it. This is how gathered data and the scripts behind it survive the run
-instead of vanishing from /tmp:
+**Open your report workspace first — never work out of /tmp.** Pick a **throwaway slug**
+now (lowercase, hyphen-separated, URL-safe) and create `reports/<slug>/` via the
+genre-neutral helper, then keep every byte you gather inside it. Don't agonize over the
+slug — you have not seen the data yet, so don't lock it to a finding; once the data picks
+the story, `ws.rename("the-real-slug")` once and the bundle carries that slug in Stage 5.
+This is how gathered data and the scripts behind it survive the run instead of vanishing
+from /tmp:
 ```python
 from core.report_workspace import ReportWorkspace
-ws = ReportWorkspace.create(slug="your-slug", title="Working title")  # idempotent
+ws = ReportWorkspace.create(slug="scratch-2026-06", title="Working title")  # idempotent
 ```
 - **Raw inputs → `reports/<slug>/raw/`.** Every file you fetch or are given goes in
   verbatim, recorded with its provenance and a content hash:
-  `ws.register_raw("/path/to/download.csv", source="<exact URL or origin>")`.
-- **Your scripts → `reports/<slug>/scripts/`.** Each fetch/derive/build script you write
-  gets recorded with a one-line purpose: `ws.register_script("fetch_dhs.py", purpose="…")`.
+  `ws.register_raw("/path/to/download.csv", source="<exact URL or origin>")`. For a flaky
+  source, pass a structured `fetch=` record (method/headers/params/notes) so it is
+  replayable from the manifest. On a re-run, `skip_if_hash_matches=True` skips the re-copy
+  when the bytes are unchanged — cheap offline iteration.
+- **Register each script the moment you write it — don't batch at the end.**
+  `ws.register_script("fetch_dhs.py", purpose="…", consumes=[...], produces=[...])`. The
+  optional `consumes`/`produces` filename lists wire the lineage DAG (raw → script →
+  derived → bundle).
+- **Intermediate/joined tables → `register_derived`.** When you compute a middle table (a
+  join, a cleaned cut, a fit's outputs), record it so the lineage isn't a black box:
+  `ws.register_derived("joined.csv", produced_by="join_dhs.py")`. NOTE: `derived/` is
+  human provenance ONLY — every certified badge is still recomputed from the rows you ship
+  in the bundle, never from a derived file. Don't treat a derived table as evidence.
 - The manifest (`reports/<slug>/manifest.json`) is the auditable index; the helper keeps it
   current. The certified bundle is copied in and the manifest finalized automatically on a
-  successful submit (Stage 5) — you do not hand-write the manifest. If your slug changes,
-  `ws.rename("new-slug")` moves the folder and keeps the manifest consistent.
+  successful submit (Stage 5) — you do not hand-write the manifest. If a local validation
+  passes but the live POST hasn't landed (or a stale server rejected it), call
+  `ws.mark_certified(bundle)` to record the validated bundle in the `certified` limbo;
+  finalize → `submitted` happens automatically on a real successful submit.
 
 **Catalog path (preferred):** run `catalog/fetch.py` for the entries you need, then
 `catalog/join.py <id_a> <id_b>` for the relationship. Copy the joined rows and the printed
