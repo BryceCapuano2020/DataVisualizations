@@ -91,18 +91,24 @@ displayed?
 | 2 | A genuine cross-source join or a normalization flip that re-ranks a famous leaderboard. |
 | 3 | Derived insight that *controls for or exposes a confounder* — e.g. the relationship survives after partialling out the obvious driver, the per-capita/per-dollar cut reverses the raw one, **or a structure-first insight on a multivariate system: a typology (the population falls into N distinct profiles), the defiers of a certified joint model (residuals-as-subject), or a joint model honestly reported on collinear data.** |
 
-**Size/exposure confound for count/total outcomes (required before a relationship OR a null
-scores).** The confounder to control is usually wealth, but for a COUNT / TOTAL / EXTENT outcome
-(acres burned, deaths, cases, total emissions) it is SIZE / EXPOSURE — land area, population, the
-denominator, time at risk: bigger units have more of everything. A raw count-vs-driver correlation
-is a likely size artifact, and so is a raw "no relationship" **null** ("population doesn't predict
-acres") — the null can be size hiding the signal, or the signal can be size masquerading as a
-relationship. Neither scores as a derived finding until you hold size constant (residualize on /
-normalize by the size variable and read the partial r; on fresh rows `add_regression_from_dataset`
-with the size column as a covariate). A null shipped WITHOUT that control is the textbook trap, not
-a finding; a relationship that survives the size control, or a null that survives it, is the level-3
+**Obvious-confound control for a relationship OR a null (required before either scores).** Before
+a relationship or a null counts as a derived finding you must hold the OUTCOME's obvious confound
+constant — and which confound is obvious depends on the outcome:
+- a COUNT / TOTAL / EXTENT outcome (acres burned, deaths, cases, total emissions) is a SIZE /
+  EXPOSURE artifact — land area, population, the denominator, time at risk: bigger units have more
+  of everything;
+- a SHARE / RATE / PROPORTION outcome (women in parliament, a per-capita rate, a percentage) has
+  ALREADY divided out size, so size is the wrong control — its obvious confound is usually a
+  COVARIATE: WEALTH (or development, democracy, education).
+A raw driver-vs-outcome correlation is a likely confound artifact, and so is a raw "no relationship"
+**null** ("population doesn't predict acres"; "wealth doesn't predict women in parliament") — the
+null can be the confound hiding the signal, or the signal can be the confound masquerading as a
+relationship. Neither scores as a derived finding until you hold that confound constant (residualize
+on / adjust for it and read the partial r; on fresh rows `add_regression_from_dataset` with the
+confound column as a covariate). A null shipped WITHOUT that control is the textbook trap, not a
+finding; a relationship that survives the control, or a null that survives it, is the level-3
 synthesis move. "Populous/large units have large total X" (the tautology row above) is the
-uncontrolled version of exactly this.
+uncontrolled COUNT version of exactly this; "rich units do X more" is the uncontrolled RATE version.
 
 **Collinearity-honesty failure (caps Synthesis below the top band — and on collinear data is
 actively misleading).** When the candidate predictors are collinear (the multivariate model

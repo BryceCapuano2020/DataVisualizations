@@ -801,20 +801,25 @@ values are looked up onto it. Include a **join-key column that matches the geome
    badge matches the integrity recompute. On the `stats` badge set `source_dataset_id` to the
    derived join's id and `value_columns` to the two correlated columns so the integrity gate
    can recompute and verify it.
-5. **Control for the OBVIOUS confound before you ship the link — or the null.** The usual
-   suspect cross-country is wealth, but for a COUNT / TOTAL / EXTENT outcome (acres burned,
-   deaths, cases, total emissions) the obvious confound is SIZE / EXPOSURE: bigger units — more
-   land area, more people, a larger denominator, more time at risk — have more of everything, so
-   a raw count-vs-driver correlation **AND** a raw "no relationship" null are size artifacts until
-   you hold size constant. Control with `catalog/derive.py residualize <outcome> <predictor>
-   <control>` (catalog ids) or, on fresh / in-bundle rows, `add_regression_from_dataset(ds,
-   outcome=Y, predictors=[size, predictor])` and read the predictor's certified `partial_r`
-   (≈0 ⇒ it was the size confound — the null survives; still substantial ⇒ a genuine finding).
-   Make whether the link *survives or collapses* — or whether the null *survives* the size
-   control — the relate beat's finding; ship the residualized/regressed derived dataset and report
-   `headline_partial_r` / the badge `partial_r` alongside the raw number, heeding the pooled-panel
-   warning. That confounder-controlled cut is the single highest-value synthesis move and what
-   lifts a pair off `scoring.md`'s textbook-trap floor — and shipping a null WITHOUT it is the trap.
+5. **Control for the OBVIOUS confound before you ship the link — or the null.** WHICH confound
+   is "obvious" depends on the OUTCOME, so name it before you reach for size out of habit:
+   - a **COUNT / TOTAL / EXTENT** outcome (acres burned, deaths, cases, total emissions) is a
+     SIZE / EXPOSURE artifact — bigger units (more land area, more people, a larger denominator,
+     more time at risk) have more of everything;
+   - a **SHARE / RATE / PROPORTION** outcome (women in parliament, deaths *per capita*, a
+     percentage) has ALREADY divided out size, so size is the wrong control — its obvious confound
+     is usually a COVARIATE: WEALTH (or development, democracy, education).
+   Either way a raw driver-vs-outcome correlation **AND** a raw "no relationship" null are confound
+   artifacts until you hold that confound constant. Control with `catalog/derive.py residualize
+   <outcome> <predictor> <control>` (catalog ids) or, on fresh / in-bundle rows,
+   `add_regression_from_dataset(ds, outcome=Y, predictors=[confound, predictor])` and read the
+   predictor's certified `partial_r` (≈0 ⇒ it was the confound — the null survives; still
+   substantial ⇒ a genuine finding). Make whether the link *survives or collapses* — or whether the
+   null *survives* the control — the relate beat's finding; ship the residualized/regressed derived
+   dataset and report `headline_partial_r` / the badge `partial_r` alongside the raw number, heeding
+   the pooled-panel warning. (This is an association under adjustment, never proof of cause.) That
+   confounder-controlled cut is the single highest-value synthesis move and what lifts a pair off
+   `scoring.md`'s textbook-trap floor — and shipping a null WITHOUT it is the trap.
 
 **Articles** (2–3): real, publicly-accessible URLs that motivate or corroborate the
 question. Include `title`, `url`, `publisher`, `published_at` (RFC3339). No blurbs.
