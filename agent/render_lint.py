@@ -80,6 +80,16 @@ SKEW_MIN_POINTS = 5
 # distorts the length comparison and is bad practice — suggesting one there would be wrong.
 SKEW_RELEVANT_MARKS = ("point", "circle", "square", "line", "area", "tick")
 
+# A quantitative position channel that declares a PERCENT intent — either an axis
+# `format:"%"` (Vega multiplies the datum by 100 for the tick/tooltip label) or
+# `stack:"normalize"` (Vega treats each value as a 0–1 fraction of the group total) —
+# is, BY CONVENTION HERE, asserting its column is a 0–1 fraction. If the plotted column
+# actually carries values on a 0–100 percent scale (e.g. a "*_share" column at 43.53,
+# 60.68) the "%" format renders nonsense (4353.000000%) and normalize double-scales. We
+# flag any such channel whose plotted max exceeds this ceiling. 1.0 + a hair of slack
+# absorbs a legitimately-1.0 fraction and float noise without admitting a 0–100 column.
+PERCENT_FRACTION_MAX = 1.0 + 1e-9
+
 SEVERITY = {
     "point-label-crowding": "warn",      # the 57-point case — the strong tell
     "too-many-series": "warn",           # unreadable legend / indistinct colors
@@ -98,6 +108,12 @@ SEVERITY = {
     # A linear quantitative axis on a strongly right-skewed column — a log scale would read
     # better. Pure coaching (a log axis is a judgement call), so advisory and never promoted.
     "axis-skew-suggest-log": "advisory",
+    # A quantitative channel wired as a 0–1 fraction (axis format:"%" or stack:"normalize")
+    # whose plotted column is actually on a 0–100 percent scale — the "%" format renders a
+    # garbage tooltip (e.g. 4353%) and normalize double-scales. A real data/convention bug
+    # that ships blind to a browser, so warn (promoted to fatal under --strict) like the
+    # other render-breakage tells, not a soft advisory.
+    "percent-scale-mismatch": "warn",
 }
 
 
@@ -1254,6 +1270,84 @@ def _check_skewed_linear_axis(bundle, vis, where, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 6: a percent-scale column wired to a 0–1 fraction channel.
+#
+# A quantitative position channel that declares percent intent — axis `format:"%"`
+# (Vega multiplies by 100 for the label) or `stack:"normalize"` (Vega normalizes each
+# value as a 0–1 fraction of the group total) — is asserting BY CONVENTION that its bound
+# column is a 0–1 fraction. The live failure: a "*_share" column shipped on a 0–100 scale
+# (43.53, 60.68) under stack:"normalize" + format:"%", so a stacked-bar tooltip rendered
+# "4353.000000%". This static check flags such a channel whose plotted max exceeds 1.0,
+# catching the data/convention mismatch BEFORE it ships blind to a browser.
+# ---------------------------------------------------------------------------
+
+def _encoding_specs(vega_lite):
+    """Yield (encoding_dict, owning_spec) for the top-level encoding and the inner
+    encoding of a single facet/concat `spec` child — the levels where a position
+    channel's `stack`/`axis.format` actually drives a mark. Best-effort and shallow
+    (one level into `spec`), matching where the builder devices place these channels."""
+    if not isinstance(vega_lite, dict):
+        return
+    enc = vega_lite.get("encoding")
+    if isinstance(enc, dict):
+        yield enc, vega_lite
+    inner = vega_lite.get("spec")
+    if isinstance(inner, dict):
+        ie = inner.get("encoding")
+        if isinstance(ie, dict):
+            yield ie, inner
+
+
+def _declares_percent_fraction(channel):
+    """Does this encoding channel assert (by convention) that its column is a 0–1
+    fraction? True when it sets stack:"normalize" OR an axis format whose code ends in
+    '%' (Vega's percent format, which multiplies the datum by 100)."""
+    if not isinstance(channel, dict):
+        return None
+    if channel.get("stack") == "normalize":
+        return "stack:\"normalize\""
+    axis = channel.get("axis")
+    fmt = axis.get("format") if isinstance(axis, dict) else None
+    if isinstance(fmt, str) and fmt.strip().endswith("%"):
+        return f"axis format {fmt!r}"
+    return None
+
+
+def _check_percent_scale_mismatch(bundle, vis, where, findings):
+    vl = vis.get("vega_lite")
+    if not isinstance(vl, dict):
+        return
+    ds = _dataset_by_id(bundle, vis.get("dataset_id"))
+    if ds is None:
+        return
+    for enc, owner in _encoding_specs(vl):
+        for ch_name in ("x", "y", "theta", "radius"):
+            ch = _channel(enc, ch_name)
+            field = ch.get("field")
+            if not isinstance(field, str) or not field:
+                continue
+            reason = _declares_percent_fraction(ch)
+            if not reason:
+                continue
+            rng, simulable = _effective_numeric_range(ds, owner, field)
+            if not simulable or rng is None:
+                continue  # filter we can't simulate, or no numeric values — don't guess
+            _lo, hi = rng
+            if hi > PERCENT_FRACTION_MAX:
+                findings.append(Finding(
+                    "percent-scale-mismatch", SEVERITY["percent-scale-mismatch"],
+                    f"{ch_name} channel binds {field!r} with {reason} — that declares a 0–1 "
+                    f"FRACTION, but the column's plotted values reach {hi:g} (a 0–100 percent "
+                    f"scale). Vega's '%' format multiplies by 100, so a value like {hi:g} "
+                    f"renders as {hi * 100:g}% and stack:'normalize' double-scales. Ship "
+                    f"shares as 0–1 fractions (divide the column by 100) so '%'/normalize "
+                    f"read correctly, or drop the percent format and label the axis 'percent'.",
+                    where,
+                ))
+                return  # one finding per visual is enough
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -1276,6 +1370,7 @@ def run_render_checks(bundle):
         _check_scatter_overplot(bundle, vis, where, findings)
         _check_bar_categories(bundle, vis, where, findings)
         _check_skewed_linear_axis(bundle, vis, where, findings)
+        _check_percent_scale_mismatch(bundle, vis, where, findings)
     return findings
 
 

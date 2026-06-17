@@ -1015,5 +1015,106 @@ class TestAnnotationWellformed(unittest.TestCase):
                              if f.check == "annotation-malformed"))
 
 
+class TestPercentScaleMismatch(unittest.TestCase):
+    """The percent-scale guard: a quantitative channel wired as a 0–1 fraction (axis
+    format:"%" or stack:"normalize") whose column is actually on a 0–100 percent scale
+    is flagged — the live "4353.000000%" stacked-bar tooltip bug — while a genuine 0–1
+    fraction column under the same encoding is silent."""
+
+    def _share_ds(self, values, field="share"):
+        rows = [{"country": f"c{i}", field: v} for i, v in enumerate(values)]
+        return _ds("shares", [
+            {"name": "country", "type": "string"},
+            {"name": field, "type": "number"},
+        ], rows)
+
+    def _normalize_bar(self, field="share", fmt_pct=True, stack_normalize=True):
+        x = {"field": field, "type": "quantitative"}
+        if stack_normalize:
+            x["stack"] = "normalize"
+        if fmt_pct:
+            x["axis"] = {"format": "%"}
+        return {
+            "id": "v1", "dataset_id": "shares", "caption": "Composition by class.",
+            "vega_lite": {
+                "mark": "bar",
+                "encoding": {
+                    "x": x,
+                    "y": {"field": "country", "type": "nominal"},
+                    "color": {"field": "country", "type": "nominal"},
+                },
+            },
+        }
+
+    def test_0_100_share_under_normalize_and_pct_flagged(self):
+        # The live failure shape: South Korea employment share = 60.68 on a 0–100 scale,
+        # bound to x with stack:"normalize" + axis format:"%".
+        ds = self._share_ds([60.68, 43.53, 38.74, 0.19])
+        findings = render_lint.run_render_checks(_bundle([ds], [self._normalize_bar()]))
+        self.assertIn("percent-scale-mismatch", _checks(findings))
+
+    def test_0_1_fraction_under_normalize_and_pct_silent(self):
+        # The corrected convention: the same channel, but the column is a 0–1 fraction.
+        ds = self._share_ds([0.6068, 0.4353, 0.3874, 0.0019])
+        findings = render_lint.run_render_checks(_bundle([ds], [self._normalize_bar()]))
+        self.assertNotIn("percent-scale-mismatch", _checks(findings))
+
+    def test_format_pct_alone_on_0_100_column_flagged(self):
+        # axis format:"%" without stack:"normalize" is enough to assert a 0–1 fraction.
+        ds = self._share_ds([43.53, 12.0])
+        vis = self._normalize_bar(stack_normalize=False)
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("percent-scale-mismatch", _checks(findings))
+
+    def test_stack_normalize_alone_on_0_100_column_flagged(self):
+        # stack:"normalize" without a "%" format also asserts a 0–1 fraction.
+        ds = self._share_ds([60.68, 38.74])
+        vis = self._normalize_bar(fmt_pct=False)
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("percent-scale-mismatch", _checks(findings))
+
+    def test_no_percent_intent_on_0_100_column_silent(self):
+        # A plain percent column with NO "%"/normalize encoding is a legitimate 0–100
+        # axis (e.g. a renewables-share-of-energy bar) — must not be flagged.
+        ds = self._share_ds([60.68, 38.74])
+        vis = self._normalize_bar(fmt_pct=False, stack_normalize=False)
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertNotIn("percent-scale-mismatch", _checks(findings))
+
+    def test_exactly_one_is_silent(self):
+        # A column whose max is exactly 1.0 (a full-share row) is a valid 0–1 fraction.
+        ds = self._share_ds([1.0, 0.4, 0.6])
+        findings = render_lint.run_render_checks(_bundle([ds], [self._normalize_bar()]))
+        self.assertNotIn("percent-scale-mismatch", _checks(findings))
+
+    def test_flagged_inside_faceted_spec(self):
+        # The percent intent can live in a facet/concat inner `spec` encoding.
+        ds = self._share_ds([55.0, 45.0])
+        vis = {
+            "id": "v1", "dataset_id": "shares", "caption": "Faceted composition.",
+            "vega_lite": {
+                "facet": {"field": "country", "type": "nominal"},
+                "spec": {
+                    "mark": "bar",
+                    "encoding": {
+                        "x": {"field": "share", "type": "quantitative",
+                              "stack": "normalize", "axis": {"format": "%"}},
+                        "y": {"field": "country", "type": "nominal"},
+                    },
+                },
+            },
+        }
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertIn("percent-scale-mismatch", _checks(findings))
+
+    def test_blocks_under_strict_only(self):
+        ds = self._share_ds([60.68, 43.53])
+        findings = render_lint.run_render_checks(_bundle([ds], [self._normalize_bar()]))
+        mismatch = _by_check(findings, "percent-scale-mismatch")
+        self.assertTrue(mismatch)
+        self.assertTrue(all(f.is_fatal(strict=True) for f in mismatch))
+        self.assertFalse(any(f.is_fatal(strict=False) for f in mismatch))
+
+
 if __name__ == "__main__":
     unittest.main()
