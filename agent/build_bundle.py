@@ -82,9 +82,11 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     regress_from_rows,
     residuals_from_rows,
     within_regress,
+    within_regress_from_rows as _within_regress_from_rows,
     cluster_entities,
     segment_series_from_rows,
     decompose_association,
+    decompose_association_from_rows,
     _ols_multi,
     _is_right_skewed,
     multi_join,
@@ -520,6 +522,177 @@ class BundleBuilder:
             return None
         return " and ".join(parts) + "."
 
+    # --- fresh (hand-built / fresh-fetched) datasets ---
+
+    def add_fresh_dataset(self, ds_id, columns, rows, source_url, publisher, license,
+                          retrieved_at=None, derived_from=None, methodology_note=None):
+        """Append a HAND-BUILT (fresh-fetched) dataset to the bundle, exactly like the
+        catalog path does — registering its id — so the certified fresh devices
+        (add_*_from_dataset) can run their `*_from_rows` cores on its shipped rows.
+
+        Unlike add_catalog_dataset this coerces NOTHING: the caller supplies already-typed
+        rows (key columns as strings, numeric columns as floats), which the gate reads back
+        verbatim. This is the supported way to get fresh rows into the bundle when the data
+        is not a catalog id.
+
+        `columns` is a list of {"name", "type"} dicts (type one of number/string/date), and
+        every row is a dict over those names. Provenance (`source_url`/`publisher`/`license`)
+        is required and copied straight onto the dataset; `retrieved_at` defaults to now
+        (RFC3339). If `derived_from` is given it must resolve to ids already in this bundle
+        (a fresh dataset derived from other shipped datasets) — otherwise a ValueError is
+        raised; pass a `methodology_note` describing how it was derived in that case. Returns
+        the dataset id.
+        """
+        if not ds_id or not isinstance(ds_id, str):
+            raise ValueError("add_fresh_dataset needs a non-empty string ds_id.")
+        if ds_id in self._dataset_ids:
+            raise ValueError(f"dataset id {ds_id!r} already in this bundle; pass a fresh id.")
+        if not isinstance(columns, list) or not columns:
+            raise ValueError("add_fresh_dataset needs a non-empty `columns` list.")
+        col_names = []
+        for c in columns:
+            if not isinstance(c, dict) or not isinstance(c.get("name"), str) or not c["name"]:
+                raise ValueError(
+                    f"each column must be a dict with a non-empty 'name' (got {c!r}).")
+            if c.get("type") not in ("number", "string", "date"):
+                raise ValueError(
+                    f"column {c.get('name')!r} type must be one of number/string/date "
+                    f"(got {c.get('type')!r}).")
+            col_names.append(c["name"])
+        if not isinstance(rows, list) or not rows:
+            raise ValueError("add_fresh_dataset needs a non-empty `rows` list.")
+        col_name_set = set(col_names)
+        for r in rows:
+            if not isinstance(r, dict):
+                raise ValueError(f"each row must be a dict (got {r!r}).")
+            extra = set(r) - col_name_set
+            if extra:
+                raise ValueError(
+                    f"row carries column(s) {sorted(extra)!r} not in the declared columns "
+                    f"{col_names!r}.")
+        if not (source_url and publisher and license):
+            raise ValueError(
+                "add_fresh_dataset needs source_url, publisher, and license (fresh data "
+                "still has to carry its provenance).")
+
+        ds = {
+            "id": ds_id,
+            "columns": [{"name": c["name"], "type": c["type"]} for c in columns],
+            "rows": [dict(r) for r in rows],
+            "source_url": source_url,
+            "publisher": publisher,
+            "license": license,
+            "retrieved_at": retrieved_at or _now_rfc3339(),
+        }
+        if derived_from is not None:
+            parents = list(derived_from)
+            unknown = [p for p in parents if p not in self._dataset_ids]
+            if unknown:
+                raise ValueError(
+                    f"derived_from={parents!r} names dataset id(s) {unknown!r} not in this "
+                    "bundle; add the parents before deriving from them.")
+            ds["derived_from"] = parents
+            if methodology_note is not None:
+                ds["methodology_note"] = methodology_note
+        elif methodology_note is not None:
+            ds["methodology_note"] = methodology_note
+        self._datasets.append(ds)
+        self._dataset_ids.add(ds_id)
+        return ds_id
+
+    def _fresh_source_meta(self, dataset_id):
+        """Copy provenance off an in-bundle source dataset for a fresh derived dataset:
+        source_url / publisher / license verbatim, retrieved_at = now. Raises if the source
+        dataset is absent or missing any provenance field (a fresh fit must trace to a
+        sourced dataset)."""
+        ds = self._dataset(dataset_id)
+        missing = [k for k in ("source_url", "publisher", "license") if not ds.get(k)]
+        if missing:
+            raise ValueError(
+                f"dataset {dataset_id!r} is missing provenance field(s) {missing!r}; a fresh "
+                "fit derived from it cannot carry sourcing. Add it via add_fresh_dataset / "
+                "add_catalog_dataset with full provenance.")
+        return {
+            "source_url": ds["source_url"],
+            "publisher": ds["publisher"],
+            "license": ds["license"],
+            "retrieved_at": _now_rfc3339(),
+        }
+
+    def _fresh_clean_rows(self, dataset_id, fields):
+        """Pull CLEAN float rows for `fields` out of an in-bundle dataset, with the EXACT
+        drop-missing discipline the integrity verifiers use: a row is kept only when EVERY
+        named field coerces to a number (else it is dropped), so the n the fresh `*_from_rows`
+        core fits on equals the gate's recompute n by construction. Each returned row is a
+        dict {field: float} over `fields` only. Raises if a field is not a declared column of
+        the dataset (a clear error, mirroring the gate's structural failure)."""
+        ds = self._dataset(dataset_id)
+        declared = {c["name"] for c in ds["columns"]}
+        missing = [f for f in fields if f not in declared]
+        if missing:
+            raise ValueError(
+                f"column(s) {missing!r} are not declared on dataset {dataset_id!r} "
+                f"(have {sorted(declared)}).")
+        clean = []
+        for row in ds["rows"]:
+            vals = {}
+            ok = True
+            for f in fields:
+                v = self._coerce_number(row.get(f))
+                if v is None:
+                    ok = False
+                    break
+                vals[f] = v
+            if ok:
+                clean.append(vals)
+        return clean
+
+    @staticmethod
+    def _coerce_number(v):
+        """Float a value iff it is cleanly numeric (int/float or a numeric string), else
+        None — byte-identical to integrity._coerce_number so the fresh drop-missing rows are
+        EXACTLY the rows the gate keeps. Rejects bools and blanks."""
+        if isinstance(v, bool):
+            return None
+        if isinstance(v, (int, float)):
+            return float(v)
+        if isinstance(v, str):
+            s = v.strip()
+            if not s:
+                return None
+            try:
+                return float(s)
+            except ValueError:
+                return None
+        return None
+
+    @staticmethod
+    def _resolve_predictor_specs(clean_rows, predictors, log_skewed):
+        """Turn a `predictors` list — column names OR (name, "raw"|"log") tuples — into the
+        ordered (field, transform) specs a `*_from_rows` core takes, applying the SAME
+        right-skew auto-log rule multi_regress uses for a bare name when `log_skewed`:
+        transform "log" iff the column is strictly positive AND right-skewed, else "raw". An
+        explicit (name, transform) tuple is honored verbatim (transform must be raw|log).
+        clean_rows is the drop-missing float view the fit runs on (so the skew test sees the
+        same column the gate does)."""
+        specs = []
+        for p in predictors:
+            if isinstance(p, (list, tuple)):
+                if len(p) != 2 or p[1] not in ("raw", "log"):
+                    raise ValueError(
+                        f"predictor spec {p!r} must be (name, 'raw'|'log').")
+                specs.append((p[0], p[1]))
+                continue
+            if not isinstance(p, str) or not p:
+                raise ValueError(f"predictor {p!r} must be a column name or a (name, transform) tuple.")
+            col = [r[p] for r in clean_rows]
+            positive = all(v > 0 for v in col)
+            if log_skewed and positive and _is_right_skewed(col):
+                specs.append((p, "log"))
+            else:
+                specs.append((p, "raw"))
+        return specs
+
     def add_article(self, title, url, publisher, published_at):
         """Add a sourcing article (the news/report hook)."""
         self._articles.append({
@@ -665,12 +838,45 @@ class BundleBuilder:
         for pid in [outcome_id] + list(predictor_ids):
             self.add_catalog_dataset(pid, year=parent_year)
 
-        # --- Build the derived dataset id + columns from the engine's raw rows. ---
+        # --- Build the derived dataset id + the catalog-path note/provenance. ---
         year_tag = res.get("year")
         new_id = ds_id or (
             f"{outcome_id}-vs-" + "-".join(predictor_ids)
             + (f"-{year_tag}" if year_tag is not None else "")
         )
+        year_phrase = f" for {year_tag}" if year_tag is not None else ""
+        note = (
+            f"Multiple-regression join of catalog datasets {outcome_id!r} (outcome) on "
+            f"predictors {list(predictor_ids)!r} over {'+'.join(res['on'])}{year_phrase}, "
+            f"keeping only entities present in all. Columns {outcome_field!r} and the "
+            f"predictor columns carry verbatim parent values; the resid_* columns are the "
+            f"added-variable residuals (lead predictor and outcome residualized on the "
+            f"other predictors via OLS) for the partial-regression plot."
+        )
+        meta_o = _load_meta(outcome_id)
+        provenance_meta = {
+            "source_url": meta_o["source_url"], "publisher": meta_o["publisher"],
+            "license": meta_o["license"], "retrieved_at": _now_rfc3339(),
+        }
+        return self._emit_regression(
+            outcome_field=outcome_field, pred_fields=pred_fields, stats_block=stats_block,
+            pred_stats=pred_stats, rows=res["rows"], columns=res["columns"],
+            year_tag=year_tag, new_id=new_id,
+            derived_from=[outcome_id] + list(predictor_ids), provenance_meta=provenance_meta,
+            note=note, lead=lead, caption=caption, x_title=x_title, y_title=y_title,
+            tooltip=tooltip, visual_id=visual_id, callout=callout, annotations=annotations,
+        )
+
+    def _emit_regression(self, *, outcome_field, pred_fields, stats_block, pred_stats,
+                         rows, columns, year_tag, new_id, derived_from, provenance_meta,
+                         note, lead, caption, x_title, y_title, tooltip, visual_id,
+                         callout, annotations):
+        """SHARED downstream of add_regression / add_regression_from_dataset: from a fitted
+        envelope (outcome/predictor fields + the regress_from_rows stats block + the RAW
+        joined rows), build the added-variable plot, ship the derived dataset (RAW columns +
+        the two residual columns), attach the certified model badge, and add the visual. The
+        catalog and fresh paths build the SAME-shape envelope and call this, so the dataset
+        assembly / badge / visual logic lives in ONE place. Returns the visual id."""
         if new_id in self._dataset_ids:
             raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
 
@@ -678,7 +884,6 @@ class BundleBuilder:
         def _abeta(f):
             b = pred_stats[f].get("beta_std")
             return abs(b) if isinstance(b, (int, float)) else -1.0
-        lead_field = None
         if lead is not None:
             lead_field = _derive_safe_field(lead) if lead not in pred_fields else lead
             if lead_field not in pred_fields:
@@ -693,7 +898,6 @@ class BundleBuilder:
         # each other predictor's recorded transform so the residual slope equals the
         # controlled (partial) effect the badge certifies. With no other predictors the
         # AV plot degenerates to the raw lead-vs-outcome scatter.
-        rows = res["rows"]
         n = len(rows)
         transforms = {f: pred_stats[f]["transform"] for f in pred_fields}
         lead_col = [float(r[lead_field]) for r in rows]
@@ -726,8 +930,8 @@ class BundleBuilder:
         av_y = f"resid_{outcome_field}"
 
         # --- Assemble shipped rows: keys + label + RAW value cols + the two residuals. ---
-        key_cols = [c for c in res["columns"] if c in _KEY_COLS]
-        has_year = "year" in res["columns"] or year_tag is not None
+        key_cols = [c for c in columns if c in _KEY_COLS]
+        has_year = "year" in columns or year_tag is not None
         out_rows = []
         for i, r in enumerate(rows):
             nr = {}
@@ -746,36 +950,25 @@ class BundleBuilder:
             nr[av_y] = resid_y[i]
             out_rows.append(nr)
 
-        columns = [{"name": k, "type": "string"} for k in key_cols if k != "year"]
+        out_columns = [{"name": k, "type": "string"} for k in key_cols if k != "year"]
         if has_year:
-            columns.append({"name": "year", "type": "string"})
-        columns.append({"name": "country", "type": "string"})
-        columns.append({"name": outcome_field, "type": "number"})
+            out_columns.append({"name": "year", "type": "string"})
+        out_columns.append({"name": "country", "type": "string"})
+        out_columns.append({"name": outcome_field, "type": "number"})
         for f in pred_fields:
-            columns.append({"name": f, "type": "number"})
-        columns.append({"name": av_x, "type": "number"})
-        columns.append({"name": av_y, "type": "number"})
+            out_columns.append({"name": f, "type": "number"})
+        out_columns.append({"name": av_x, "type": "number"})
+        out_columns.append({"name": av_y, "type": "number"})
 
-        pred_human = ", ".join(predictor_ids)
-        year_phrase = f" for {year_tag}" if year_tag is not None else ""
-        note = (
-            f"Multiple-regression join of catalog datasets {outcome_id!r} (outcome) on "
-            f"predictors {list(predictor_ids)!r} over {'+'.join(res['on'])}{year_phrase}, "
-            f"keeping only entities present in all. Columns {outcome_field!r} and the "
-            f"predictor columns carry verbatim parent values; {av_x!r}/{av_y!r} are the "
-            f"added-variable residuals (lead predictor and outcome residualized on the "
-            f"other predictors via OLS) for the partial-regression plot."
-        )
-        meta_o = _load_meta(outcome_id)
         self._datasets.append({
             "id": new_id,
-            "columns": columns,
+            "columns": out_columns,
             "rows": out_rows,
-            "source_url": meta_o["source_url"],
-            "publisher": meta_o["publisher"],
-            "license": meta_o["license"],
-            "retrieved_at": _now_rfc3339(),
-            "derived_from": [outcome_id] + list(predictor_ids),
+            "source_url": provenance_meta["source_url"],
+            "publisher": provenance_meta["publisher"],
+            "license": provenance_meta["license"],
+            "retrieved_at": provenance_meta["retrieved_at"],
+            "derived_from": list(derived_from),
             "methodology_note": note,
         })
         self._dataset_ids.add(new_id)
@@ -825,6 +1018,82 @@ class BundleBuilder:
             "lead_field": lead_field, "av_x": av_x, "av_y": av_y,
         }
         return vid
+
+    def add_regression_from_dataset(self, dataset_id, outcome, predictors, caption=None,
+                                    lead=None, log_skewed=True, ds_id=None, visual_id=None,
+                                    callout=None, annotations=None, x_title=None,
+                                    y_title=None, tooltip=None):
+        """FRESH-DATA sibling of add_regression: fit the certified multivariate model on the
+        SHIPPED rows of an in-bundle dataset (hand-built via add_fresh_dataset, or any already-
+        added dataset) instead of joining catalog ids.
+
+        `outcome` is the outcome column; `predictors` is a list of column names OR
+        (name, "raw"|"log") tuples. A bare name gets multi_regress's right-skew auto-log
+        treatment when `log_skewed` (log iff strictly positive and right-skewed). The fit runs
+        on clean float rows pulled from `dataset_id` with the gate's exact drop-missing
+        discipline (a row is dropped if ANY needed column is non-numeric), via the SHARED
+        regress_from_rows core — so the badge n and numbers recompute identically in the
+        integrity gate. Ships a derived dataset (derived_from=[dataset_id]) carrying the needed
+        raw columns + the added-variable residual columns, attaches the SAME certified `model`
+        badge, and defaults to the added-variable plot — identical downstream to add_regression.
+        Returns the visual id."""
+        clean_rows, specs, env = self._fresh_regress_envelope(
+            dataset_id, outcome, predictors, log_skewed)
+        new_id = ds_id or f"{dataset_id}-vs-" + "-".join(f for f, _t in specs)
+        note = (
+            f"Multiple-regression fit of the shipped rows of dataset {dataset_id!r}: outcome "
+            f"{outcome!r} on predictors {[f for f, _t in specs]!r} "
+            f"(transforms {dict(specs)!r}) via catalog.derive.regress_from_rows (pure-stdlib "
+            f"OLS) over the {len(clean_rows)} rows where every needed column is numeric "
+            f"(drop-missing discipline). Columns {outcome!r} and the predictor columns carry "
+            f"the verbatim source values; the resid_* columns are the added-variable residuals "
+            f"for the partial-regression plot. The integrity gate recomputes the badge by "
+            f"refitting regress_from_rows on these same shipped rows."
+        )
+        return self._emit_regression(
+            outcome_field=outcome, pred_fields=[f for f, _t in specs],
+            stats_block=env["stats"], pred_stats=env["stats"]["predictors"],
+            rows=env["rows"], columns=env["columns"], year_tag=None, new_id=new_id,
+            derived_from=[dataset_id], provenance_meta=self._fresh_source_meta(dataset_id),
+            note=note, lead=lead, caption=caption, x_title=x_title, y_title=y_title,
+            tooltip=tooltip, visual_id=visual_id, callout=callout, annotations=annotations,
+        )
+
+    def _fresh_regress_envelope(self, dataset_id, outcome, predictors, log_skewed):
+        """Build a multi_regress-shaped envelope by fitting regress_from_rows on the clean
+        float rows of an in-bundle dataset. Returns (clean_rows, specs, envelope) where the
+        envelope mirrors multi_regress's output the catalog _emit_* helpers consume: it
+        carries `outcome_field`, `predictor_fields`, `rows` (clean float dicts the residual
+        math reads), `columns` (no key/year columns — a hand-built fresh fit is a pure cross-
+        section), and `stats` (the regress_from_rows sub-dict). Raises a clear ValueError when
+        a column is missing or the fit is underdetermined/singular (n <= k+1)."""
+        pred_names = [p[0] if isinstance(p, (list, tuple)) else p for p in predictors]
+        if not pred_names:
+            raise ValueError("add_regression_from_dataset needs at least 1 predictor.")
+        clean_rows = self._fresh_clean_rows(dataset_id, [outcome] + pred_names)
+        specs = self._resolve_predictor_specs(clean_rows, predictors, log_skewed)
+        core = regress_from_rows(clean_rows, outcome, specs)
+        if core is None:
+            raise ValueError(
+                f"regress_from_rows({outcome!r}, {[f for f, _t in specs]!r}) on dataset "
+                f"{dataset_id!r} returned no model: underdetermined (n={len(clean_rows)} "
+                f"<= predictors+1), singular design, or a log of a non-positive value. "
+                "Add more clean rows or drop a predictor.")
+        # multi_regress carries pooled/n_years/n_entities/warnings; a hand-built fresh fit is
+        # a pure cross-section, so those are absent/None — _emit_regression never reads them.
+        stats = dict(core)
+        stats["pooled"] = False
+        envelope = {
+            "outcome_field": outcome,
+            "predictor_fields": [f for f, _t in specs],
+            "rows": clean_rows,
+            "columns": [outcome] + [f for f, _t in specs],
+            "on": [],
+            "year": None,
+            "n": len(clean_rows),
+            "stats": stats,
+        }
+        return clean_rows, specs, envelope
 
     @staticmethod
     def _build_model_badge(source_dataset_id, outcome_field, pred_fields,
@@ -933,12 +1202,45 @@ class BundleBuilder:
             f"{outcome_id}-residuals-" + "-".join(predictor_ids)
             + (f"-{year_tag}" if year_tag is not None else "")
         )
+        year_phrase = f" for {year_tag}" if year_tag is not None else ""
+        note = (
+            f"Multiple-regression join of catalog datasets {outcome_id!r} (outcome) on "
+            f"predictors {list(predictor_ids)!r} over {'+'.join(res['on'])}{year_phrase}, "
+            f"keeping only entities present in all. {outcome_field!r} and the predictor "
+            f"columns carry verbatim parent values; 'predicted'/'residual'/'residual_z' are "
+            f"the OLS fit residuals — predicted is the joint model's fitted value, residual = "
+            f"actual - predicted (which entities the model over/under-predicts), and "
+            f"residual_z standardizes the residual (population sd). The largest |residual_z| "
+            f"rows are the entities that most defy the certified joint model."
+        )
+        meta_o = _load_meta(outcome_id)
+        provenance_meta = {
+            "source_url": meta_o["source_url"], "publisher": meta_o["publisher"],
+            "license": meta_o["license"], "retrieved_at": _now_rfc3339(),
+        }
+        return self._emit_residual_plot(
+            outcome_field=outcome_field, pred_fields=pred_fields, stats_block=stats_block,
+            pred_stats=pred_stats, rows=res["rows"], columns=res["columns"],
+            year_tag=year_tag, new_id=new_id,
+            derived_from=[outcome_id] + list(predictor_ids), provenance_meta=provenance_meta,
+            note=note, top=top, caption=caption, x_title=x_title, y_title=y_title,
+            tooltip=tooltip, visual_id=visual_id, callout=callout, annotations=annotations,
+        )
+
+    def _emit_residual_plot(self, *, outcome_field, pred_fields, stats_block, pred_stats,
+                            rows, columns, year_tag, new_id, derived_from, provenance_meta,
+                            note, top, caption, x_title, y_title, tooltip, visual_id,
+                            callout, annotations):
+        """SHARED downstream of add_residual_plot / add_residual_plot_from_dataset: from a
+        fitted envelope, build the residuals-as-subject dataset (RAW columns +
+        predicted/residual/residual_z via residuals_from_rows), attach the certified model
+        badge, and add the actual-vs-predicted visual. One source of truth for both the
+        catalog and fresh residual-plot paths. Returns the visual id."""
         if new_id in self._dataset_ids:
             raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
 
-        rows = res["rows"]
-        key_cols = [c for c in res["columns"] if c in _KEY_COLS]
-        has_year = "year" in res["columns"] or year_tag is not None
+        key_cols = [c for c in columns if c in _KEY_COLS]
+        has_year = "year" in columns or year_tag is not None
 
         # --- Build the SHIPPED rows first (full-precision floats), THEN compute the
         # residual columns from those exact float values so the gate's recompute (which
@@ -967,7 +1269,7 @@ class BundleBuilder:
 
         predictor_specs = [(f, pred_stats[f]["transform"]) for f in pred_fields]
         rr = residuals_from_rows(shipped_floats, outcome_field, predictor_specs)
-        if rr is None:  # pragma: no cover - multi_regress already proved the fit
+        if rr is None:  # pragma: no cover - the fit was already proved upstream
             raise ValueError(
                 "residuals_from_rows could not fit the shipped rows (underdetermined / "
                 "singular / log-of-nonpositive). Loosen the year/predictors.")
@@ -979,39 +1281,26 @@ class BundleBuilder:
             nr["residual"] = rz["residual"]
             nr["residual_z"] = rz["residual_z"]
 
-        columns = [{"name": k, "type": "string"} for k in key_cols if k != "year"]
+        out_columns = [{"name": k, "type": "string"} for k in key_cols if k != "year"]
         if has_year:
-            columns.append({"name": "year", "type": "string"})
-        columns.append({"name": "country", "type": "string"})
-        columns.append({"name": outcome_field, "type": "number"})
+            out_columns.append({"name": "year", "type": "string"})
+        out_columns.append({"name": "country", "type": "string"})
+        out_columns.append({"name": outcome_field, "type": "number"})
         for f in pred_fields:
-            columns.append({"name": f, "type": "number"})
-        columns.append({"name": "predicted", "type": "number"})
-        columns.append({"name": "residual", "type": "number"})
-        columns.append({"name": "residual_z", "type": "number"})
+            out_columns.append({"name": f, "type": "number"})
+        out_columns.append({"name": "predicted", "type": "number"})
+        out_columns.append({"name": "residual", "type": "number"})
+        out_columns.append({"name": "residual_z", "type": "number"})
 
-        pred_human = ", ".join(predictor_ids)
-        year_phrase = f" for {year_tag}" if year_tag is not None else ""
-        note = (
-            f"Multiple-regression join of catalog datasets {outcome_id!r} (outcome) on "
-            f"predictors {list(predictor_ids)!r} over {'+'.join(res['on'])}{year_phrase}, "
-            f"keeping only entities present in all. {outcome_field!r} and the predictor "
-            f"columns carry verbatim parent values; 'predicted'/'residual'/'residual_z' are "
-            f"the OLS fit residuals — predicted is the joint model's fitted value, residual = "
-            f"actual - predicted (which entities the model over/under-predicts), and "
-            f"residual_z standardizes the residual (population sd). The largest |residual_z| "
-            f"rows are the entities that most defy the certified joint model."
-        )
-        meta_o = _load_meta(outcome_id)
         self._datasets.append({
             "id": new_id,
-            "columns": columns,
+            "columns": out_columns,
             "rows": out_rows,
-            "source_url": meta_o["source_url"],
-            "publisher": meta_o["publisher"],
-            "license": meta_o["license"],
-            "retrieved_at": _now_rfc3339(),
-            "derived_from": [outcome_id] + list(predictor_ids),
+            "source_url": provenance_meta["source_url"],
+            "publisher": provenance_meta["publisher"],
+            "license": provenance_meta["license"],
+            "retrieved_at": provenance_meta["retrieved_at"],
+            "derived_from": list(derived_from),
             "methodology_note": note,
         })
         self._dataset_ids.add(new_id)
@@ -1079,6 +1368,39 @@ class BundleBuilder:
         self._last_residual_plot = {"visual_id": vid, "source_dataset_id": new_id}
         return vid
 
+    def add_residual_plot_from_dataset(self, dataset_id, outcome, predictors, caption=None,
+                                       log_skewed=True, ds_id=None, top=6, visual_id=None,
+                                       callout=None, annotations=None, x_title=None,
+                                       y_title=None, tooltip=None):
+        """FRESH-DATA sibling of add_residual_plot: fit the SAME certified model on the shipped
+        rows of an in-bundle dataset, then ship predicted/residual/residual_z (via
+        residuals_from_rows) and the actual-vs-predicted visual — identical downstream to
+        add_residual_plot. `predictors` follows add_regression_from_dataset's convention (names
+        OR (name, transform) tuples; bare names get the right-skew auto-log rule). Returns the
+        visual id."""
+        clean_rows, specs, env = self._fresh_regress_envelope(
+            dataset_id, outcome, predictors, log_skewed)
+        new_id = ds_id or f"{dataset_id}-residuals-" + "-".join(f for f, _t in specs)
+        note = (
+            f"Multiple-regression fit of the shipped rows of dataset {dataset_id!r}: outcome "
+            f"{outcome!r} on predictors {[f for f, _t in specs]!r} (transforms {dict(specs)!r}) "
+            f"via catalog.derive.regress_from_rows over the {len(clean_rows)} rows where every "
+            f"needed column is numeric (drop-missing discipline). {outcome!r} and the predictor "
+            f"columns carry the verbatim source values; 'predicted'/'residual'/'residual_z' are "
+            f"the OLS fit residuals (predicted = the joint model's fitted value, residual = "
+            f"actual - predicted, residual_z = the residual standardized by population sd). The "
+            f"integrity gate recomputes them by refitting residuals_from_rows on these same "
+            f"shipped rows. The largest |residual_z| rows most defy the certified joint model."
+        )
+        return self._emit_residual_plot(
+            outcome_field=outcome, pred_fields=[f for f, _t in specs],
+            stats_block=env["stats"], pred_stats=env["stats"]["predictors"],
+            rows=env["rows"], columns=env["columns"], year_tag=None, new_id=new_id,
+            derived_from=[dataset_id], provenance_meta=self._fresh_source_meta(dataset_id),
+            note=note, top=top, caption=caption, x_title=x_title, y_title=y_title,
+            tooltip=tooltip, visual_id=visual_id, callout=callout, annotations=annotations,
+        )
+
     def add_within_regression(self, outcome_id, predictor_ids, entities=None, on=None,
                               log_skewed=True, caption=None, visual_id=None, callout=None,
                               annotations=None, ds_id=None, x_title=None, y_title=None,
@@ -1133,36 +1455,8 @@ class BundleBuilder:
             self.add_catalog_dataset(pid)
 
         new_id = ds_id or f"{outcome_id}-within-" + "-".join(predictor_ids)
-        if new_id in self._dataset_ids:
-            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
 
-        # The key columns present in the join (the entity key + year); the join also carries
-        # a 'label' column shipped as 'country'.
-        key_cols = [c for c in res["columns"] if c in _KEY_COLS]
-        has_year = "year" in res["columns"]
-
-        # --- Assemble shipped rows: entity key (string) + year (string) + country (string)
-        # + the RAW outcome and predictor values (float, verbatim). NO residual columns. ---
-        out_rows = []
-        for r in rows:
-            nr = {entity_field: r[entity_field]}
-            if has_year and "year" in r:
-                nr["year"] = r["year"]
-            nr["country"] = r.get("label", "")
-            nr[outcome_field] = float(r[outcome_field])
-            for f in pred_fields:
-                nr[f] = float(r[f])
-            out_rows.append(nr)
-
-        columns = [{"name": entity_field, "type": "string"}]
-        if has_year:
-            columns.append({"name": "year", "type": "string"})
-        columns.append({"name": "country", "type": "string"})
-        columns.append({"name": outcome_field, "type": "number"})
-        for f in pred_fields:
-            columns.append({"name": f, "type": "number"})
-
-        # --- Within-vs-pooled (between) contrast per predictor, for the note + caption. ---
+        # --- Within-vs-pooled (between) contrast per predictor, for the note. ---
         pooled_betas = stats_block.get("pooled_betas") or {}
         contrast = []
         for f in pred_fields:
@@ -1186,15 +1480,65 @@ class BundleBuilder:
             f"betas: " + "; ".join(contrast) + "."
         )
         meta_o = _load_meta(outcome_id)
+        provenance_meta = {
+            "source_url": meta_o["source_url"], "publisher": meta_o["publisher"],
+            "license": meta_o["license"], "retrieved_at": _now_rfc3339(),
+        }
+        return self._emit_within_regression(
+            entity_field=entity_field, outcome_field=outcome_field, pred_fields=pred_fields,
+            stats_block=stats_block, pred_stats=pred_stats, rows=rows, columns=res["columns"],
+            new_id=new_id, derived_from=[outcome_id] + list(predictor_ids),
+            provenance_meta=provenance_meta, note=note, caption=caption, x_title=x_title,
+            y_title=y_title, tooltip=tooltip, visual_id=visual_id, callout=callout,
+            annotations=annotations,
+        )
+
+    def _emit_within_regression(self, *, entity_field, outcome_field, pred_fields,
+                                stats_block, pred_stats, rows, columns, new_id, derived_from,
+                                provenance_meta, note, caption, x_title, y_title, tooltip,
+                                visual_id, callout, annotations):
+        """SHARED downstream of add_within_regression / add_within_regression_from_dataset:
+        from a within-fit envelope (entity/outcome/predictor fields + the within stats block
+        with pooled_betas + the RAW panel rows), ship the panel dataset (entity key + year +
+        RAW columns, no residual columns), attach the certified within badge (within=True,
+        n_entities, pooled_beta_std), and add the in-spec demeaned within scatter. One source
+        of truth for both the catalog and fresh within paths. Returns the visual id."""
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        has_year = "year" in columns
+
+        # --- Assemble shipped rows: entity key (string) + year (string) + country (string)
+        # + the RAW outcome and predictor values (float, verbatim). NO residual columns. ---
+        out_rows = []
+        for r in rows:
+            nr = {entity_field: r[entity_field]}
+            if has_year and "year" in r:
+                nr["year"] = r["year"]
+            nr["country"] = r.get("label", "")
+            nr[outcome_field] = float(r[outcome_field])
+            for f in pred_fields:
+                nr[f] = float(r[f])
+            out_rows.append(nr)
+
+        out_columns = [{"name": entity_field, "type": "string"}]
+        if has_year:
+            out_columns.append({"name": "year", "type": "string"})
+        out_columns.append({"name": "country", "type": "string"})
+        out_columns.append({"name": outcome_field, "type": "number"})
+        for f in pred_fields:
+            out_columns.append({"name": f, "type": "number"})
+
+        pooled_betas = stats_block.get("pooled_betas") or {}
         self._datasets.append({
             "id": new_id,
-            "columns": columns,
+            "columns": out_columns,
             "rows": out_rows,
-            "source_url": meta_o["source_url"],
-            "publisher": meta_o["publisher"],
-            "license": meta_o["license"],
-            "retrieved_at": _now_rfc3339(),
-            "derived_from": [outcome_id] + list(predictor_ids),
+            "source_url": provenance_meta["source_url"],
+            "publisher": provenance_meta["publisher"],
+            "license": provenance_meta["license"],
+            "retrieved_at": provenance_meta["retrieved_at"],
+            "derived_from": list(derived_from),
             "methodology_note": note,
         })
         self._dataset_ids.add(new_id)
@@ -1270,6 +1614,132 @@ class BundleBuilder:
                              "n_entities": stats_block.get("n_entities")}
         return vid
 
+    def add_within_regression_from_dataset(self, dataset_id, entity, outcome, predictors,
+                                           log_skewed=True, caption=None, ds_id=None,
+                                           visual_id=None, callout=None, annotations=None,
+                                           x_title=None, y_title=None, tooltip=None):
+        """FRESH-DATA sibling of add_within_regression: fit the certified within-entity
+        (fixed-effects) model on the SHIPPED panel rows of an in-bundle dataset, demeaning by
+        the `entity` column, instead of inner-joining catalog ids.
+
+        `entity` is the entity-key column (one of iso3/fips/m49 so the gate can infer it),
+        `outcome` the outcome column, `predictors` a list of names OR (name, "raw"|"log")
+        tuples (bare names get the right-skew auto-log rule). The within fit runs via the
+        SHARED within_regress_from_rows core on the clean float rows (drop-missing discipline),
+        and the pooled (between) betas via regress_from_rows on the same rows — IDENTICAL to
+        within_regress — so the within badge (within=True, n_entities, pooled_beta_std)
+        recomputes in the gate by construction. Ships the entity key + RAW outcome/predictor
+        columns and the in-spec demeaned within scatter — identical downstream to
+        add_within_regression. Returns the visual id."""
+        if entity not in ("iso3", "fips", "m49"):
+            raise ValueError(
+                f"entity column must be one of iso3/fips/m49 (got {entity!r}) so the gate can "
+                "infer the within entity grain.")
+        rows, specs, stats_block = self._fresh_within_envelope(
+            dataset_id, entity, outcome, predictors, log_skewed)
+        new_id = ds_id or f"{dataset_id}-within-" + "-".join(f for f, _t in specs)
+        pooled_betas = stats_block.get("pooled_betas") or {}
+        contrast = []
+        for f, _t in specs:
+            wb = stats_block["predictors"][f].get("beta_std")
+            pb = (pooled_betas.get(f) or {}).get("beta_std")
+            wb_s = f"{wb:+.2f}" if isinstance(wb, (int, float)) else "n/a"
+            pb_s = f"{pb:+.2f}" if isinstance(pb, (int, float)) else "n/a"
+            contrast.append(f"{f}: within β={wb_s} vs pooled β={pb_s}")
+        note = (
+            f"Within-entity (fixed-effects) fit of the shipped panel rows of dataset "
+            f"{dataset_id!r}: outcome {outcome!r} on predictors {[f for f, _t in specs]!r} "
+            f"(transforms {dict(specs)!r}), every variable demeaned by its {entity!r} mean and "
+            f"refit via catalog.derive.within_regress_from_rows over the {len(rows)} rows where "
+            f"every needed column is numeric (drop-missing discipline; the integrity gate "
+            f"recomputes the within model by demeaning the shipped columns by {entity!r} and "
+            f"refitting). The pooled (between) betas come from regress_from_rows on the same "
+            f"rows. The outcome and predictor columns carry the verbatim source values. Within "
+            f"vs pooled betas: " + "; ".join(contrast) + "."
+        )
+        return self._emit_within_regression(
+            entity_field=entity, outcome_field=outcome, pred_fields=[f for f, _t in specs],
+            stats_block=stats_block, pred_stats=stats_block["predictors"], rows=rows,
+            columns=[entity, "year"], new_id=new_id, derived_from=[dataset_id],
+            provenance_meta=self._fresh_source_meta(dataset_id), note=note, caption=caption,
+            x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
+            callout=callout, annotations=annotations,
+        )
+
+    def _fresh_within_envelope(self, dataset_id, entity, outcome, predictors, log_skewed):
+        """Build a within_regress-shaped stats block by fitting within_regress_from_rows (the
+        within model) + regress_from_rows (the pooled-between betas) on the clean panel rows of
+        an in-bundle dataset — the EXACT two fits within_regress runs. Returns (rows, specs,
+        stats_block) where `rows` are the clean dicts (entity key + 'year' + the numeric
+        columns) the demean scatter and badge recompute read, and stats_block carries
+        within=True / n_entities / predictors / pooled_betas / logged. Raises a clear
+        ValueError when a column is missing or the within fit is not estimable."""
+        pred_names = [p[0] if isinstance(p, (list, tuple)) else p for p in predictors]
+        if not pred_names:
+            raise ValueError("add_within_regression_from_dataset needs at least 1 predictor.")
+        # The demean + scatter need the entity key and (for the scatter tooltip/label) year;
+        # the FIT needs the numeric outcome + predictors. Pull clean float rows over the
+        # numeric columns, then re-attach the entity key (and year/country when present) so the
+        # within core can demean by entity and the scatter can group by it.
+        ds = self._dataset(dataset_id)
+        declared = {c["name"] for c in ds["columns"]}
+        for col in [entity, outcome] + pred_names:
+            if col not in declared:
+                raise ValueError(
+                    f"column {col!r} is not declared on dataset {dataset_id!r} "
+                    f"(have {sorted(declared)}).")
+        has_year = "year" in declared
+        has_country = "country" in declared
+        clean = []
+        for row in ds["rows"]:
+            ekey = row.get(entity)
+            if ekey is None or ekey == "":
+                continue
+            vals = {}
+            ok = True
+            for f in [outcome] + pred_names:
+                v = self._coerce_number(row.get(f))
+                if v is None:
+                    ok = False
+                    break
+                vals[f] = v
+            if not ok:
+                continue
+            nr = {entity: ekey}
+            if has_year:
+                nr["year"] = row.get("year")
+            if has_country:
+                nr["country"] = row.get("country")
+            nr.update(vals)
+            clean.append(nr)
+
+        specs = self._resolve_predictor_specs(clean, predictors, log_skewed)
+        within = _within_regress_from_rows(clean, entity, outcome, [(f, t) for f, t in specs])
+        if within is None:
+            raise ValueError(
+                f"within_regress_from_rows on dataset {dataset_id!r} returned no within model: "
+                f"not an estimable panel (fewer than 2 distinct {entity!r} values, insufficient "
+                "within df after absorbing entity means, a time-invariant predictor, or a log "
+                "of a non-positive value). Add more rows/entities or drop a predictor.")
+        pooled = regress_from_rows(clean, outcome, [(f, t) for f, t in specs])
+        pooled_betas = None
+        if pooled is not None:
+            pooled_betas = {f: {"beta_std": pooled["predictors"][f]["beta_std"],
+                                "partial_r": pooled["predictors"][f]["partial_r"]}
+                            for f, _t in specs}
+        stats_block = {
+            "within": True,
+            "r2": within["r2"],
+            "adj_r2": within["adj_r2"],
+            "n": within["n"],
+            "k": within["k"],
+            "n_entities": within["n_entities"],
+            "predictors": within["predictors"],
+            "logged": within["logged"],
+            "pooled_betas": pooled_betas,
+        }
+        return clean, specs, stats_block
+
     def add_decomposition(self, outcome_id, focal_id, adjustor_ids, year="auto", on=None,
                           log_skewed=True, caption=None, visual_id=None, callout=None,
                           annotations=None, ds_id=None, x_title=None, y_title=None,
@@ -1319,13 +1789,53 @@ class BundleBuilder:
 
         new_id = ds_id or (f"{outcome_id}-decomp-{focal_id}-by-"
                            + "-".join(adjustor_ids))
-        if new_id in self._dataset_ids:
-            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
-
+        s = stats_block
+        year_phrase = f" (single cross-section {year_tag})" if year_tag is not None else ""
+        note = (
+            f"Descriptive association-decomposition: inner-join of catalog datasets "
+            f"{outcome_id!r} (outcome), {focal_id!r} (focal), and adjustors {adjustor_ids!r} "
+            f"on {'+'.join(res['on'])}{year_phrase}, keeping only entities present in all. "
+            f"Reports the UNADJUSTED Pearson association of {focal_field!r} with "
+            f"{outcome_field!r} (total_r), the ADJUSTED (partial) association after adjusting "
+            f"for {adjustor_ids!r} via catalog.derive.decompose_association_from_rows (the "
+            f"shared certified OLS core the integrity gate recomputes with), and the share of "
+            f"the association accounted for by the adjustor set. The outcome, focal, and "
+            f"adjustor columns carry verbatim parent values. This is a DESCRIPTIVE "
+            f"decomposition of an observational association — NOT evidence of a causal "
+            f"mechanism."
+        )
+        meta = _load_meta(outcome_id)
+        provenance_meta = {
+            "source_url": meta["source_url"], "publisher": meta["publisher"],
+            "license": meta["license"], "retrieved_at": _now_rfc3339(),
+        }
         # Key cols present in the join (the entity key + year); the join carries 'label'.
         key_cols = [c for c in res["columns"] if c in _KEY_COLS]
         entity_key = next((c for c in key_cols if c != "year"), None)
         has_year = "year" in key_cols
+        return self._emit_decomposition(
+            outcome_field=outcome_field, focal_field=focal_field, adj_fields=adj_fields,
+            stats_block=s, rows=rows, entity_key=entity_key, has_year=has_year,
+            label_key="label", n=res["n"], new_id=new_id,
+            derived_from=[outcome_id, focal_id] + adjustor_ids, provenance_meta=provenance_meta,
+            note=note, caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
+            visual_id=visual_id, callout=callout, annotations=annotations,
+        )
+
+    def _emit_decomposition(self, *, outcome_field, focal_field, adj_fields, stats_block,
+                            rows, entity_key, has_year, label_key, n, new_id, derived_from,
+                            provenance_meta, note, caption, x_title, y_title, tooltip,
+                            visual_id, callout, annotations):
+        """SHARED downstream of add_decomposition / add_decomposition_from_dataset: from a
+        decomposition envelope (the decompose_association stats block + the RAW rows), ship the
+        cross-section dataset (entity key + year + RAW outcome/focal/adjustor columns), attach
+        the certified `decomposition` badge, and add the scatter of the unadjusted association.
+        One source of truth for both the catalog and fresh decomposition paths. `entity_key` is
+        the entity-key column name (or None), `has_year` whether to carry a year column, and
+        `label_key` the source row field holding the human label (shipped as 'country').
+        Returns the visual id."""
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
 
         # --- Ship rows: entity key (string) + year (string) + country (string) + the RAW
         # outcome / focal / adjustor values (float, verbatim) — EXACTLY so the gate recomputes
@@ -1337,7 +1847,7 @@ class BundleBuilder:
                 nr[entity_key] = r[entity_key]
             if has_year and "year" in r:
                 nr["year"] = r["year"]
-            nr["country"] = r.get("label", "")
+            nr["country"] = r.get(label_key, "")
             nr[outcome_field] = float(r[outcome_field])
             nr[focal_field] = float(r[focal_field])
             for f in adj_fields:
@@ -1357,30 +1867,15 @@ class BundleBuilder:
 
         s = stats_block
         adj_human = ", ".join(a["field"].replace("_", " ") for a in s["adjustors"])
-        year_phrase = f" (single cross-section {year_tag})" if year_tag is not None else ""
-        note = (
-            f"Descriptive association-decomposition: inner-join of catalog datasets "
-            f"{outcome_id!r} (outcome), {focal_id!r} (focal), and adjustors {adjustor_ids!r} "
-            f"on {'+'.join(res['on'])}{year_phrase}, keeping only entities present in all. "
-            f"Reports the UNADJUSTED Pearson association of {focal_field!r} with "
-            f"{outcome_field!r} (total_r), the ADJUSTED (partial) association after adjusting "
-            f"for {adjustor_ids!r} via catalog.derive.decompose_association_from_rows (the "
-            f"shared certified OLS core the integrity gate recomputes with), and the share of "
-            f"the association accounted for by the adjustor set. The outcome, focal, and "
-            f"adjustor columns carry verbatim parent values. This is a DESCRIPTIVE "
-            f"decomposition of an observational association — NOT evidence of a causal "
-            f"mechanism."
-        )
-        meta = _load_meta(outcome_id)
         self._datasets.append({
             "id": new_id,
             "columns": columns,
             "rows": out_rows,
-            "source_url": meta["source_url"],
-            "publisher": meta["publisher"],
-            "license": meta["license"],
-            "retrieved_at": _now_rfc3339(),
-            "derived_from": [outcome_id, focal_id] + adjustor_ids,
+            "source_url": provenance_meta["source_url"],
+            "publisher": provenance_meta["publisher"],
+            "license": provenance_meta["license"],
+            "retrieved_at": provenance_meta["retrieved_at"],
+            "derived_from": list(derived_from),
             "methodology_note": note,
         })
         self._dataset_ids.add(new_id)
@@ -1389,7 +1884,7 @@ class BundleBuilder:
         badge = {
             "relationship": "decomposition",
             "source_dataset_id": new_id,
-            "n": res["n"],
+            "n": n,
             "decomposition": {
                 "outcome": outcome_field,
                 "focal": {"name": focal_field, "transform": s["focal"]["transform"],
@@ -1399,7 +1894,7 @@ class BundleBuilder:
                 "total_r": _round_or_none(s["total_r"]),
                 "adjusted_r": _round_or_none(s["adjusted_r"]),
                 "share_accounted": _round_or_none(s["share_accounted"]),
-                "n": res["n"],
+                "n": n,
             },
         }
 
@@ -1442,6 +1937,67 @@ class BundleBuilder:
             "share_accounted": s["share_accounted"],
         }
         return vid
+
+    def add_decomposition_from_dataset(self, dataset_id, outcome, focal, adjustors,
+                                       log_skewed=True, caption=None, ds_id=None,
+                                       visual_id=None, callout=None, annotations=None,
+                                       x_title=None, y_title=None, tooltip=None):
+        """FRESH-DATA sibling of add_decomposition: fit the certified descriptive
+        association-decomposition on the SHIPPED rows of an in-bundle dataset instead of
+        joining catalog ids.
+
+        `outcome` (Y), `focal` (X), and `adjustors` (Z) are column names OR (name, transform)
+        tuples (bare names get the right-skew auto-log rule). The decomposition runs via the
+        SHARED decompose_association_from_rows core on the clean float rows (drop-missing
+        discipline) — so total_r / adjusted_r / share_accounted recompute in the gate by
+        construction. Ships the RAW outcome/focal/adjustor columns and the unadjusted-
+        association scatter — identical downstream to add_decomposition. STRICTLY DESCRIPTIVE
+        (the gate's mediation lint applies). Returns the visual id."""
+        focal_name = focal[0] if isinstance(focal, (list, tuple)) else focal
+        adj_names = [a[0] if isinstance(a, (list, tuple)) else a for a in adjustors]
+        if not adj_names:
+            raise ValueError("add_decomposition_from_dataset needs at least 1 adjustor.")
+        clean_rows = self._fresh_clean_rows(dataset_id, [outcome, focal_name] + adj_names)
+        focal_spec = self._resolve_predictor_specs(clean_rows, [focal], log_skewed)[0]
+        adjustor_specs = self._resolve_predictor_specs(clean_rows, adjustors, log_skewed)
+        core = decompose_association_from_rows(clean_rows, outcome, focal_spec, adjustor_specs)
+        if core is None:
+            raise ValueError(
+                f"decompose_association_from_rows on dataset {dataset_id!r} returned no model: "
+                f"constant focal/outcome, an underdetermined/singular fit (n={len(clean_rows)} "
+                "<= adjustors+2), or a log of a non-positive value. Add rows or drop an adjustor.")
+        # decompose_association's stats block carries focal/adjustors/total_r/adjusted_r/share.
+        stats_block = {
+            "total_r": core["total_r"],
+            "adjusted_r": core["adjusted_r"],
+            "share_accounted": core["share_accounted"],
+            "n": core["n"],
+            "focal": core["focal"],
+            "adjustors": core["adjustors"],
+        }
+        new_id = ds_id or f"{dataset_id}-decomp-{focal_spec[0]}-by-" + "-".join(adj_names)
+        adj_human = ", ".join(a["field"].replace("_", " ") for a in core["adjustors"])
+        note = (
+            f"Descriptive association-decomposition fit of the shipped rows of dataset "
+            f"{dataset_id!r}: outcome {outcome!r}, focal {focal_spec[0]!r} "
+            f"(transform {focal_spec[1]!r}), adjustors {adj_names!r}, over the "
+            f"{len(clean_rows)} rows where every needed column is numeric (drop-missing "
+            f"discipline). Reports the UNADJUSTED Pearson association of the focal with the "
+            f"outcome (total_r), the ADJUSTED (partial) association after adjusting for "
+            f"{adj_human} via catalog.derive.decompose_association_from_rows (the shared "
+            f"certified OLS core the integrity gate recomputes with), and the share of the "
+            f"association accounted for by the adjustor set. The columns carry the verbatim "
+            f"source values. This is a DESCRIPTIVE decomposition of an observational "
+            f"association — NOT evidence of a causal mechanism."
+        )
+        return self._emit_decomposition(
+            outcome_field=outcome, focal_field=focal_spec[0], adj_fields=adj_names,
+            stats_block=stats_block, rows=clean_rows, entity_key=None, has_year=False,
+            label_key="country", n=core["n"], new_id=new_id, derived_from=[dataset_id],
+            provenance_meta=self._fresh_source_meta(dataset_id), note=note, caption=caption,
+            x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
+            callout=callout, annotations=annotations,
+        )
 
     def add_typology(self, feature_ids, k=None, year=None, on=None, caption=None,
                      visual_id=None, callout=None, annotations=None, ds_id=None,
@@ -1491,6 +2047,38 @@ class BundleBuilder:
                 f"typology cross-section has only n={n} entities (need >= {max(min_n, 2)}). "
                 "Loosen the year or pick features with wider overlap.")
 
+        new_id = ds_id or ("typology-" + "-".join(feature_ids)
+                           + (f"-{chosen_year}" if chosen_year is not None else ""))
+        year_phrase = f" for {chosen_year}" if chosen_year is not None else ""
+        note_prefix = (
+            f"Deterministic typology: inner-join of catalog datasets {list(feature_ids)!r} "
+            f"on {ekey}{year_phrase} (one row per entity)")
+        meta_0 = _load_meta(feature_ids[0])
+        provenance_meta = {
+            "source_url": meta_0["source_url"], "publisher": meta_0["publisher"],
+            "license": meta_0["license"], "retrieved_at": _now_rfc3339(),
+        }
+        return self._emit_typology(
+            rows=rows, feat_fields=feat_fields, ekey=ekey, chosen_year=chosen_year,
+            label_lookup=label_lookup, k=k, new_id=new_id, derived_from=list(feature_ids),
+            provenance_meta=provenance_meta, note_prefix=note_prefix, caption=caption,
+            x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
+            callout=callout, annotations=annotations,
+        )
+
+    def _emit_typology(self, *, rows, feat_fields, ekey, chosen_year, label_lookup, k,
+                       new_id, derived_from, provenance_meta, note_prefix, caption,
+                       x_title, y_title, tooltip, visual_id, callout, annotations):
+        """SHARED downstream of add_typology / add_typology_from_dataset: apply the right-skew
+        auto-log transform rule, pick k (the deterministic silhouette pick via the SAME
+        _typology_pick_k), cluster via cluster_entities, ship the derived dataset (entity key +
+        year + raw feature columns + cluster), and add the cluster-colored scatter. One source
+        of truth for both the catalog and fresh typology paths; `note_prefix` is the path-
+        specific description the methodology note opens with. Returns the visual id."""
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+        n = len(rows)
+
         # Per-feature transform: screen_typology's exact right-skew auto-log rule.
         transforms = {}
         for f in feat_fields:
@@ -1508,11 +2096,6 @@ class BundleBuilder:
                 f"cannot cluster into k={resolved_k}: fewer than k distinct feature points, "
                 "or a log-of-nonpositive feature. Pick a smaller k or different features.")
         labels = cl["labels"]
-
-        new_id = ds_id or ("typology-" + "-".join(feature_ids)
-                           + (f"-{chosen_year}" if chosen_year is not None else ""))
-        if new_id in self._dataset_ids:
-            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
 
         # --- Ship rows: entity key + year (string) + country (string) + raw feature values
         # (number) + cluster (string). NO other numeric-declared column, so the gate's
@@ -1546,17 +2129,15 @@ class BundleBuilder:
             desc = ", ".join(f"{f.replace('_', ' ')}~{means[f]:.3g}" for f in feat_fields)
             profiles.append(f"profile {c} (n={len(members)}): {desc}")
 
-        year_phrase = f" for {chosen_year}" if chosen_year is not None else ""
         tf_desc = ", ".join(f"{f}:{transforms[f]}" for f in feat_fields)
         note = (
-            f"Deterministic typology: inner-join of catalog datasets {list(feature_ids)!r} "
-            f"on {ekey}{year_phrase} (one row per entity), clustered into k={resolved_k} "
-            f"profiles by catalog.derive.cluster_entities (farthest-first init + Lloyd, "
-            f"population-sd standardization — fully deterministic, zero randomness). Features "
-            f"and transforms: {tf_desc} (a feature is log-transformed iff its raw column is "
+            f"{note_prefix}, clustered into k={resolved_k} profiles by "
+            f"catalog.derive.cluster_entities (farthest-first init + Lloyd, population-sd "
+            f"standardization — fully deterministic, zero randomness). Features and "
+            f"transforms: {tf_desc} (a feature is log-transformed iff its raw column is "
             f"strictly positive and right-skewed). The 'cluster' label NUMBERS are arbitrary "
             f"(they reflect init order); only the PARTITION — which entities group together — "
-            f"is meaningful. Feature columns carry verbatim parent values."
+            f"is meaningful. Feature columns carry verbatim values."
         )
         # Record the cluster quality of the FINAL resolved partition so a reviewer can see
         # whether the split is real vs a trivial 2-way (e.g. rich/poor). Same standardized-
@@ -1569,16 +2150,15 @@ class BundleBuilder:
         else:
             note += (f" k={resolved_k} ({k_label}); mean silhouette "
                      f"{silhouette:+.2f} ({verdict}).")
-        meta_0 = _load_meta(feature_ids[0])
         self._datasets.append({
             "id": new_id,
             "columns": columns,
             "rows": out_rows,
-            "source_url": meta_0["source_url"],
-            "publisher": meta_0["publisher"],
-            "license": meta_0["license"],
-            "retrieved_at": _now_rfc3339(),
-            "derived_from": list(feature_ids),
+            "source_url": provenance_meta["source_url"],
+            "publisher": provenance_meta["publisher"],
+            "license": provenance_meta["license"],
+            "retrieved_at": provenance_meta["retrieved_at"],
+            "derived_from": list(derived_from),
             "methodology_note": note,
         })
         self._dataset_ids.add(new_id)
@@ -1614,6 +2194,67 @@ class BundleBuilder:
         self._last_typology = {"visual_id": vid, "source_dataset_id": new_id,
                                "k": resolved_k, "features": list(feat_fields)}
         return vid
+
+    def add_typology_from_dataset(self, dataset_id, features, k=None, caption=None,
+                                  ds_id=None, min_n=4, visual_id=None, callout=None,
+                                  annotations=None, x_title=None, y_title=None, tooltip=None):
+        """FRESH-DATA sibling of add_typology: cluster the entities of an in-bundle dataset by
+        its `features` columns (>= 2) instead of joining catalog feature datasets.
+
+        Uses the SAME per-feature transform rule (log iff strictly positive and right-skewed)
+        and the SAME deterministic k-pick (_typology_pick_k over the silhouette), clusters via
+        cluster_entities on the clean float feature rows (drop-missing discipline), and ships a
+        derived dataset whose ONLY numeric columns are the raw feature values plus a string
+        `cluster` — so the gate recomputes the SAME partition by construction. The entity key
+        is the dataset's first string column other than `country`/`year` (the per-entity id),
+        and `country` (when present) is the display label. Returns the visual id."""
+        features = [f for f in (features or []) if f]
+        if len(features) < 2:
+            raise ValueError("add_typology_from_dataset needs >= 2 feature columns.")
+        ds = self._dataset(dataset_id)
+        declared = [c["name"] for c in ds["columns"]]
+        string_cols = [c["name"] for c in ds["columns"] if c["type"] == "string"]
+        ekey = next((c for c in string_cols if c not in ("country", "year")), None)
+        if ekey is None:
+            raise ValueError(
+                f"dataset {dataset_id!r} has no string entity-key column (other than "
+                "country/year) to identify each clustered entity. add_fresh_dataset one.")
+        has_country = "country" in declared
+        # Clean float feature rows with the drop-missing discipline, re-attaching the entity
+        # key + label so _emit_typology can ship them and the gate can re-key.
+        base = self._fresh_clean_rows(dataset_id, features)  # validates feature columns
+        rows = []
+        label_lookup = {}
+        seen = set()
+        for src, vals in zip(
+                (r for r in ds["rows"]
+                 if all(self._coerce_number(r.get(f)) is not None for f in features)),
+                base):
+            key = src.get(ekey)
+            if key is None or key == "" or key in seen:
+                # A typology needs one row per DISTINCT entity; skip a missing/duplicate key.
+                continue
+            seen.add(key)
+            nr = {ekey: key}
+            nr.update(vals)
+            rows.append(nr)
+            label_lookup[key] = src.get("country", key) if has_country else key
+        n = len(rows)
+        if n < max(min_n, 2):
+            raise ValueError(
+                f"typology has only n={n} distinct entities with complete features (need >= "
+                f"{max(min_n, 2)}). Add more rows or pick features with wider coverage.")
+        new_id = ds_id or f"typology-{dataset_id}-" + "-".join(features)
+        note_prefix = (
+            f"Deterministic typology over the shipped rows of dataset {dataset_id!r}, keyed by "
+            f"{ekey!r} (one row per distinct entity), on features {features!r}")
+        return self._emit_typology(
+            rows=rows, feat_fields=list(features), ekey=ekey, chosen_year=None,
+            label_lookup=label_lookup, k=k, new_id=new_id, derived_from=[dataset_id],
+            provenance_meta=self._fresh_source_meta(dataset_id), note_prefix=note_prefix,
+            caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
+            visual_id=visual_id, callout=callout, annotations=annotations,
+        )
 
     @staticmethod
     def _typology_join(feature_ids, year):
@@ -1813,9 +2454,9 @@ class BundleBuilder:
             label_label = chosen[0].get(lcol) or resolved_entity
 
         # --- Build the SHIPPED rows FIRST as verbatim floats (the exact values the gate
-        # reads back), THEN segment those exact floats so the recompute matches bit-for-bit.
+        # reads back); the shared emitter segments those exact floats so the recompute
+        # matches bit-for-bit. ---
         shipped = []          # full output rows (keys + label + value verbatim float)
-        seg_rows = []         # the (year, value) view fed to segment_series_from_rows
         for r in chosen:
             nr = {}
             if ekey is not None:
@@ -1825,13 +2466,60 @@ class BundleBuilder:
                 nr[lcol] = r.get(lcol)
             nr[vcol] = float(r[vcol])
             shipped.append(nr)
-            seg_rows.append({"year": nr["year"], vcol: nr[vcol]})
 
-        seg = segment_series_from_rows(seg_rows, "year", vcol)
-        if seg is None or seg["n_segments"] < 2:
+        # Pre-flight the segmentation BEFORE loading catalog provenance, so a series with no
+        # detectable break raises (a non-story) before _load_meta would touch the manifest —
+        # preserving the original raise-before-parent ordering. Cheap, deterministic, same
+        # core the emitter re-runs (no assembly logic duplicated).
+        pre = segment_series_from_rows(
+            [{"year": r["year"], vcol: r[vcol]} for r in shipped], "year", vcol)
+        if pre is None or pre["n_segments"] < 2:
             raise ValueError(
                 f"series for {resolved_entity!r} in {series_id!r} has no detectable change "
                 "point; not a change-point story.")
+
+        ent_slug = "".join(ch.lower() if ch.isalnum() else "-"
+                           for ch in str(resolved_entity or "series"))
+        new_id = ds_id or f"{series_id}-segments-{ent_slug}"
+        meta = _load_meta(series_id)
+        provenance_meta = {
+            "source_url": meta["source_url"], "publisher": meta["publisher"],
+            "license": meta["license"], "retrieved_at": _now_rfc3339(),
+        }
+        source_desc = f"catalog dataset {series_id!r}, entity {resolved_entity!r},"
+        vid = self._emit_change_point(
+            shipped=shipped, ekey=ekey, lcol=lcol, vcol=vcol, label_label=label_label,
+            resolved_entity=resolved_entity, new_id=new_id, derived_from=[series_id],
+            provenance_meta=provenance_meta, source_desc=source_desc, caption=caption,
+            x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
+            callout=callout, annotations=annotations,
+        )
+        # Auto-add the parent FULL (the whole time range — never trim; a change point needs
+        # every year) so derived_from=[series_id] resolves. Done AFTER the emitter so a series
+        # with no detectable break raises BEFORE any parent is shipped (the segment check is
+        # the gate, not parent provenance). derived_from resolves at build time, not add time.
+        self.add_catalog_dataset(series_id)
+        return vid
+
+    def _emit_change_point(self, *, shipped, ekey, lcol, vcol, label_label, resolved_entity,
+                           new_id, derived_from, provenance_meta, source_desc, caption,
+                           x_title, y_title, tooltip, visual_id, callout, annotations):
+        """SHARED downstream of add_change_point / add_change_point_from_dataset: segment the
+        already-built (verbatim-float) `shipped` rows via segment_series_from_rows, attach the
+        `segment`/`fitted` columns, ship the derived dataset, and add the layered change-point
+        visual. One source of truth for both the catalog and fresh change-point paths.
+        `shipped` rows carry the optional entity key (`ekey`), `year`, the optional label
+        column (`lcol`), and the value column (`vcol`) as a verbatim float. Returns the
+        visual id."""
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        seg_rows = [{"year": r["year"], vcol: r[vcol]} for r in shipped]
+        seg = segment_series_from_rows(seg_rows, "year", vcol)
+        if seg is None or seg["n_segments"] < 2:
+            raise ValueError(
+                f"series for {resolved_entity!r} has no detectable change point; not a "
+                "change-point story.")
 
         # Map labels/fitted back to each shipped row via `order` (input indices in time-
         # sorted order). Attach the segment label (string) and fitted (full precision).
@@ -1843,16 +2531,6 @@ class BundleBuilder:
             shipped[src_i]["fitted"] = fitted[j]
         break_years = [str(seg_rows[order[b]]["year"]) for b in seg["breakpoints"]]
         n_segments = seg["n_segments"]
-
-        # Auto-add the parent FULL (the whole time range — never trim; a change point needs
-        # every year). derived_from = [series_id].
-        self.add_catalog_dataset(series_id)
-
-        ent_slug = "".join(ch.lower() if ch.isalnum() else "-"
-                           for ch in str(resolved_entity or "series"))
-        new_id = ds_id or f"{series_id}-segments-{ent_slug}"
-        if new_id in self._dataset_ids:
-            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
 
         # Columns: [entity key], year, [label->country/state], value, segment, fitted.
         # EXACTLY one numeric value column besides `fitted` (the integrity contract).
@@ -1867,30 +2545,28 @@ class BundleBuilder:
         columns.append({"name": "fitted", "type": "number"})
 
         note = (
-            f"Deterministic change-point segmentation of catalog dataset {series_id!r}, "
-            f"entity {resolved_entity!r}, value column {vcol!r}, by "
-            f"catalog.derive.segment_series_from_rows (fixed binary segmentation, zero "
+            f"Deterministic change-point segmentation of {source_desc} value column {vcol!r}, "
+            f"by catalog.derive.segment_series_from_rows (fixed binary segmentation, zero "
             f"randomness): the (year, {vcol}) series is sorted by year and partitioned into "
             f"{n_segments} piecewise-OLS segments. The 'segment' label is each point's "
             f"contiguous segment index and 'fitted' is its segment's OLS prediction; both "
             f"carry verbatim from the shipped values (the gate recomputes the SAME partition "
             f"+ fitted). Detected break years: {', '.join(break_years) or 'none'}."
         )
-        meta = _load_meta(series_id)
         self._datasets.append({
             "id": new_id,
             "columns": columns,
             "rows": shipped,
-            "source_url": meta["source_url"],
-            "publisher": meta["publisher"],
-            "license": meta["license"],
-            "retrieved_at": _now_rfc3339(),
-            "derived_from": [series_id],
+            "source_url": provenance_meta["source_url"],
+            "publisher": provenance_meta["publisher"],
+            "license": provenance_meta["license"],
+            "retrieved_at": provenance_meta["retrieved_at"],
+            "derived_from": list(derived_from),
             "methodology_note": note,
         })
         self._dataset_ids.add(new_id)
 
-        cap_label = label_label or resolved_entity or series_id
+        cap_label = label_label or resolved_entity or vcol
         if caption is None:
             caption = (
                 f"{cap_label}'s {vcol.replace('_', ' ')} breaks into {n_segments} trend "
@@ -1937,6 +2613,93 @@ class BundleBuilder:
         self._last_change_point = {"visual_id": vid, "source_dataset_id": new_id,
                                    "break_years": break_years, "n_segments": n_segments}
         return vid
+
+    def add_change_point_from_dataset(self, dataset_id, value, entity=None, caption=None,
+                                      ds_id=None, visual_id=None, callout=None,
+                                      annotations=None, x_title=None, y_title=None,
+                                      tooltip=None):
+        """FRESH-DATA sibling of add_change_point: segment ONE entity's (year, `value`) series
+        out of an in-bundle dataset instead of a catalog panel.
+
+        `value` is the value column to segment; `entity` is REQUIRED when the dataset declares
+        an entity-key column (iso3/fips/m49) with more than one distinct value — it is matched
+        against that key OR the `country` label. The clean (year, value) series is segmented via
+        the SHARED segment_series_from_rows core on the EXACT shipped floats — so the gate
+        recomputes the SAME partition + fitted by construction. Identical downstream to
+        add_change_point. Returns the visual id."""
+        ds = self._dataset(dataset_id)
+        declared = {c["name"] for c in ds["columns"]}
+        if "year" not in declared:
+            raise ValueError(
+                f"dataset {dataset_id!r} has no 'year' column; change-point needs a time series.")
+        if value not in declared:
+            raise ValueError(
+                f"value column {value!r} is not a column of dataset {dataset_id!r} "
+                f"(have {sorted(declared)}).")
+        ekey = next((k for k in _KEY_COLS if k != "year" and k in declared), None)
+        lcol = "country" if "country" in declared else None
+
+        # Resolve the entity (same rule as add_change_point): a multi-entity panel requires
+        # one; a single-entity series proceeds unfiltered. Match the key OR the label.
+        resolved_entity = None
+        rows = ds["rows"]
+        chosen = rows
+        if ekey is not None:
+            distinct = {r.get(ekey) for r in rows if r.get(ekey) not in (None, "")}
+            if len(distinct) > 1:
+                if entity is None:
+                    raise ValueError(
+                        f"dataset {dataset_id!r} is a panel of {len(distinct)} entities; pass "
+                        "entity= (an entity key, or a country label) to pick the series.")
+                chosen = [r for r in rows if r.get(ekey) == entity
+                          or (lcol and r.get(lcol) == entity)]
+                if not chosen:
+                    raise ValueError(
+                        f"entity {entity!r} not found in {dataset_id!r} (by {ekey!r} or "
+                        f"{lcol!r}).")
+                ent_keys = {r.get(ekey) for r in chosen}
+                resolved_entity = (entity if entity in ent_keys
+                                   else (chosen[0].get(lcol) or entity))
+            else:
+                resolved_entity = next(iter(distinct), None)
+        elif entity is not None and lcol is not None:
+            chosen = [r for r in rows if r.get(lcol) == entity]
+            if not chosen:
+                raise ValueError(f"entity {entity!r} not found in {dataset_id!r} (by {lcol!r}).")
+            resolved_entity = entity
+
+        # Keep only rows with a year AND a clean numeric value (drop gap years), build the
+        # verbatim-float shipped rows the shared emitter segments.
+        shipped = []
+        for r in chosen:
+            yv = r.get("year")
+            vv = self._coerce_number(r.get(value))
+            if yv in (None, "") or vv is None:
+                continue
+            nr = {}
+            if ekey is not None:
+                nr[ekey] = _key_cell(r.get(ekey))
+            nr["year"] = _key_cell(yv)
+            if lcol is not None:
+                nr[lcol] = r.get(lcol)
+            nr[value] = vv
+            shipped.append(nr)
+
+        label_label = None
+        if lcol is not None and shipped:
+            label_label = chosen[0].get(lcol) or resolved_entity
+        ent_slug = "".join(ch.lower() if ch.isalnum() else "-"
+                           for ch in str(resolved_entity or "series"))
+        new_id = ds_id or f"{dataset_id}-segments-{ent_slug}"
+        ent_phrase = f", entity {resolved_entity!r}," if resolved_entity is not None else ""
+        source_desc = f"the shipped rows of dataset {dataset_id!r}{ent_phrase}"
+        return self._emit_change_point(
+            shipped=shipped, ekey=ekey, lcol=lcol, vcol=value, label_label=label_label,
+            resolved_entity=resolved_entity, new_id=new_id, derived_from=[dataset_id],
+            provenance_meta=self._fresh_source_meta(dataset_id), source_desc=source_desc,
+            caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
+            visual_id=visual_id, callout=callout, annotations=annotations,
+        )
 
     def add_bubble(self, dataset_id, x, y, size, color=None, caption=None,
                    stats_from=None, x_title=None, y_title=None, size_title=None,
