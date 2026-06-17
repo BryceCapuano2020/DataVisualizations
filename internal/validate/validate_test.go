@@ -730,6 +730,61 @@ func TestUnknownAgentTypeRejected(t *testing.T) {
 	}
 }
 
+// --- Per-genre conditional scaffold (allOf if/then) ---
+
+// TestJournalistAgentTypeValidates: an explicit agent_type:"journalist" matches the
+// journalist allOf block, whose `then` is fully permissive — the bundle validates
+// exactly as it would without the field.
+func TestJournalistAgentTypeValidates(t *testing.T) {
+	m := baseStory()
+	m["agent_type"] = "journalist"
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected agent_type:'journalist' to validate, got: %v", err)
+	}
+}
+
+// TestAbsentAgentTypeNoBranchFires: a bundle with NO agent_type fires no allOf
+// branch (the `required:[agent_type]` guard makes every `if` false) and resolves
+// to the permissive journalist default — it still validates unchanged.
+func TestAbsentAgentTypeNoBranchFires(t *testing.T) {
+	m := baseStory()
+	if _, ok := m["agent_type"]; ok {
+		t.Fatal("baseStory unexpectedly carries agent_type")
+	}
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected a bundle without agent_type to validate (no branch fires), got: %v", err)
+	}
+}
+
+// TestUnknownAgentTypeRejectedByEnum: a non-journalist agent_type (e.g.
+// "consultant") is rejected by the closed agent_type enum, NOT by the allOf
+// scaffold — the if/then blocks never reject unknown genres, the enum does.
+func TestUnknownAgentTypeRejectedByEnum(t *testing.T) {
+	for _, genre := range []string{"consultant", "consulting", "data-engineer"} {
+		m := baseStory()
+		m["agent_type"] = genre
+		if err := mustValidate(t, m); err == nil {
+			t.Fatalf("expected agent_type:%q to be rejected by the enum, got nil", genre)
+		}
+	}
+}
+
+// TestExampleWithJournalistAgentTypeValidates: an existing example loaded and
+// stamped with agent_type:"journalist" still validates — the allOf scaffold is a
+// no-op for journalist bundles built from real data.
+func TestExampleWithJournalistAgentTypeValidates(t *testing.T) {
+	raw := loadExample(t)
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["agent_type"] = "journalist"
+	modified, _ := json.Marshal(m)
+	if _, err := Bundle(modified); err != nil {
+		t.Fatalf("expected example with agent_type:'journalist' to validate, got: %v", err)
+	}
+}
+
 // TestBogusTopLevelKeyStillRejected: additionalProperties:false at the top level
 // still bites — adding agent_type/payload did not open the object to typos.
 func TestBogusTopLevelKeyStillRejected(t *testing.T) {

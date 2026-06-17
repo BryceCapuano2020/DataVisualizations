@@ -81,7 +81,22 @@
     }
   },
 
+  "$comment-allOf": "PER-GENRE CONDITIONAL SCAFFOLD: the `allOf` below holds one if/then block per NON-DEFAULT genre. Each block's `if` MUST carry `\"required\": [\"agent_type\"]` so it fires ONLY when agent_type is explicitly present with the matching const — an ABSENT agent_type satisfies no block's `if`, so no `then` applies and the bundle is validated purely by the journalist-default top-level shape (fully permissive, unchanged back-compat). Adding a genre = adding an if/then block here (its `then` referencing a `<Genre>Payload` $def, see the $defs $comment) AND adding its value to the agent_type enum; the enum (not the allOf) is what rejects unknown genres.",
+  "allOf": [
+    {
+      "$comment": "JOURNALIST is the grandfathered default genre. This block fires only when agent_type is explicitly \"journalist\"; its `then` is fully permissive (imposes NO additional constraints) because journalist bundles are validated entirely by the top-level shape. When agent_type is ABSENT, the `required: [agent_type]` guard makes this `if` false, so no branch fires and the bundle still resolves to the journalist default — making 'absent == journalist' explicit. Journalist carries no payload sub-schema; payload stays the loose generic object.",
+      "if": {
+        "required": ["agent_type"],
+        "properties": { "agent_type": { "const": "journalist" } }
+      },
+      "then": true
+    }
+  ],
+
+  "$comment-genre-payload-slot": "PER-GENRE PAYLOAD SUB-SCHEMA SLOT (convention only — no constraint). Future genres that need a structured payload define a sub-schema under `$defs` named `<Genre>Payload` (e.g. `ConsultingPayload`) and reference it from that genre's allOf block via `then.properties.payload.$ref: \"#/$defs/<Genre>Payload\"`. Journalist intentionally has NO payload $def — its payload stays the loose generic object declared at the top level. This documents the slot so a later genre commit drops in cleanly without restructuring. (Kept as a top-level $comment- key, NOT inside $defs, because every property under $defs is itself a schema.)",
+
   "$defs": {
+
     "Dataset": {
       "title": "Dataset",
       "description": "A sourced dataset with full provenance metadata and the raw rows of data.",
