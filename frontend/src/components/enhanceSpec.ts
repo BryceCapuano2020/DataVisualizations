@@ -900,27 +900,29 @@ function enhanceMultiSeriesBar(spec: AnyRec): AnyRec {
 
   const existingTransforms: AnyRec[] = Array.isArray(spec.transform) ? spec.transform : [];
 
-  // Propagate color/detail sort onto the order channel so stack segments follow
-  // the legend order rather than alphabetical default.  Only applies to stacked
-  // bars (no xOffset/yOffset grouping).
+  // Make stacked segments follow the legend (color/detail) sort order rather than
+  // the alphabetical default.  A custom sequence CANNOT be expressed as
+  // `order: {field, sort: [...array]}` — Vega-Lite compiles that to an invalid
+  // Vega stack sort (`order: [[...names]]` where Vega expects 'ascending'), which
+  // it silently ignores.  The reliable way is a NUMERIC rank: derive each row's
+  // index in the sort array via `indexof`, then stack ascending by that rank.
+  // Only for stacked bars (no xOffset/yOffset grouping).
   const isGrouped = enc.xOffset !== undefined || enc.yOffset !== undefined;
   let orderEnc: AnyRec | undefined = enc.order;
+  const stackOrderTransforms: AnyRec[] = [];
   if (!isGrouped) {
-    // Find a series channel (color or detail) that carries an explicit sort array.
     const seriesCh: AnyRec | undefined = enc.color ?? enc.detail;
     const seriesSort: unknown = seriesCh?.sort;
     const seriesField: string | undefined = seriesCh?.field;
-    if (Array.isArray(seriesSort) && seriesSort.length > 0 && seriesField) {
-      if (enc.order) {
-        // Align existing order channel's sort when it targets the same field and
-        // has no pre-existing sort (author intent wins if sort is already set).
-        if (enc.order.field === seriesField && enc.order.sort === undefined) {
-          orderEnc = { ...enc.order, sort: seriesSort };
-        }
-      } else {
-        // Synthesize an order channel so the stack follows the legend.
-        orderEnc = { field: seriesField, sort: seriesSort };
-      }
+    // Apply only when the series carries an explicit sort array, and the author
+    // hasn't already pinned a stack order (an existing order.sort wins).
+    const authorPinnedOrder = enc.order?.sort !== undefined;
+    if (Array.isArray(seriesSort) && seriesSort.length > 0 && seriesField && !authorPinnedOrder) {
+      stackOrderTransforms.push({
+        calculate: `indexof(${JSON.stringify(seriesSort)}, datum[${JSON.stringify(seriesField)}])`,
+        as: '_stackOrder',
+      });
+      orderEnc = { field: '_stackOrder', type: 'quantitative' };
     }
   }
 
@@ -948,9 +950,10 @@ function enhanceMultiSeriesBar(spec: AnyRec): AnyRec {
     };
   }
 
+  const allExtraTransforms = [...extraTransforms, ...stackOrderTransforms];
   return {
     ...spec,
-    ...(extraTransforms.length > 0 ? { transform: [...extraTransforms, ...existingTransforms] } : {}),
+    ...(allExtraTransforms.length > 0 ? { transform: [...allExtraTransforms, ...existingTransforms] } : {}),
     params: [{ name: 'barhover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
     mark: { ...markBase, type: 'bar', cornerRadiusEnd: 2 },
     encoding: {

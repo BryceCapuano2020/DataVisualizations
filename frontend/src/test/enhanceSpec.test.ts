@@ -353,7 +353,15 @@ describe('enhanceSpec — layered/composite marks get a default tooltip', () => 
 describe('enhanceSpec — stacked bar stack order follows legend', () => {
   const SORT_ORDER = ['Employment', 'Family', 'Diversity lottery', 'Refugee / asylee', 'Other'];
 
-  it('propagates color.sort onto an existing order channel that has no sort', () => {
+  // The custom stack order is enforced via a numeric `_stackOrder` rank (indexof
+  // into the sort array) — a string-array `order.sort` is silently dropped by
+  // Vega's stack compiler, so it must NOT be used.
+  const stackOrderTx = (enhanced: Record<string, unknown>) => {
+    const txs = (enhanced.transform as Record<string, unknown>[] | undefined) ?? [];
+    return txs.find(t => t.as === '_stackOrder');
+  };
+
+  it('ranks the series by color.sort when order channel has no sort', () => {
     const spec = {
       mark: 'bar',
       encoding: {
@@ -367,7 +375,13 @@ describe('enhanceSpec — stacked bar stack order follows legend', () => {
     const enc = enhanced.encoding as Record<string, unknown>;
     const order = enc.order as Record<string, unknown>;
     expect(order).toBeDefined();
-    expect(order.sort).toEqual(SORT_ORDER);
+    expect(order.field).toBe('_stackOrder');
+    expect(order.type).toBe('quantitative');
+    const tx = stackOrderTx(enhanced);
+    expect(tx).toBeDefined();
+    expect(tx!.calculate).toContain('indexof');
+    // the calculate embeds the legend sort array verbatim
+    expect(tx!.calculate).toContain(JSON.stringify(SORT_ORDER));
   });
 
   it('does NOT override an order channel that already has its own sort', () => {
@@ -384,11 +398,12 @@ describe('enhanceSpec — stacked bar stack order follows legend', () => {
     const enhanced = enhanceSpec(spec as VegaLiteSpec, []) as Record<string, unknown>;
     const enc = enhanced.encoding as Record<string, unknown>;
     const order = enc.order as Record<string, unknown>;
-    // author-supplied sort must survive untouched
+    // author-supplied sort must survive untouched, and no rank transform injected
     expect(order.sort).toEqual(customSort);
+    expect(stackOrderTx(enhanced)).toBeUndefined();
   });
 
-  it('synthesizes an order channel from color.sort when no order channel exists', () => {
+  it('synthesizes a ranked order channel from color.sort when no order channel exists', () => {
     const spec = {
       mark: 'bar',
       encoding: {
@@ -401,11 +416,11 @@ describe('enhanceSpec — stacked bar stack order follows legend', () => {
     const enc = enhanced.encoding as Record<string, unknown>;
     const order = enc.order as Record<string, unknown> | undefined;
     expect(order).toBeDefined();
-    expect(order!.field).toBe('admission_class');
-    expect(order!.sort).toEqual(SORT_ORDER);
+    expect(order!.field).toBe('_stackOrder');
+    expect(stackOrderTx(enhanced)).toBeDefined();
   });
 
-  it('does NOT synthesize an order channel for grouped bars (xOffset)', () => {
+  it('does NOT rank-order grouped bars (xOffset)', () => {
     const spec = {
       mark: 'bar',
       encoding: {
