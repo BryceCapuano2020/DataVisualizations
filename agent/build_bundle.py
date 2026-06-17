@@ -87,6 +87,8 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     segment_series_from_rows,
     decompose_association,
     decompose_association_from_rows,
+    categorical_decompose,
+    eta_squared_from_rows,
     gini_from_rows,
     topk_share_from_rows,
     _ols_multi,
@@ -313,6 +315,7 @@ class BundleBuilder:
         self._last_within = None  # metadata from the most recent add_within_regression call
         self._last_decomposition = None  # metadata from the most recent add_decomposition call
         self._last_concentration = None  # metadata from the most recent add_concentration call
+        self._last_categorical_decomposition = None  # from the most recent add_categorical_decomposition
 
     # --- story-level setters (chainable) ---
 
@@ -2124,6 +2127,238 @@ class BundleBuilder:
             "value_column": value, "gini": gini, "n": n,
             "top_k": (int(top_k) if top_k is not None else None),
             "top_k_share": share,
+        }
+        return vid
+
+    def add_categorical_decomposition(self, outcome_id, group_id, year=None, on=None,
+                                      caption=None, visual_id=None, callout=None,
+                                      annotations=None, ds_id=None, x_title=None,
+                                      y_title=None, tooltip=None):
+        """Ship a DESCRIPTIVE between-group variance-decomposition finding: a certified
+        `categorical_decomposition` badge (eta^2 — the share of a continuous outcome's variance
+        accounted for by a CATEGORICAL grouping) + a box plot of the outcome by group.
+
+        Runs catalog.derive.categorical_decompose(outcome_id, group_id, ...) to inner-join the
+        continuous outcome and the categorical grouping on their shared key (the group value is
+        kept VERBATIM — string or numeric flag), then reports eta^2 = between-group SS / total SS
+        via the shared eta_squared_from_rows core. Ships the RAW joined rows (the outcome as a
+        number, the group as its categorical label) so the integrity gate recomputes eta^2 and k
+        from them; the badge is built straight from the engine envelope and recompute-PASSES by
+        construction.
+
+        STRICTLY DESCRIPTIVE: this is a variance-accounted-for fact, NOT evidence that the
+        grouping causes, drives, or determines the outcome. The default caption uses only
+        descriptive 'accounts for X% of the variance' language (the integrity gate's
+        categorical-causal lint bans determination wording on this badge).
+
+        Returns the visual id; the derived dataset id is stored on
+        self._last_categorical_decomposition.
+        """
+        res = categorical_decompose(outcome_id, group_id, year=year, on=on, data_dir=_DATA_DIR)
+        if res is None:
+            raise ValueError(
+                f"categorical_decompose({outcome_id!r}, {group_id!r}) returned no model "
+                "(not an estimable decomposition — a constant outcome, fewer than 2 groups, or "
+                "too few joined rows). Loosen the year, or check the grouping has >= 2 values."
+            )
+        outcome_field = res["outcome_field"]
+        group_field = res["group_field"]
+        stats = res["stats"]
+        rows = res["rows"]
+        year_tag = res["year"]
+
+        # Ship the parents verbatim (trimmed to the resolved cross-section) so derived_from
+        # resolves; a parent pre-added full (year=None) is kept full by year precedence.
+        for pid in (outcome_id, group_id):
+            self.add_catalog_dataset(pid, year=year_tag)
+
+        new_id = ds_id or f"{outcome_id}-by-{group_id}"
+        year_phrase = f" (single cross-section {year_tag})" if year_tag is not None else ""
+        note = (
+            f"Descriptive between-group variance decomposition: inner-join of catalog datasets "
+            f"{outcome_id!r} (continuous outcome) and {group_id!r} (categorical grouping) on "
+            f"{'+'.join(res['on'])}{year_phrase}, keeping only entities present in both. Reports "
+            f"eta^2 = between-group SS / total SS — the share of {outcome_field!r}'s variance "
+            f"accounted for by {group_field!r} — via catalog.derive.eta_squared_from_rows (the "
+            f"shared core the integrity gate recomputes with). The outcome column carries verbatim "
+            f"parent values; the group column carries the verbatim categorical label. This is a "
+            f"DESCRIPTIVE variance-accounted-for fact — NOT evidence that the grouping causes the "
+            f"outcome."
+        )
+        meta = _load_meta(outcome_id)
+        provenance_meta = {
+            "source_url": meta["source_url"], "publisher": meta["publisher"],
+            "license": meta["license"], "retrieved_at": _now_rfc3339(),
+        }
+        key_cols = [c for c in res["columns"] if c in _KEY_COLS]
+        entity_key = next((c for c in key_cols if c != "year"), None)
+        has_year = "year" in key_cols
+        return self._emit_categorical_decomposition(
+            outcome_field=outcome_field, group_field=group_field, stats=stats, rows=rows,
+            entity_key=entity_key, has_year=has_year, label_key="label", new_id=new_id,
+            derived_from=[outcome_id, group_id], provenance_meta=provenance_meta, note=note,
+            caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
+            visual_id=visual_id, callout=callout, annotations=annotations,
+        )
+
+    def add_categorical_decomposition_from_dataset(self, dataset_id, outcome, group,
+                                                   caption=None, ds_id=None, visual_id=None,
+                                                   callout=None, annotations=None, x_title=None,
+                                                   y_title=None, tooltip=None):
+        """FRESH-DATA sibling of add_categorical_decomposition: fit the certified eta^2 between-
+        group decomposition on the SHIPPED rows of an in-bundle dataset instead of joining
+        catalog ids.
+
+        `outcome` is the continuous outcome column; `group` is the CATEGORICAL grouping column
+        (a string label OR a numeric flag — kept verbatim, never coerced). The decomposition runs
+        via the SHARED eta_squared_from_rows core on the rows where the outcome is numeric and the
+        group is present (drop-missing discipline) — so eta^2 / k recompute in the gate by
+        construction. Ships the raw outcome + group columns and the by-group box plot — identical
+        downstream to add_categorical_decomposition. STRICTLY DESCRIPTIVE. Returns the visual id."""
+        ds = self._dataset(dataset_id)
+        declared = {c["name"] for c in ds["columns"]}
+        for f in (outcome, group):
+            if f not in declared:
+                raise ValueError(
+                    f"column {f!r} is not declared on dataset {dataset_id!r} "
+                    f"(have {sorted(declared)}).")
+        if outcome == group:
+            raise ValueError("outcome and group must be distinct columns.")
+
+        # Clean rows the SAME way the core/gate do: outcome coerced to a number; group kept RAW
+        # (categorical), present and non-blank. So n matches the gate's recompute by construction.
+        clean_rows = []
+        for row in ds["rows"]:
+            y = self._coerce_number(row.get(outcome))
+            g = row.get(group)
+            if y is None or g is None or (isinstance(g, str) and not g.strip()):
+                continue
+            clean_rows.append({outcome: y, group: g})
+
+        core = eta_squared_from_rows(clean_rows, outcome, group)
+        if core is None:
+            raise ValueError(
+                f"eta_squared_from_rows on dataset {dataset_id!r} returned no model: a constant "
+                f"outcome, fewer than 2 distinct groups in {group!r}, or fewer than 2 clean rows "
+                f"(have {len(clean_rows)}). Add rows or check the grouping.")
+
+        new_id = ds_id or f"{dataset_id}-{outcome}-by-{group}"
+        note = (
+            f"Descriptive between-group variance decomposition fit of the shipped rows of dataset "
+            f"{dataset_id!r}: continuous outcome {outcome!r} grouped by categorical {group!r}, "
+            f"over the {len(clean_rows)} rows where the outcome is numeric and the group is "
+            f"present (drop-missing discipline). Reports eta^2 = between-group SS / total SS — the "
+            f"share of {outcome!r}'s variance accounted for by {group!r} — via "
+            f"catalog.derive.eta_squared_from_rows (the shared core the integrity gate recomputes "
+            f"with). The columns carry the verbatim source values. This is a DESCRIPTIVE variance-"
+            f"accounted-for fact — NOT evidence that the grouping causes the outcome."
+        )
+        return self._emit_categorical_decomposition(
+            outcome_field=outcome, group_field=group, stats=core, rows=clean_rows,
+            entity_key=None, has_year=False, label_key=None, new_id=new_id,
+            derived_from=[dataset_id], provenance_meta=self._fresh_source_meta(dataset_id),
+            note=note, caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
+            visual_id=visual_id, callout=callout, annotations=annotations,
+        )
+
+    def _emit_categorical_decomposition(self, *, outcome_field, group_field, stats, rows,
+                                        entity_key, has_year, label_key, new_id, derived_from,
+                                        provenance_meta, note, caption, x_title, y_title, tooltip,
+                                        visual_id, callout, annotations):
+        """SHARED downstream of add_categorical_decomposition / *_from_dataset: from an eta^2
+        envelope (the eta_squared_from_rows stats dict + the RAW rows), ship the dataset (entity
+        key + year + the RAW outcome (number) + the RAW group (categorical, shipped as a string)),
+        attach the certified `categorical_decomposition` badge, and add the by-group box plot.
+        One source of truth for both the catalog and fresh paths. `entity_key` is the entity-key
+        column name (or None), `has_year` whether to carry a year column, `label_key` the source
+        row field holding the group's human label when distinct from group_field (else None).
+        Returns the visual id."""
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        # Ship rows: entity key (string) + year (string) + the RAW outcome (float, verbatim) and
+        # the group as a STRING (categorical) — EXACTLY so the gate recomputes eta^2 by grouping on
+        # str(group). str() is idempotent on strings, so a shipped str(group) groups identically to
+        # the raw value the badge was computed on.
+        out_rows = []
+        for r in rows:
+            nr = {}
+            if entity_key is not None and entity_key in r:
+                nr[entity_key] = r[entity_key]
+            if has_year and "year" in r:
+                nr["year"] = r["year"]
+            nr[outcome_field] = float(r[outcome_field])
+            nr[group_field] = str(r[group_field])
+            out_rows.append(nr)
+
+        columns = []
+        if entity_key is not None:
+            columns.append({"name": entity_key, "type": "string"})
+        if has_year:
+            columns.append({"name": "year", "type": "string"})
+        columns.append({"name": outcome_field, "type": "number"})
+        columns.append({"name": group_field, "type": "string"})
+
+        n = stats["n"]
+        self._datasets.append({
+            "id": new_id,
+            "columns": columns,
+            "rows": out_rows,
+            "source_url": provenance_meta["source_url"],
+            "publisher": provenance_meta["publisher"],
+            "license": provenance_meta["license"],
+            "retrieved_at": provenance_meta["retrieved_at"],
+            "derived_from": list(derived_from),
+            "methodology_note": note,
+        })
+        self._dataset_ids.add(new_id)
+
+        # The certified categorical-decomposition badge, straight from the engine envelope.
+        badge = {
+            "relationship": "categorical_decomposition",
+            "source_dataset_id": new_id,
+            "n": n,
+            "categorical_decomposition": {
+                "outcome": outcome_field,
+                "group": group_field,
+                "eta_squared": _round_or_none(stats["eta_squared"], 6),
+                "k": stats["k"],
+                "n": n,
+            },
+        }
+
+        # Default caption: strictly descriptive 'accounts for X% of the variance' (no banned words).
+        if caption is None:
+            caption = (
+                f"{group_field.replace('_', ' ').capitalize()} accounts for "
+                f"{round(stats['eta_squared'] * 100)}% of the variance in "
+                f"{outcome_field.replace('_', ' ')} "
+                f"(eta^2={stats['eta_squared']:.2f} across {stats['k']} groups, n={n})."
+            )
+
+        # Default visual: a box plot of the outcome BY group — the between-group separation vs the
+        # within-group spread the eta^2 quantifies. A single mark, so it renders without per-layer
+        # data wiring; the group is the nominal x, the outcome the quantitative y.
+        x_enc = {"field": group_field, "type": "nominal",
+                 "title": x_title or group_field.replace("_", " ")}
+        y_enc = {"field": outcome_field, "type": "quantitative",
+                 "title": y_title or outcome_field.replace("_", " ")}
+        spec = {
+            "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+            "mark": {"type": "boxplot", "extent": 1.5},
+            "encoding": {"x": x_enc, "y": y_enc},
+        }
+        if tooltip is not None:
+            spec["encoding"]["tooltip"] = tooltip
+
+        vid = self.add_visual(
+            new_id, caption, spec, visual_id=visual_id,
+            callout=callout, annotations=annotations, stats=badge,
+        )
+        self._last_categorical_decomposition = {
+            "visual_id": vid, "source_dataset_id": new_id,
+            "outcome": outcome_field, "group": group_field,
+            "eta_squared": stats["eta_squared"], "k": stats["k"], "n": n,
         }
         return vid
 
