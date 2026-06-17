@@ -1057,6 +1057,133 @@ def decompose_association_from_rows(rows, outcome_field, focal_spec, adjustor_sp
 
 
 # ---------------------------------------------------------------------------
+# Descriptive between-group variance decomposition (the "how much of the spread in a
+# continuous outcome does a CATEGORICAL grouping account for?" primitive). STRICTLY
+# DESCRIPTIVE — it is the correlation-ratio eta-squared (share of variance accounted for),
+# a variance-accounted-for FACT, NOT a claim that the grouping causes/drives/determines Y.
+# ---------------------------------------------------------------------------
+
+def _coerce_number(v):
+    """Coerce v to a float iff it is cleanly numeric (int/float or a numeric string), else
+    None. Byte-identical to integrity._coerce_number (and build_bundle._coerce_number) so the
+    drop-missing row set this primitive fits on is EXACTLY the row set the gate recomputes on.
+    Rejects bools and blank strings."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    if isinstance(v, str):
+        s = v.strip()
+        if not s:
+            return None
+        try:
+            return float(s)
+        except ValueError:
+            return None
+    return None
+
+
+def eta_squared_from_rows(rows, outcome_field, group_field):
+    """DESCRIPTIVE between-group variance decomposition recompute core (the integrity-gate
+    target): how much of the variation in a CONTINUOUS outcome Y is accounted for by a
+    CATEGORICAL grouping G — the correlation-ratio eta-squared (eta^2), i.e. the share of Y's
+    total sum of squares that lies BETWEEN the group means rather than WITHIN the groups.
+
+    Given already-joined `rows`, a continuous `outcome_field` (Y) and a categorical
+    `group_field` (G), it partitions Y's variation about its grand mean::
+
+        between_ss = Σ_g n_g · (mean_g − grand_mean)^2     (variation BETWEEN group means)
+        within_ss  = Σ_g Σ_{i∈g} (y_i − mean_g)^2          (variation WITHIN groups)
+        total_ss   = Σ_i (y_i − grand_mean)^2 = between_ss + within_ss
+        eta_squared = between_ss / total_ss ∈ [0, 1]
+
+    eta^2 is the share of Y's spread accounted for by G — equivalently the R^2 of a one-way
+    ANOVA (Y regressed on group indicators). STRICTLY DESCRIPTIVE: a variance-accounted-for
+    fact, NOT a claim that G causes, drives, or determines Y.
+
+    The grouping is CATEGORICAL: rows are grouped by the RAW value of `group_field` compared
+    as a string (str(value)), so a numeric 0/1 flag and a "Has quota"/"No quota" label both
+    work and group identically to how they ship. The outcome is coerced with the module's
+    drop-missing discipline: a row whose outcome is missing/non-numeric, or whose group is
+    None / a blank string, is SKIPPED, so n is the clean count.
+
+    Returns a dict (None under the guards below)::
+
+        {
+          "outcome_field": str, "group_field": str,
+          "n": int, "k": int,                       # clean rows; number of distinct groups
+          "grand_mean": float,
+          "between_ss": float, "within_ss": float, "total_ss": float,
+          "eta_squared": float,
+          "groups": [ {"group": <raw value>, "n": int, "mean": float}, ... ],  # sorted by str(group)
+        }
+
+    DETERMINISM CONTRACT (the integrity gate recomputes THIS exact way from the shipped rows +
+    the badge's outcome/group columns, so a clean badge matches): rows are grouped by
+    str(group value); the outcome is pulled with the module's numeric coercion (_coerce_number);
+    every sum is full float precision (no rounding); the `groups` list is sorted by str(group)
+    so display order is stable (eta^2 itself is order-independent).
+
+    Guards (return None): fewer than 2 clean rows, fewer than 2 distinct groups (no between-
+    group contrast to measure), or a constant outcome (total_ss == 0 — eta^2 undefined)."""
+    # Group the clean (outcome-numeric, group-present) rows by str(group value). The first raw
+    # value seen for a key is kept for display; grouping/ordering use its string form.
+    sums = {}     # str(group) -> running sum of y
+    counts = {}   # str(group) -> n
+    raw = {}      # str(group) -> first raw group value seen (for display)
+    ys = []       # all clean outcomes (for the grand-mean total_ss)
+    for r in rows:
+        g = r.get(group_field)
+        if g is None or (isinstance(g, str) and not g.strip()):
+            continue
+        y = _coerce_number(r.get(outcome_field))
+        if y is None:
+            continue
+        gk = str(g)
+        sums[gk] = sums.get(gk, 0.0) + y
+        counts[gk] = counts.get(gk, 0) + 1
+        if gk not in raw:
+            raw[gk] = g
+        ys.append(y)
+
+    n = len(ys)
+    k = len(counts)
+    if n < 2 or k < 2:
+        return None  # need >= 2 rows and >= 2 groups for a between-group contrast.
+
+    grand_mean = sum(ys) / n
+    total_ss = sum((y - grand_mean) ** 2 for y in ys)
+    if total_ss == 0:
+        return None  # constant outcome — eta^2 undefined (nothing to apportion).
+
+    between_ss = 0.0
+    group_means = {}
+    for gk in counts:
+        mean_g = sums[gk] / counts[gk]
+        group_means[gk] = mean_g
+        between_ss += counts[gk] * (mean_g - grand_mean) ** 2
+    within_ss = total_ss - between_ss
+    eta_squared = between_ss / total_ss
+
+    groups = [
+        {"group": raw[gk], "n": counts[gk], "mean": group_means[gk]}
+        for gk in sorted(counts)
+    ]
+    return {
+        "outcome_field": outcome_field,
+        "group_field": group_field,
+        "n": n,
+        "k": k,
+        "grand_mean": grand_mean,
+        "between_ss": between_ss,
+        "within_ss": within_ss,
+        "total_ss": total_ss,
+        "eta_squared": eta_squared,
+        "groups": groups,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Deterministic concentration / inequality (the "how unevenly distributed" primitive).
 # ---------------------------------------------------------------------------
 
@@ -1984,6 +2111,124 @@ def decompose_association(id_outcome, id_focal, adjustor_ids, year="auto", on=No
     }
 
 
+def categorical_decompose(id_outcome, id_group, value_outcome=None, value_group=None,
+                          year=None, on=None, data_dir=None):
+    """DESCRIPTIVE between-group variance decomposition over catalog datasets: inner-join a
+    continuous outcome dataset and a CATEGORICAL grouping dataset on their shared key, then
+    report eta^2 — the share of the outcome's variance accounted for by the grouping — via the
+    shared eta_squared_from_rows core. STRICTLY DESCRIPTIVE (a variance-accounted-for fact, not
+    a causal claim).
+
+    Unlike the regression-family ops this does NOT route through multi_join: multi_join float-
+    coerces every value column (its duplicate-key guard floats each value), which would reject a
+    string group label like "Has quota". Instead the inner-join is built HERE, keeping the GROUP
+    value VERBATIM (string or numeric) and coercing only the OUTCOME — both inputs still get
+    multi_join's duplicate-join-key guard so a non-unique source can't silently collapse.
+
+    year: with a 'year' in the shared key, "auto" picks the cross-section maximizing n, a
+    concrete YYYY slices to it, None keeps all joined rows. Ignored when there is no 'year' key.
+
+    Returns an envelope ("op":"categorical_decompose") with ids / columns / rows (the RAW joined
+    rows the gate recomputes from) / n / stats (the eta_squared_from_rows dict). None if not
+    estimable (constant outcome, fewer than 2 groups, or fewer than 2 rows)."""
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+    ho, ro = _read_tidy(id_outcome, data_dir)
+    hg, rg = _read_tidy(id_group, data_dir)
+    keys = on if on else _join_keys(ho, hg)
+    if not keys:
+        raise ValueError(
+            f"no shared join key between {id_outcome!r} ({ho}) and {id_group!r} ({hg})")
+    for eid, h in ((id_outcome, ho), (id_group, hg)):
+        for kcol in keys:
+            if kcol not in h:
+                raise ValueError(f"join key {kcol!r} missing from {eid!r}")
+
+    f_out = _resolve_value(ho, id_outcome, value_outcome)
+    f_grp = _resolve_value(hg, id_group, value_group)
+    # Distinct output column names even if both datasets' value column share a name.
+    f_grp_out = f_grp if f_grp != f_out else f_grp + "_group"
+
+    out_idx = _index_unique(id_outcome, ro, keys, f_out)  # key-tuple -> float (dup-guarded)
+
+    # Group index: the RAW value (NOT floated), with multi_join's duplicate-join-key guard.
+    grp_idx = {}
+    dupes = []
+    for r in rg:
+        try:
+            kt = tuple(r[kcol] for kcol in keys)
+        except KeyError:
+            continue
+        gv = r.get(f_grp)
+        if gv is None or (isinstance(gv, str) and not gv.strip()):
+            continue
+        if kt in grp_idx:
+            dupes.append(kt)
+        grp_idx[kt] = gv
+    if dupes:
+        raise ValueError(
+            f"Dataset {id_group!r} has {len(dupes)} duplicate join key(s) "
+            f"(e.g. {dupes[:5]!r}). A non-unique CSV produces a wrong group assignment — "
+            "deduplicate the source before deriving.")
+
+    # Human label per key (from whichever input carries a country/state column).
+    label_col = None
+    label_lookup = {}
+    for h, rws in ((ho, ro), (hg, rg)):
+        lc = next((c for c in ("country", "state") if c in h), None)
+        if lc:
+            label_col = lc
+            for r in rws:
+                try:
+                    label_lookup[tuple(r[kcol] for kcol in keys)] = r.get(lc, "")
+                except (KeyError, TypeError):
+                    continue
+            break
+
+    common = sorted(set(out_idx) & set(grp_idx))
+    rows = []
+    for kt in common:
+        nr = {kcol: v for kcol, v in zip(keys, kt)}
+        nr[f_out] = out_idx[kt]
+        nr[f_grp_out] = grp_idx[kt]
+        if label_col:
+            nr["label"] = label_lookup.get(kt, "")
+        rows.append(nr)
+
+    # Optional single-year cross-section (avoids pooling a panel across years).
+    resolved_year = None
+    if year is not None and "year" in keys:
+        if str(year) == "auto":
+            counts = {}
+            for r in rows:
+                counts[r["year"]] = counts.get(r["year"], 0) + 1
+            if counts:
+                resolved_year = max(counts, key=lambda y: (counts[y], y))
+        else:
+            resolved_year = str(year)
+        if resolved_year is not None:
+            rows = [r for r in rows if r.get("year") == resolved_year]
+
+    stats = eta_squared_from_rows(rows, f_out, f_grp_out)
+    if stats is None:
+        return None
+
+    columns = list(keys) + [f_out, f_grp_out] + (["label"] if label_col else [])
+    return {
+        "op": "categorical_decompose",
+        "ids": [id_outcome, id_group],
+        "outcome_id": id_outcome,
+        "group_id": id_group,
+        "outcome_field": f_out,
+        "group_field": f_grp_out,
+        "on": list(keys),
+        "year": resolved_year,
+        "columns": columns,
+        "rows": rows,
+        "n": stats["n"],
+        "stats": stats,
+    }
+
+
 # ---------------------------------------------------------------------------
 # CLI.
 # ---------------------------------------------------------------------------
@@ -2219,6 +2464,44 @@ def _cmd_multi_regress(args, as_json):
     _emit(res, as_json)
 
 
+def _cmd_categorical_decompose(args, as_json):
+    vg = _pop_opt(args, "--value-group")
+    vo = _pop_opt(args, "--value-outcome")
+    year = _pop_opt(args, "--year")
+    on = _pop_opt(args, "--on")
+    on = on.split(",") if on else None
+    if len(args) != 2:
+        raise ValueError(
+            "categorical-decompose needs <id_outcome> <id_group> "
+            "[--year YYYY|auto] [--value-outcome col] [--value-group col]")
+    res = categorical_decompose(args[0], args[1], value_outcome=vo, value_group=vg,
+                                year=year, on=on)
+    if res is None:
+        print(f"categorical-decompose: {args[0]} by {args[1]}")
+        print("  no decomposition: constant outcome, < 2 groups, or < 2 joined rows.")
+        if as_json:
+            print(json.dumps(None))
+        return
+    s = res["stats"]
+    print(f"categorical-decompose: {res['outcome_field']} by {res['group_field']}")
+    print(f"  on keys:   {res['on']}")
+    if res["year"] is not None:
+        print(f"  mode:      single-year cross-section (year={res['year']})")
+    print(f"  n:         {s['n']}   (k={s['k']} groups)")
+    print(f"  eta^2:     {s['eta_squared']:.4f}   "
+          f"({round(s['eta_squared'] * 100)}% of the variance in "
+          f"{res['outcome_field']} is accounted for by {res['group_field']})")
+    print(f"  between SS / within SS / total SS: "
+          f"{s['between_ss']:.4g} / {s['within_ss']:.4g} / {s['total_ss']:.4g}")
+    for g in s["groups"]:
+        print(f"    group {g['group']!r:<18} n={g['n']:<5} mean={g['mean']:.4g}")
+    if s["groups"]:
+        print(f"\n  caption-ready: \"{round(s['eta_squared'] * 100)}% of the variation in "
+              f"{res['outcome_field']} is accounted for by {res['group_field']} "
+              f"(eta^2={s['eta_squared']:.2f}, n={s['n']}, {s['k']} groups)\"")
+    _emit(res, as_json)
+
+
 _COMMANDS = {
     "multi-join": _cmd_multi_join,
     "multi_regress": _cmd_multi_regress,
@@ -2228,6 +2511,8 @@ _COMMANDS = {
     "per-dollar": lambda a, j: _cmd_ratio(a, j, per_dollar_mode=True),
     "index-to-base": _cmd_index,
     "residualize": _cmd_residualize,
+    "categorical-decompose": _cmd_categorical_decompose,
+    "eta-squared": _cmd_categorical_decompose,
 }
 
 
