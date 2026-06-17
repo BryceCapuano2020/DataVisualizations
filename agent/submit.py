@@ -558,6 +558,45 @@ def advisory_notes(bundle: dict) -> list[str]:
             "repeating a caption signals two beats showing the same thing."
         )
 
+    # --- unused datasets: flag any dataset not reachable from a visual ---
+    # Build the set of dataset ids directly referenced by visuals.
+    directly_visualized: set[str] = set()
+    for v in visuals:
+        if isinstance(v, dict) and isinstance(v.get("dataset_id"), str):
+            directly_visualized.add(v["dataset_id"])
+
+    # Expand transitively via derived_from: any dataset whose id appears in the
+    # derived_from list of a *reachable* dataset is also reachable (it feeds a
+    # visualized derived dataset and therefore earns its place in the bundle).
+    # Iterate to a fixed point so multi-hop chains resolve correctly.
+    reachable: set[str] = set(directly_visualized)
+    changed = True
+    while changed:
+        changed = False
+        for ds in datasets:
+            if not isinstance(ds, dict):
+                continue
+            ds_id = ds.get("id")
+            if ds_id in reachable:
+                for parent in (ds.get("derived_from") or []):
+                    if isinstance(parent, str) and parent not in reachable:
+                        reachable.add(parent)
+                        changed = True
+
+    all_dataset_ids = [
+        ds.get("id") for ds in datasets
+        if isinstance(ds, dict) and isinstance(ds.get("id"), str)
+    ]
+    unused = [did for did in all_dataset_ids if did not in reachable]
+    if unused:
+        listed = ", ".join(f"'{d}'" for d in unused)
+        notes.append(
+            f"Unused dataset(s) {listed} are not referenced by any visual (directly or "
+            "via derived_from). Remove them or wire them into a visual — unused datasets "
+            "are dead weight and can be phantom sources for caption figures that never "
+            "appear in any rendered chart."
+        )
+
     return notes
 
 
