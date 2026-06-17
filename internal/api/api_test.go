@@ -14,10 +14,11 @@ import (
 
 // fakeStore is a test double implementing the Store interface.
 type fakeStore struct {
-	stories map[string]json.RawMessage // id -> bundle
-	slugs   map[string]string          // slug -> id
-	status  map[string]string          // id -> status
-	pingErr error
+	stories   map[string]json.RawMessage // id -> bundle
+	slugs     map[string]string          // slug -> id
+	status    map[string]string          // id -> status
+	published []store.StorySummary       // returned verbatim by ListPublished
+	pingErr   error
 }
 
 func newFakeStore() *fakeStore {
@@ -55,7 +56,7 @@ func (f *fakeStore) GetByID(ctx context.Context, id string) (json.RawMessage, st
 }
 
 func (f *fakeStore) ListPublished(ctx context.Context, tag string, limit int) ([]store.StorySummary, error) {
-	return []store.StorySummary{}, nil
+	return f.published, nil
 }
 
 func (f *fakeStore) ListDrafts(ctx context.Context) ([]store.StorySummary, error) {
@@ -242,6 +243,64 @@ func TestCreateStoryOversizedBody(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Errorf("expected 413, got %d", w.Code)
+	}
+}
+
+// TestGetStoryExposesAgentType confirms the single-story response carries the
+// agent_type field through to the client (the store layer is the source of the
+// authoritative value; here we assert the API does not strip it).
+func TestGetStoryExposesAgentType(t *testing.T) {
+	fs := newFakeStore()
+	fs.slugs["s1"] = "id1"
+	fs.status["id1"] = "published"
+	fs.stories["id1"] = json.RawMessage(`{"slug":"s1","agent_type":"journalist"}`)
+	h := newHandler(fs)
+
+	r := httptest.NewRequest("GET", "/api/stories/s1", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+		t.Fatalf("unmarshal response: %v", err)
+	}
+	if string(m["agent_type"]) != `"journalist"` {
+		t.Errorf("expected agent_type \"journalist\" in response, got %s", m["agent_type"])
+	}
+}
+
+// TestListPublishedSerializesAgentType confirms StorySummary emits the
+// agent_type field: a concrete value as-is, and the default genre as JSON null
+// (a nil pointer), matching the frontend's `agent_type ?? 'journalist'`.
+func TestListPublishedSerializesAgentType(t *testing.T) {
+	consulting := "consulting"
+	fs := newFakeStore()
+	fs.published = []store.StorySummary{
+		{ID: "a", Slug: "with-agent", Title: "T", Dek: "D", Status: "published", AgentType: &consulting},
+		{ID: "b", Slug: "default-agent", Title: "T", Dek: "D", Status: "published", AgentType: nil},
+	}
+	h := newHandler(fs)
+
+	r := httptest.NewRequest("GET", "/api/stories", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var got []map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal list: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 summaries, got %d", len(got))
+	}
+	if string(got[0]["agent_type"]) != `"consulting"` {
+		t.Errorf("summary[0].agent_type = %s, want \"consulting\"", got[0]["agent_type"])
+	}
+	if string(got[1]["agent_type"]) != "null" {
+		t.Errorf("summary[1].agent_type = %s, want null", got[1]["agent_type"])
 	}
 }
 

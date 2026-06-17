@@ -26,11 +26,15 @@ var ErrNotDraft = errors.New("story is not a draft")
 
 // StorySummary is returned in list endpoints — no bundle payload.
 type StorySummary struct {
-	ID          string    `json:"id"`
-	Slug        string    `json:"slug"`
-	Title       string    `json:"title"`
-	Dek         string    `json:"dek"`
-	Status      string    `json:"status"`
+	ID     string `json:"id"`
+	Slug   string `json:"slug"`
+	Title  string `json:"title"`
+	Dek    string `json:"dek"`
+	Status string `json:"status"`
+	// AgentType is the authoring agent's genre. NULL in storage means the
+	// default (journalist); we surface that as a nil pointer / null JSON so the
+	// frontend can resolve it with `agent_type ?? 'journalist'`.
+	AgentType   *string   `json:"agent_type"`
 	PublishedAt *string   `json:"published_at"`
 	TopicTags   []string  `json:"topic_tags"`
 	CreatedAt   time.Time `json:"created_at"`
@@ -95,6 +99,10 @@ var migrations = []string{
 );
 CREATE INDEX IF NOT EXISTS idx_stories_status       ON stories(status);
 CREATE INDEX IF NOT EXISTS idx_stories_published_at ON stories(published_at DESC);`,
+
+	// v2: additive nullable agent_type column. NULL means the default genre
+	// (journalist); existing rows are intentionally left NULL (no backfill).
+	`ALTER TABLE stories ADD COLUMN agent_type TEXT`,
 }
 
 func migrate(db *sql.DB) error {
@@ -132,9 +140,9 @@ func (s *Store) Create(ctx context.Context, id, slug, title, dek string, topicTa
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO stories (id, slug, title, dek, status, published_at, topic_tags, bundle, created_at)
-         VALUES (?, ?, ?, ?, 'draft', NULL, ?, ?, ?)`,
-		id, slug, title, dek, string(tagsJSON), string(bundle), now,
+		`INSERT INTO stories (id, slug, title, dek, status, published_at, topic_tags, bundle, created_at, agent_type)
+         VALUES (?, ?, ?, ?, 'draft', NULL, ?, ?, ?, ?)`,
+		id, slug, title, dek, string(tagsJSON), string(bundle), now, agentTypeFromBundle(bundle),
 	)
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE constraint failed") {
@@ -145,14 +153,31 @@ func (s *Store) Create(ctx context.Context, id, slug, title, dek string, topicTa
 	return nil
 }
 
+// agentTypeFromBundle extracts the bundle's agent_type for the storage column.
+// An absent or empty agent_type maps to SQL NULL so that NULL is the single
+// canonical representation of the default genre (journalist) — we never store
+// the empty string.
+func agentTypeFromBundle(bundle json.RawMessage) sql.NullString {
+	var probe struct {
+		AgentType string `json:"agent_type"`
+	}
+	// A malformed bundle is the validator's concern, not the store's; on a parse
+	// failure we fall through to NULL (default genre).
+	_ = json.Unmarshal(bundle, &probe)
+	if probe.AgentType == "" {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: probe.AgentType, Valid: true}
+}
+
 // GetBySlug returns the full bundle JSON for a story by slug.
 // Returns ErrNotFound if no matching story exists.
 func (s *Store) GetBySlug(ctx context.Context, slug string) (json.RawMessage, string, error) {
 	var bundle, status string
-	var publishedAt sql.NullString
+	var publishedAt, agentType sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		`SELECT bundle, status, published_at FROM stories WHERE slug = ?`, slug,
-	).Scan(&bundle, &status, &publishedAt)
+		`SELECT bundle, status, published_at, agent_type FROM stories WHERE slug = ?`, slug,
+	).Scan(&bundle, &status, &publishedAt, &agentType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", ErrNotFound
 	}
@@ -160,18 +185,21 @@ func (s *Store) GetBySlug(ctx context.Context, slug string) (json.RawMessage, st
 		return nil, "", fmt.Errorf("get by slug: %w", err)
 	}
 	// The stored bundle is frozen at submission time (status="draft",
-	// published_at=null). The columns are the authoritative lifecycle state,
-	// so patch them back into the served JSON.
-	patched, err := patchLifecycle(json.RawMessage(bundle), status, publishedAt)
+	// published_at=null). The columns are the authoritative lifecycle/genre
+	// state, so patch them back into the served JSON.
+	patched, err := patchLifecycle(json.RawMessage(bundle), status, publishedAt, agentType)
 	if err != nil {
 		return nil, "", err
 	}
 	return patched, status, nil
 }
 
-// patchLifecycle overrides the status and published_at fields of a stored
-// bundle with the authoritative column values, leaving all other fields intact.
-func patchLifecycle(bundle json.RawMessage, status string, publishedAt sql.NullString) (json.RawMessage, error) {
+// patchLifecycle overrides the status, published_at, and agent_type fields of a
+// stored bundle with the authoritative column values, leaving all other fields
+// intact. The agent_type column is the canonical genre signal: a NULL column
+// (the default, journalist) is emitted as JSON null so the frontend resolves it
+// with `agent_type ?? 'journalist'`.
+func patchLifecycle(bundle json.RawMessage, status string, publishedAt, agentType sql.NullString) (json.RawMessage, error) {
 	var m map[string]json.RawMessage
 	if err := json.Unmarshal(bundle, &m); err != nil {
 		return nil, fmt.Errorf("patch lifecycle: %w", err)
@@ -184,29 +212,59 @@ func patchLifecycle(bundle json.RawMessage, status string, publishedAt sql.NullS
 	} else {
 		m["published_at"] = json.RawMessage("null")
 	}
+	if agentType.Valid {
+		atJSON, _ := json.Marshal(agentType.String)
+		m["agent_type"] = atJSON
+	} else {
+		m["agent_type"] = json.RawMessage("null")
+	}
 	return json.Marshal(m)
 }
 
-// GetByID returns the bundle JSON and status for a story by id.
+// GetByID returns the bundle JSON and status for a story by id. The agent_type
+// column (the canonical genre signal) is patched into the returned bundle so
+// draft consumers see the same authoritative agent_type as published consumers.
 func (s *Store) GetByID(ctx context.Context, id string) (json.RawMessage, string, error) {
 	var bundle, status string
+	var agentType sql.NullString
 	err := s.db.QueryRowContext(ctx,
-		`SELECT bundle, status FROM stories WHERE id = ?`, id,
-	).Scan(&bundle, &status)
+		`SELECT bundle, status, agent_type FROM stories WHERE id = ?`, id,
+	).Scan(&bundle, &status, &agentType)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", ErrNotFound
 	}
 	if err != nil {
 		return nil, "", fmt.Errorf("get by id: %w", err)
 	}
-	return json.RawMessage(bundle), status, nil
+	patched, err := patchAgentType(json.RawMessage(bundle), agentType)
+	if err != nil {
+		return nil, "", err
+	}
+	return patched, status, nil
+}
+
+// patchAgentType overrides only the agent_type field of a stored bundle with the
+// authoritative column value (NULL => JSON null), leaving every other field —
+// including lifecycle fields — untouched.
+func patchAgentType(bundle json.RawMessage, agentType sql.NullString) (json.RawMessage, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(bundle, &m); err != nil {
+		return nil, fmt.Errorf("patch agent_type: %w", err)
+	}
+	if agentType.Valid {
+		atJSON, _ := json.Marshal(agentType.String)
+		m["agent_type"] = atJSON
+	} else {
+		m["agent_type"] = json.RawMessage("null")
+	}
+	return json.Marshal(m)
 }
 
 // ListPublished returns published story summaries, newest first.
 // If tagFilter is non-empty only stories whose topic_tags contain it are returned.
 // limit <= 0 means no limit.
 func (s *Store) ListPublished(ctx context.Context, tagFilter string, limit int) ([]StorySummary, error) {
-	query := `SELECT id, slug, title, dek, status, published_at, topic_tags, created_at
+	query := `SELECT id, slug, title, dek, status, published_at, topic_tags, created_at, agent_type
               FROM stories
               WHERE status = 'published'`
 	args := []any{}
@@ -235,7 +293,7 @@ func (s *Store) ListPublished(ctx context.Context, tagFilter string, limit int) 
 // ListDrafts returns all draft story summaries, newest first.
 func (s *Store) ListDrafts(ctx context.Context) ([]StorySummary, error) {
 	rows, err := s.db.QueryContext(ctx, `
-        SELECT id, slug, title, dek, status, published_at, topic_tags, created_at
+        SELECT id, slug, title, dek, status, published_at, topic_tags, created_at, agent_type
         FROM stories
         WHERE status = 'draft'
         ORDER BY created_at DESC`,
@@ -299,13 +357,18 @@ func scanSummaries(rows *sql.Rows) ([]StorySummary, error) {
 	var out []StorySummary
 	for rows.Next() {
 		var s StorySummary
-		var publishedAt sql.NullString
+		var publishedAt, agentType sql.NullString
 		var tagsJSON, createdAt string
-		if err := rows.Scan(&s.ID, &s.Slug, &s.Title, &s.Dek, &s.Status, &publishedAt, &tagsJSON, &createdAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.Slug, &s.Title, &s.Dek, &s.Status, &publishedAt, &tagsJSON, &createdAt, &agentType); err != nil {
 			return nil, fmt.Errorf("scan row: %w", err)
 		}
 		if publishedAt.Valid {
 			s.PublishedAt = &publishedAt.String
+		}
+		// NULL agent_type (the default genre) stays nil so the JSON emits null,
+		// matching the frontend's `agent_type ?? 'journalist'` resolution.
+		if agentType.Valid {
+			s.AgentType = &agentType.String
 		}
 		if err := json.Unmarshal([]byte(tagsJSON), &s.TopicTags); err != nil {
 			s.TopicTags = []string{}
