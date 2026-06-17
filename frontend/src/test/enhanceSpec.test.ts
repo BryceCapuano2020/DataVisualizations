@@ -603,3 +603,105 @@ describe('isAllowedUrl — loader allowlist', () => {
     expect(isAllowedUrl('http://internal.corp/secret')).toBe(false);
   });
 });
+
+// ── Normalize-stacked bar tooltip fix ─────────────────────────────────────────
+
+describe('enhanceSpec — normalize-stacked bar tooltip', () => {
+  // A horizontal 100%-stacked bar: x = quantitative with stack:'normalize',
+  // y = nominal category, color = nominal series.
+  const normStackSpec = {
+    mark: 'bar',
+    encoding: {
+      x: { field: 'share', type: 'quantitative', stack: 'normalize', title: 'Share (%)' },
+      y: { field: 'region', type: 'nominal' },
+      color: { field: 'category', type: 'nominal' },
+    },
+  };
+
+  const normRows = [
+    { region: 'Asia', category: 'Green', share: 43.53 },
+    { region: 'Asia', category: 'Blue', share: 56.47 },
+    { region: 'Europe', category: 'Green', share: 30.0 },
+    { region: 'Europe', category: 'Blue', share: 70.0 },
+  ];
+
+  it('adds a joinaggregate transform summing the stacked field grouped by the category', () => {
+    const enhanced = enhanceSpec(normStackSpec as VegaLiteSpec, normRows) as Record<string, unknown>;
+    const transforms = enhanced.transform as Record<string, unknown>[] | undefined;
+    expect(Array.isArray(transforms)).toBe(true);
+    const joinagg = (transforms ?? []).find(t => Array.isArray(t.joinaggregate));
+    expect(joinagg).toBeDefined();
+    const agg = (joinagg!.joinaggregate as Record<string, unknown>[])[0];
+    expect(agg.op).toBe('sum');
+    expect(agg.field).toBe('share');
+    expect(agg.as).toBe('_stackTotal');
+    expect(joinagg!.groupby).toEqual(['region']);
+  });
+
+  it('adds a calculate transform producing _normShare as datum.share / datum._stackTotal', () => {
+    const enhanced = enhanceSpec(normStackSpec as VegaLiteSpec, normRows) as Record<string, unknown>;
+    const transforms = enhanced.transform as Record<string, unknown>[] | undefined;
+    const calcT = (transforms ?? []).find(t => typeof t.calculate === 'string' && t.as === '_normShare');
+    expect(calcT).toBeDefined();
+    expect(calcT!.calculate).toContain('"share"');
+    expect(calcT!.calculate).toContain('_stackTotal');
+  });
+
+  it('tooltip contains an entry with field _normShare and format .1%', () => {
+    const enhanced = enhanceSpec(normStackSpec as VegaLiteSpec, normRows) as Record<string, unknown>;
+    const enc = enhanced.encoding as Record<string, unknown>;
+    const tooltip = enc.tooltip as Record<string, unknown>[] | undefined;
+    expect(Array.isArray(tooltip)).toBe(true);
+    const shareEntry = (tooltip ?? []).find(t => t.field === '_normShare');
+    expect(shareEntry).toBeDefined();
+    expect(shareEntry!.format).toBe('.1%');
+  });
+
+  it('tooltip does NOT contain the raw stacked field (share) with stack still attached', () => {
+    const enhanced = enhanceSpec(normStackSpec as VegaLiteSpec, normRows) as Record<string, unknown>;
+    const enc = enhanced.encoding as Record<string, unknown>;
+    const tooltip = enc.tooltip as Record<string, unknown>[] | undefined;
+    const rawStackEntry = (tooltip ?? []).find(t => t.field === 'share' && t.stack === 'normalize');
+    expect(rawStackEntry).toBeUndefined();
+  });
+
+  it('leaves an explicit author-supplied tooltip untouched', () => {
+    const authorTooltip = [{ field: 'share', type: 'quantitative', format: '.0f' }];
+    const specWithTooltip = {
+      ...normStackSpec,
+      encoding: { ...normStackSpec.encoding, tooltip: authorTooltip },
+    };
+    const enhanced = enhanceSpec(specWithTooltip as VegaLiteSpec, normRows) as Record<string, unknown>;
+    const enc = enhanced.encoding as Record<string, unknown>;
+    // The general tooltip enhancer may add a title, but the core fields must survive.
+    const tooltip = enc.tooltip as Record<string, unknown>[];
+    expect(Array.isArray(tooltip)).toBe(true);
+    expect(tooltip[0].field).toBe('share');
+    expect(tooltip[0].format).toBe('.0f');
+    // Also no extra transforms should be injected when tooltip is author-supplied
+    const transforms = enhanced.transform as Record<string, unknown>[] | undefined;
+    const joinagg = (transforms ?? []).find(t => Array.isArray(t.joinaggregate));
+    expect(joinagg).toBeUndefined();
+  });
+
+  it('does NOT add normalize transforms to a plain (non-stacked) grouped bar', () => {
+    const groupedSpec = {
+      mark: 'bar',
+      encoding: {
+        x: { field: 'value', type: 'quantitative' },
+        y: { field: 'region', type: 'nominal' },
+        color: { field: 'category', type: 'nominal' },
+        xOffset: { field: 'category' },
+      },
+    };
+    const enhanced = enhanceSpec(groupedSpec as VegaLiteSpec, normRows) as Record<string, unknown>;
+    const transforms = enhanced.transform as Record<string, unknown>[] | undefined;
+    const joinagg = (transforms ?? []).find((t: Record<string, unknown>) => Array.isArray(t.joinaggregate));
+    expect(joinagg).toBeUndefined();
+    // tooltip should NOT reference _normShare
+    const enc = enhanced.encoding as Record<string, unknown>;
+    const tooltip = enc.tooltip as Record<string, unknown>[] | undefined;
+    const shareEntry = (tooltip ?? []).find((t: Record<string, unknown>) => t.field === '_normShare');
+    expect(shareEntry).toBeUndefined();
+  });
+});

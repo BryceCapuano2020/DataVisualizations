@@ -766,13 +766,78 @@ function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
 
 // Multi-series BAR (grouped or stacked): palette colors + hover that dims the
 // non-hovered bars. No value labels — they collide on grouped/stacked bars.
+//
+// Special case: normalize-stacked bars (stack:'normalize') carry a raw
+// quantitative field whose values may be on any scale (0–1 OR 0–100).  Vega
+// auto-formats a tooltip entry that still has stack:'normalize' as a percent of
+// the RAW value, blowing up 0–100-scale data by ×100 (e.g. 43.53 → 4353%).
+// Fix: compute the TRUE normalized fraction via a joinaggregate+calculate
+// transform, then point the tooltip at that derived field with a clean '.1%'
+// format — this is correct regardless of whether source values are fractions or
+// percentages.
 function enhanceMultiSeriesBar(spec: AnyRec): AnyRec {
   const enc: AnyRec = spec.encoding ?? {};
   const markBase = typeof spec.mark === 'object' ? spec.mark : {};
-  const tooltip = enc.tooltip ?? defaultTooltip(enc);
+
+  // Detect which positional channel is normalize-stacked.
+  const xIsNorm = enc.x?.stack === 'normalize';
+  const yIsNorm = enc.y?.stack === 'normalize';
+  const isNormalize = xIsNorm || yIsNorm;
+
+  let extraTransforms: AnyRec[] = [];
+  let tooltip: AnyRec[];
+
+  if (isNormalize && !enc.tooltip) {
+    // The stacked channel is the quantitative one; the other is the category.
+    const stackedCh: AnyRec = xIsNorm ? enc.x : enc.y;
+    const categoryCh: AnyRec = xIsNorm ? enc.y : enc.x;
+    const stackedField: string = stackedCh?.field ?? '';
+    const categoryField: string = categoryCh?.field ?? '';
+
+    if (stackedField && categoryField) {
+      // Step 1: sum the stacked field over ALL series within each bar category
+      //         (groupby ONLY the category, NOT the color/series field, so the
+      //         total covers the whole bar rather than just one series slice).
+      extraTransforms = [
+        {
+          joinaggregate: [{ op: 'sum', field: stackedField, as: '_stackTotal' }],
+          groupby: [categoryField],
+        },
+        {
+          calculate: 'datum[' + JSON.stringify(stackedField) + '] / datum._stackTotal',
+          as: '_normShare',
+        },
+      ];
+
+      // Step 2: build the tooltip — category first, share second, series last.
+      const shareEntry: AnyRec = {
+        field: '_normShare',
+        type: 'quantitative',
+        format: '.1%',
+        title: stackedCh.title ?? humanizeField(stackedField),
+      };
+      const tipEntries: AnyRec[] = [];
+      if (categoryCh?.field) {
+        tipEntries.push({ ...categoryCh });
+      }
+      tipEntries.push(shareEntry);
+      if (enc.color?.field) {
+        tipEntries.push({ ...enc.color });
+      }
+      tooltip = tipEntries;
+    } else {
+      tooltip = defaultTooltip(enc);
+    }
+  } else {
+    // Non-normalize: fall back to the default tooltip (or the author-supplied one).
+    tooltip = enc.tooltip ?? defaultTooltip(enc);
+  }
+
+  const existingTransforms: AnyRec[] = Array.isArray(spec.transform) ? spec.transform : [];
 
   return {
     ...spec,
+    ...(extraTransforms.length > 0 ? { transform: [...extraTransforms, ...existingTransforms] } : {}),
     params: [{ name: 'barhover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
     mark: { ...markBase, type: 'bar', cornerRadiusEnd: 2 },
     encoding: {
