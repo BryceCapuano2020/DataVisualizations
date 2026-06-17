@@ -849,3 +849,76 @@ describe('enhanceSpec — bar value labels', () => {
     expect(labelLayers.length).toBeGreaterThan(0);
   });
 });
+
+// ── Normalize-stacked bar axis tick density ────────────────────────────────
+
+describe('enhanceSpec — normalize axis tick density', () => {
+  const normRows = [
+    { category: 'A', series: 'X', value: 40 },
+    { category: 'A', series: 'Y', value: 60 },
+    { category: 'B', series: 'X', value: 30 },
+    { category: 'B', series: 'Y', value: 70 },
+  ];
+
+  const baseNormSpec = {
+    mark: 'bar',
+    encoding: {
+      x: { field: 'value', type: 'quantitative', stack: 'normalize', axis: { format: '%' } },
+      y: { field: 'category', type: 'nominal' },
+      color: { field: 'series', type: 'nominal' },
+    },
+  };
+
+  function getXAxis(enhanced: VegaLiteSpec): AnyRec | undefined {
+    const enc = (enhanced as AnyRec).encoding as AnyRec;
+    const x = enc?.x as AnyRec | undefined;
+    return x?.axis as AnyRec | undefined;
+  }
+
+  it('sets tickCount:5 and a defined labelOverlap on the normalize-stacked axis', () => {
+    const enhanced = enhanceSpec(baseNormSpec as VegaLiteSpec, normRows);
+    const xAxis = getXAxis(enhanced);
+    expect(xAxis).toBeDefined();
+    expect(xAxis!.tickCount).toBe(5);
+    // labelOverlap must be set (true or 'greedy' both prevent collision)
+    expect(xAxis!.labelOverlap).toBeDefined();
+  });
+
+  it('preserves author-supplied axis.format on the normalize-stacked axis', () => {
+    const enhanced = enhanceSpec(baseNormSpec as VegaLiteSpec, normRows);
+    const xAxis = getXAxis(enhanced);
+    expect(xAxis!.format).toBe('%');
+  });
+
+  it('does not override an author-supplied axis.tickCount on the normalize-stacked axis', () => {
+    const customSpec = {
+      ...baseNormSpec,
+      encoding: {
+        ...baseNormSpec.encoding,
+        x: { ...baseNormSpec.encoding.x, axis: { format: '%', tickCount: 10 } },
+      },
+    };
+    const enhanced = enhanceSpec(customSpec as VegaLiteSpec, normRows);
+    const xAxis = getXAxis(enhanced);
+    expect(xAxis!.tickCount).toBe(10);
+  });
+
+  it('does not set tickCount:5 on a non-normalize bar x-axis', () => {
+    const plainSpec = {
+      mark: 'bar',
+      encoding: {
+        x: { field: 'value', type: 'quantitative' },
+        y: { field: 'category', type: 'nominal' },
+        color: { field: 'series', type: 'nominal' },
+      },
+    };
+    const enhanced = enhanceSpec(plainSpec as VegaLiteSpec, normRows);
+    const xAxis = getXAxis(enhanced);
+    // If axis exists, tickCount should NOT be 5 (normalize path was not taken)
+    if (xAxis) {
+      expect(xAxis.tickCount).not.toBe(5);
+    }
+  });
+});
+
+type AnyRec = Record<string, unknown>;

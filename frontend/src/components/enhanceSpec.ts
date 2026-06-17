@@ -872,13 +872,37 @@ function enhanceMultiSeriesBar(spec: AnyRec): AnyRec {
     }
   }
 
+  // For normalize-stacked bars, default the stacked axis to a tick density that
+  // prevents label collision at the high end (90%/100% overprint).  Merge into any
+  // existing axis object so author-supplied options (e.g. format:'%') are preserved.
+  let finalEnc = enc;
+  if (isNormalize) {
+    const stackedChKey = xIsNorm ? 'x' : 'y';
+    const stackedCh: AnyRec = enc[stackedChKey] ?? {};
+    const existingAxis: AnyRec = typeof stackedCh.axis === 'object' && stackedCh.axis !== null
+      ? stackedCh.axis
+      : {};
+    const mergedAxis: AnyRec = {
+      // belt-and-suspenders: Vega auto-hides residual collisions
+      labelOverlap: true,
+      // 0/25/50/75/100% — five evenly-spaced, no crowding
+      tickCount: 5,
+      // author-supplied values always win
+      ...existingAxis,
+    };
+    finalEnc = {
+      ...enc,
+      [stackedChKey]: { ...stackedCh, axis: mergedAxis },
+    };
+  }
+
   return {
     ...spec,
     ...(extraTransforms.length > 0 ? { transform: [...extraTransforms, ...existingTransforms] } : {}),
     params: [{ name: 'barhover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
     mark: { ...markBase, type: 'bar', cornerRadiusEnd: 2 },
     encoding: {
-      ...enc,
+      ...finalEnc,
       ...(orderEnc !== undefined ? { order: orderEnc } : {}),
       opacity: { condition: { param: 'barhover', value: 1, empty: true }, value: 0.5 },
       tooltip,
