@@ -34,9 +34,15 @@ try:
 except ImportError:
     _HAS_JSONSCHEMA = False
 
-# Statistical-integrity gate (stdlib-only, sibling module). Catches p-hacking,
-# unverified statistics, and causation language as stories get looser.
+# Statistical-integrity gate (stdlib-only, sibling module). Numeric-integrity layer:
+# recompute/badge-match, provenance, n-consistency, transforms (now genre-neutral).
 import integrity
+
+# Journalism-editorial gate (stdlib-only, sibling module). Genre-specific guardrails:
+# the causation-language ban, hypothesis-before-correlation, and the robustness nudge.
+# The journalist's total gate is the UNION of integrity (numeric) + editorial_journalist
+# (genre) — composed in run_integrity_report below so no finding is dropped.
+import editorial_journalist
 
 # Shared POST-size guard (single source of truth; leaf module, so no import cycle).
 import bundle_size
@@ -606,8 +612,15 @@ def run_integrity_report(bundle: dict, strict: bool) -> bool:
     Returns True if the bundle passes the gate (no fatal findings), False otherwise.
     Schema/structural validation is expected to have already passed — this is the
     correctness layer that sits on top of it. With strict=True, warnings are promoted
-    to fatal. A bad bundle never reaches the API: fatal findings block submit."""
+    to fatal. A bad bundle never reaches the API: fatal findings block submit.
+
+    The journalist's total gate is the UNION of the numeric-integrity layer (integrity, now
+    genre-neutral) and the journalism-editorial layer (editorial_journalist: causation-language,
+    hypothesis-before-correlation, robustness-nudge). Both produce integrity.Finding instances
+    (editorial via the supplied factory), so they report and block identically — preserving the
+    exact set of findings the single integrity gate raised before those checks were split out."""
     findings = integrity.run_integrity_checks(bundle)
+    findings += editorial_journalist.run_editorial_checks(bundle, integrity.Finding)
 
     fatal = [f for f in findings if f.is_fatal(strict)]
     warn  = [f for f in findings if not f.is_fatal(strict)]

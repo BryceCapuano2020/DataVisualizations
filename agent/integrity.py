@@ -32,7 +32,6 @@ Stdlib only (runs in the scheduled agent env, no pip).
 
 import math
 import os
-import re
 import sys
 
 # Make the repo root importable so `from catalog.join import ...` resolves even when
@@ -45,6 +44,12 @@ if _REPO_ROOT not in sys.path:
 # Claim-integrity layer (genre-neutral prose-vs-statistic lints). Imported flat — agent/ is on
 # sys.path when submit.py runs as `python3 agent/submit.py` (mirrors `import integrity`).
 import claim_lint
+
+# Journalism-editorial layer (genre-specific guardrails: causation ban, hypothesis-before-
+# correlation, robustness nudge). Re-exported here so the CAUSAL_PHRASES constant resolves at
+# integrity's namespace for back-compat; the journalist composes the layer's run_editorial_checks
+# alongside this (now genre-neutral) gate so the union of findings is unchanged.
+import editorial_journalist
 
 # ---------------------------------------------------------------------------
 # POLICY — read this block to understand the gate. Tune here.
@@ -65,23 +70,14 @@ MODEL_TOLERANCE = 0.02
 # edit to the shipped column moves either number by much more.
 CONCENTRATION_TOLERANCE = 0.01
 
-# Check 3: causation lint. A correlation is a fact; an explanation is prose.
-# These phrases, matched case-insensitively on word boundaries, are BANNED in
-# dek / finding / visual captions. FATAL by default (preserves the site's
-# no-causation guardrail). Edit this list to change what is banned.
-CAUSAL_PHRASES = [
-    "because",
-    "due to",
-    "driven by",
-    "leads to",
-    "leading to",
-    "causes",
-    "caused by",
-    "results in",
-    "suggesting",
-    "as a result of",
-    "thanks to",
-]
+# Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are
+# JOURNALISM-EDITORIAL checks — they enforce the data-journalist genre's editorial guardrails,
+# not a universal property of a number. Their phrase constants and check logic now live in
+# agent/editorial_journalist.py; the journalist composes that layer alongside this (now
+# genre-neutral) gate so the UNION of findings raised is byte-for-byte unchanged. The banned
+# causal-phrase list is re-exported here (CAUSAL_PHRASES) for any caller/test that referenced it
+# at integrity's namespace.
+CAUSAL_PHRASES = editorial_journalist.CAUSAL_PHRASES
 
 # Checks 3b/3c (mediation-language, categorical-causal-language) are CLAIM-INTEGRITY checks —
 # they police whether prose misrepresents what a certified decomposition statistic licenses,
@@ -102,9 +98,6 @@ SEVERITY = {
     # gate refuses to wave it through. (Was "warn"; escalated to close the trust gap.)
     "stat-unverifiable": "fatal",
     "stat-linkage": "fatal",         # pearson_r present but missing/invalid explicit linkage
-    "hypothesis-before-correlation": "warn",
-    "causation-language": "fatal",
-    "robustness-nudge": "warn",
     "n-consistency": "warn",
     # Shipped rows that disagree with the catalog CSV they cite is a provenance
     # breach (fabricated rows under real sourcing) — fatal.
@@ -422,16 +415,6 @@ def _check_stats_per_visual(bundle, vis, where, findings):
                     f"count of the joined dataset the correlation was computed on.",
                     where,
                 ))
-
-    # --- Check 4: robustness nudge (r present, no robustness note) ---
-    if claimed_r is not None and not _nonempty_str(stats.get("robustness")):
-        findings.append(Finding(
-            "robustness-nudge", SEVERITY["robustness-nudge"],
-            "stats.pearson_r is present without a 'robustness' note. Loose correlations "
-            "need one — report a drop-top-outlier and/or log check (see catalog/join.py's "
-            "pearson_r_drop_extreme / pearson_r_log).",
-            where,
-        ))
 
     # --- Check 1: recompute r from the shipped rows. ---
     # When a pearson_r is claimed it MUST be recomputable, and an unrecomputable
@@ -1759,66 +1742,10 @@ def _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings):
     # else: verified clean — no finding (silence == pass).
 
 
-def _nonempty_str(v):
-    return isinstance(v, str) and bool(v.strip())
-
-
-# ---------------------------------------------------------------------------
-# Check 2: hypothesis before correlation (anti p-hacking).
-# ---------------------------------------------------------------------------
-
-def _check_hypothesis_before_correlation(bundle, findings):
-    visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
-    ships_stats = any(isinstance(v, dict) and isinstance(v.get("stats"), dict) for v in visuals)
-    if not ships_stats:
-        return
-    has_expectation = _nonempty_str(bundle.get("expectation"))
-    has_finding = _nonempty_str(bundle.get("finding"))
-    if not has_expectation:
-        extra = "" if has_finding else " (and no 'finding' either)"
-        findings.append(Finding(
-            "hypothesis-before-correlation", SEVERITY["hypothesis-before-correlation"],
-            "A statistic (Visual.stats) is shipped but the story states no 'expectation' "
-            f"— the prior the structure/finding was tested against{extra}. This is the "
-            "genre's main integrity risk (p-hacking): state the prior BEFORE the result. A "
-            "flat/structure prior is fine (e.g. 'we expected no clear groups' or 'no "
-            "relationship'); it need not be a single bivariate reversal — but some stated "
-            "prior must exist, or the result reads as a fishing expedition.",
-            "(root)",
-        ))
-
-
-# ---------------------------------------------------------------------------
-# Check 3: causation language lint.
-# ---------------------------------------------------------------------------
-
-# Precompiled word-boundary patterns for each banned phrase (case-insensitive).
-_CAUSAL_PATTERNS = [
-    (phrase, re.compile(r"\b" + re.escape(phrase) + r"\b", re.IGNORECASE))
-    for phrase in CAUSAL_PHRASES
-]
-
-
-def _scan_causal(text, where, findings):
-    if not isinstance(text, str) or not text:
-        return
-    for phrase, pat in _CAUSAL_PATTERNS:
-        if pat.search(text):
-            findings.append(Finding(
-                "causation-language", SEVERITY["causation-language"],
-                f"banned causal phrase {phrase!r} found. A correlation is a fact; an "
-                "explanation is prose. State what the data shows, not why.",
-                where,
-            ))
-
-
-def _check_causation(bundle, findings):
-    _scan_causal(bundle.get("dek"), "dek", findings)
-    _scan_causal(bundle.get("finding"), "finding", findings)
-    visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
-    for i, vis in enumerate(visuals):
-        if isinstance(vis, dict):
-            _scan_causal(vis.get("caption"), f"visuals[{i}].caption", findings)
+# Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are
+# JOURNALISM-EDITORIAL checks and now live in agent/editorial_journalist.py. They are NOT raised
+# by run_integrity_checks (this gate is genre-neutral); the journalist composes
+# editorial_journalist.run_editorial_checks alongside this gate so their findings are unchanged.
 
 
 # Checks 3b/3c delegate to the claim-integrity layer. Scoping predicates are re-exported here
@@ -2342,19 +2269,15 @@ def run_integrity_checks(bundle):
     if not isinstance(bundle, dict):
         return findings
 
-    # Check 3: causation lint over dek/finding/captions.
-    _check_causation(bundle, findings)
-
     # Check 3b: mediation/causal-mechanism lint, scoped to decomposition stories.
     _check_mediation_language(bundle, findings)
 
     # Check 3c: causal-determination lint, scoped to categorical-decomposition stories.
     _check_categorical_causal_language(bundle, findings)
 
-    # Check 2: hypothesis before correlation.
-    _check_hypothesis_before_correlation(bundle, findings)
-
-    # Checks 1, 4, 5: per-visual stat verification / robustness / n-consistency.
+    # Checks 1, 5: per-visual stat verification / n-consistency. (The journalism-editorial
+    # causation / hypothesis-before-correlation / robustness-nudge checks moved to
+    # editorial_journalist.py; this gate is now genre-neutral.)
     visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
     for i, vis in enumerate(visuals):
         if isinstance(vis, dict):
