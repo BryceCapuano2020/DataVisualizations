@@ -42,14 +42,19 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 # Statistical-integrity gate (stdlib-only). Numeric-integrity layer (genre-neutral, now under
-# core/): recompute/badge-match, provenance, n-consistency, transforms.
+# core/): recompute/badge-match, provenance, n-consistency, transforms. Called DIRECTLY and
+# stays genre-blind — only the editorial layer below is routed through the genre seam.
 from core import integrity
 
-# Journalism-editorial gate (stdlib-only, under agents/journalist/). Genre-specific guardrails:
-# the causation-language ban, hypothesis-before-correlation, and the robustness nudge.
-# The journalist's total gate is the UNION of integrity (numeric) + editorial_journalist
-# (genre) — composed in run_integrity_report below so no finding is dropped.
-from agents.journalist import editorial_journalist
+# Genre-neutral registry (core/) + the journalist's self-registration (agents/journalist/).
+# Importing agents.journalist.genre registers the journalist Genre on import, so resolve()
+# below can return it. The genre owns BOTH the required-top-level envelope and the editorial-
+# checks hook (causation-language, hypothesis-before-correlation, robustness-nudge); submit.py
+# no longer hard-codes either. The journalist's total gate is the UNION of integrity (numeric,
+# called directly) + the genre's editorial checks — composed in run_integrity_report below so no
+# finding is dropped, and byte-identical to the prior direct editorial_journalist call.
+from core import genre as genre_core
+import agents.journalist.genre  # noqa: F401 — import for the self-registration side effect
 
 # Shared POST-size guard (single source of truth; genre-neutral, now under core/).
 from core import bundle_size
@@ -81,15 +86,17 @@ def load_json(path: str) -> dict:
 # (These run regardless of whether jsonschema is available.)
 # ---------------------------------------------------------------------------
 
-# Top-level required fields are the genre-NEUTRAL envelope. `articles` is the
-# journalism-specific narrative field and is now OPTIONAL (mirrors the schema:
-# removed from `required`) so a non-journalist bundle can omit it — but every
-# data-integrity / cross-field rule below stays strict. The journalist still
-# ships articles as today; this only drops the hard requirement.
-REQUIRED_TOP_LEVEL = [
-    "slug", "title", "dek", "topic_tags",
-    "status", "published_at", "datasets", "visuals",
-]
+# Top-level required fields are now GENRE-DRIVEN: resolved from the bundle's
+# `agent_type` via core's registry (absent => journalist). The canonical journalist
+# list lives ONCE in agents/journalist/genre.JOURNALIST_REQUIRED_TOP_LEVEL — this is
+# the single source of truth. `articles` is intentionally NOT in it: the journalism-
+# specific narrative field is OPTIONAL (a non-journalist bundle can omit it), while
+# every data-integrity / cross-field rule below stays strict.
+#
+# REQUIRED_TOP_LEVEL is kept as a backward-compatible alias (some tests reference
+# submit.REQUIRED_TOP_LEVEL) bound to the registered journalist genre's list, so the
+# definition lives in exactly one place. structural_validate resolves per-bundle.
+REQUIRED_TOP_LEVEL = list(genre_core.resolve(genre_core.DEFAULT_AGENT_TYPE).required_top_level)
 
 REQUIRED_DATASET_FIELDS = ["id", "columns", "rows", "source_url", "publisher", "license", "retrieved_at"]
 REQUIRED_COLUMN_FIELDS  = ["name", "type"]
@@ -258,8 +265,12 @@ def structural_validate(bundle: dict) -> list[str]:
     """Run structural and cross-field checks. Returns a list of error strings."""
     errors = []
 
-    # --- top-level required fields ---
-    for field in REQUIRED_TOP_LEVEL:
+    # --- top-level required fields (genre-driven) ---
+    # Resolve the genre from the bundle's agent_type (absent => journalist) and use
+    # ITS required-top-level set. Same fields as before for journalist/absent bundles,
+    # so behavior is byte-identical; a future genre supplies its own envelope.
+    genre = genre_core.resolve(bundle.get("agent_type") if isinstance(bundle, dict) else None)
+    for field in genre.required_top_level:
         if field not in bundle:
             errors.append(f"Missing top-level field: '{field}'")
 
@@ -631,12 +642,17 @@ def run_integrity_report(bundle: dict, strict: bool) -> bool:
     to fatal. A bad bundle never reaches the API: fatal findings block submit.
 
     The journalist's total gate is the UNION of the numeric-integrity layer (integrity, now
-    genre-neutral) and the journalism-editorial layer (editorial_journalist: causation-language,
-    hypothesis-before-correlation, robustness-nudge). Both produce integrity.Finding instances
-    (editorial via the supplied factory), so they report and block identically — preserving the
-    exact set of findings the single integrity gate raised before those checks were split out."""
+    genre-neutral, called directly) and the resolved genre's editorial layer (for the journalist:
+    causation-language, hypothesis-before-correlation, robustness-nudge). Both produce
+    integrity.Finding instances (the editorial hook via the supplied factory), so they report and
+    block identically — preserving the exact set of findings the single integrity gate raised
+    before those checks were split out. The editorial layer is routed through genre.editorial_checks
+    so a non-journalist genre supplies its own (or none); for journalist/absent agent_type this is
+    byte-identical to the prior direct editorial_journalist call."""
     findings = integrity.run_integrity_checks(bundle)
-    findings += editorial_journalist.run_editorial_checks(bundle, integrity.Finding)
+    genre = genre_core.resolve(bundle.get("agent_type") if isinstance(bundle, dict) else None)
+    if genre.editorial_checks is not None:
+        findings += genre.editorial_checks(bundle, integrity.Finding)
 
     fatal = [f for f in findings if f.is_fatal(strict)]
     warn  = [f for f in findings if not f.is_fatal(strict)]
