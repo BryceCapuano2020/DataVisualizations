@@ -28,12 +28,12 @@
     "finding": {
       "type": "string",
       "minLength": 1,
-      "description": "OPTIONAL. The single surprising-but-true claim the story proves, as one factual sentence (the payoff of the arc). No prose paragraphs, no causation — a number-anchored fact the visuals support. Powers an expectation->reveal UI when paired with `expectation`."
+      "description": "OPTIONAL. The claim the story proves, as one factual sentence (the payoff of the arc). Framing-agnostic: it may be a reversal of a prior, OR a structural claim — a typology the data falls into, or which entities defy a joint model. No prose paragraphs, no causation — a number-anchored fact the visuals support. Powers an expectation->reveal UI when paired with `expectation`."
     },
     "expectation": {
       "type": "string",
       "minLength": 1,
-      "description": "OPTIONAL. The naive prior a smart reader would hold before seeing the data, as one factual sentence — the belief the `finding` overturns. Factual framing only; no prose. Used by the frontend to stage an expectation->reveal contrast."
+      "description": "OPTIONAL. The prior a smart reader would hold before seeing the data, as one factual sentence. It may be a belief the `finding` overturns, OR a flat/structural prior the `finding` adds texture to (e.g. 'you'd expect one smooth curve'). Factual framing only; no prose. Used by the frontend to stage an expectation->reveal contrast."
     },
     "topic_tags": {
       "type": "array",
