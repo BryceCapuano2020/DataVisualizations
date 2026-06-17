@@ -105,6 +105,28 @@ MEDIATION_CAUSAL_PHRASES = [
     "indirect path",
 ]
 
+# Check 3c: CATEGORICAL-CAUSAL lint, SCOPED to categorical-decomposition (eta^2) stories. A
+# between-group variance decomposition reports the SHARE of a continuous outcome's variance
+# ACCOUNTED FOR by a categorical grouping — a descriptive fact. It must never be narrated as the
+# grouping CAUSING / DRIVING / DETERMINING the outcome. The global causal lint (CAUSAL_PHRASES)
+# already bans "because"/"causes"/"driven by"; this scoped set adds the ACTIVE determination verbs
+# that would otherwise slip past it, and is applied ONLY on a categorical-decomposition story so a
+# plain story's innocuous "drives the point home" is never tripped. The DESCRIPTIVE form ("the
+# grouping accounts for / explains X% of the variance in Y") carries none of these and passes.
+# Matched case-insensitively on word boundaries. FATAL.
+CATEGORICAL_CAUSAL_PHRASES = [
+    "drives",
+    "drive",
+    "drove",
+    "determines",
+    "determine",
+    "determined by",
+    "driver of",
+    "responsible for",
+    "dictates",
+    "dictate",
+]
+
 # Severity per check (the one place policy lives). "fatal" blocks submit (nonzero
 # exit) unless reported as unverifiable; "warn" is advisory unless --strict.
 SEVERITY = {
@@ -131,6 +153,10 @@ SEVERITY = {
     # Mediation/causal-mechanism phrasing on a descriptive decomposition is banned — the
     # primitive describes attenuation of an association, never a transmitted/causal effect.
     "mediation-language": "fatal",
+    # Causal-determination phrasing on a descriptive categorical (between-group) variance
+    # decomposition is banned — eta^2 reports the share of variance ACCOUNTED FOR by a grouping,
+    # never that the grouping causes/drives/determines the outcome.
+    "categorical-causal-language": "fatal",
 }
 
 # Collinearity bands for a decomposition badge (mirror catalog.derive / critique.py): a
@@ -1879,6 +1905,56 @@ def _check_mediation_language(bundle, findings):
         _scan_mediation(visuals[i].get("caption"), f"visuals[{i}].caption", findings)
 
 
+# Precompiled categorical-causal patterns (word-boundary, case-insensitive).
+_CATEGORICAL_CAUSAL_PATTERNS = [
+    (phrase, re.compile(r"\b" + re.escape(phrase) + r"\b", re.IGNORECASE))
+    for phrase in CATEGORICAL_CAUSAL_PHRASES
+]
+
+
+def _is_categorical_decomposition_visual(vis):
+    """True iff a visual carries a descriptive categorical (between-group) decomposition badge."""
+    if not isinstance(vis, dict):
+        return False
+    stats = vis.get("stats")
+    if not isinstance(stats, dict):
+        return False
+    return isinstance(stats.get("categorical_decomposition"), dict) \
+        or stats.get("relationship") == "categorical_decomposition"
+
+
+def _scan_categorical_causal(text, where, findings):
+    if not isinstance(text, str) or not text:
+        return
+    for phrase, pat in _CATEGORICAL_CAUSAL_PATTERNS:
+        if pat.search(text):
+            findings.append(Finding(
+                "categorical-causal-language", SEVERITY["categorical-causal-language"],
+                f"banned causal-determination phrase {phrase!r} in a categorical-decomposition "
+                "story. A between-group variance decomposition is DESCRIPTIVE — it reports the "
+                "SHARE of the outcome's variance ACCOUNTED FOR by the grouping (eta^2), NOT that "
+                "the grouping causes, drives, or determines the outcome. Reword descriptively, "
+                "e.g. 'the grouping accounts for X% of the variance in Y'.",
+                where,
+            ))
+
+
+def _check_categorical_causal_language(bundle, findings):
+    """Causal-determination lint, SCOPED to categorical-decomposition (eta^2) stories. Fires on
+    any categorical-decomposition visual's caption, and — when the bundle contains one — on the
+    dek and finding. A plain (non-categorical-decomposition) story is untouched, so an innocuous
+    "drives the point home" elsewhere is never tripped; a categorical-decomposition story cannot
+    narrate the grouping as a cause."""
+    visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
+    indices = [i for i, v in enumerate(visuals) if _is_categorical_decomposition_visual(v)]
+    if not indices:
+        return  # no categorical decomposition in this story -> this scoped lint does not apply.
+    _scan_categorical_causal(bundle.get("dek"), "dek", findings)
+    _scan_categorical_causal(bundle.get("finding"), "finding", findings)
+    for i in indices:
+        _scan_categorical_causal(visuals[i].get("caption"), f"visuals[{i}].caption", findings)
+
+
 # ---------------------------------------------------------------------------
 # Check 6: row-vs-catalog provenance.
 #
@@ -2383,6 +2459,9 @@ def run_integrity_checks(bundle):
 
     # Check 3b: mediation/causal-mechanism lint, scoped to decomposition stories.
     _check_mediation_language(bundle, findings)
+
+    # Check 3c: causal-determination lint, scoped to categorical-decomposition stories.
+    _check_categorical_causal_language(bundle, findings)
 
     # Check 2: hypothesis before correlation.
     _check_hypothesis_before_correlation(bundle, findings)
