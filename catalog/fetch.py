@@ -93,6 +93,45 @@ USPS_TO_FIPS = {
     "WV": ("54", "West Virginia"), "WI": ("55", "Wisconsin"), "WY": ("56", "Wyoming"),
 }
 
+# Width (chars) of a zero-padded US county FIPS join key. County FIPS is the 2-char
+# state FIPS + 3-char county code -> 5 digits, matching us-atlas counties-10m geometry
+# ids. (State FIPS, by contrast, is 2 chars — see USPS_TO_FIPS.)
+COUNTY_FIPS_WIDTH: int = 5
+
+# State FIPS -> roster of that state's counties as [(fips5, county_name), ...].
+# Each (fips, name) pair is sourced from the us-atlas@3 counties-10m topojson — the SAME
+# geometry catalog/mapcheck.py validates against (us-counties) — by taking every feature
+# whose 5-digit id starts with the state FIPS prefix and reading its properties.name. So
+# every fips↔name here is real AND guaranteed to match the geometry a county choropleth
+# joins on (verified end-to-end with `python3 catalog/mapcheck.py <id> --geo us-counties`).
+# Rosters are embedded (stdlib-only, deterministic at fetch time — no per-county geometry
+# refetch). Add a state by extracting its counties from the same topojson.
+COUNTY_ROSTERS = {
+    # California (state FIPS 06) — all 58 counties, Census standard FIPS 06001..06115.
+    "06": [
+        ("06001", "Alameda"), ("06003", "Alpine"), ("06005", "Amador"),
+        ("06007", "Butte"), ("06009", "Calaveras"), ("06011", "Colusa"),
+        ("06013", "Contra Costa"), ("06015", "Del Norte"), ("06017", "El Dorado"),
+        ("06019", "Fresno"), ("06021", "Glenn"), ("06023", "Humboldt"),
+        ("06025", "Imperial"), ("06027", "Inyo"), ("06029", "Kern"),
+        ("06031", "Kings"), ("06033", "Lake"), ("06035", "Lassen"),
+        ("06037", "Los Angeles"), ("06039", "Madera"), ("06041", "Marin"),
+        ("06043", "Mariposa"), ("06045", "Mendocino"), ("06047", "Merced"),
+        ("06049", "Modoc"), ("06051", "Mono"), ("06053", "Monterey"),
+        ("06055", "Napa"), ("06057", "Nevada"), ("06059", "Orange"),
+        ("06061", "Placer"), ("06063", "Plumas"), ("06065", "Riverside"),
+        ("06067", "Sacramento"), ("06069", "San Benito"), ("06071", "San Bernardino"),
+        ("06073", "San Diego"), ("06075", "San Francisco"), ("06077", "San Joaquin"),
+        ("06079", "San Luis Obispo"), ("06081", "San Mateo"), ("06083", "Santa Barbara"),
+        ("06085", "Santa Clara"), ("06087", "Santa Cruz"), ("06089", "Shasta"),
+        ("06091", "Sierra"), ("06093", "Siskiyou"), ("06095", "Solano"),
+        ("06097", "Sonoma"), ("06099", "Stanislaus"), ("06101", "Sutter"),
+        ("06103", "Tehama"), ("06105", "Trinity"), ("06107", "Tulare"),
+        ("06109", "Tuolumne"), ("06111", "Ventura"), ("06113", "Yolo"),
+        ("06115", "Yuba"),
+    ],
+}
+
 # ISO 3166-1 alpha-3 -> UN M49 numeric code (STRING). Used to emit an 'm49' column so
 # a WORLD choropleth can join to world-atlas geometry ids (which are M49 strings, NOT
 # ISO3). Covers all sovereign states OWID/World Bank emit; entries not present simply
@@ -316,6 +355,31 @@ def _annual_reduce(observations, reduce_mean: bool):
     return out
 
 
+def _parse_fred_csv(raw: bytes):
+    """Parse a single-series FRED CSV (header `observation_date,<SERIESID>`) into a list
+    of (year:str, value:float) observations. Blank values and the missing-marker '.' FRED
+    uses are skipped, as are any rows that don't parse as a float. Raises ValueError if
+    the CSV has no rows or no parseable observation. Shared by the us_state and us_county
+    fetch paths (both hit FRED's single-series CSV endpoint with the same shape)."""
+    text = raw.decode("utf-8-sig")
+    rows = list(csv.reader(text.splitlines()))
+    if len(rows) < 2:
+        raise ValueError("no data rows")
+    obs = []
+    for r in rows[1:]:
+        if len(r) < 2 or r[1] in ("", "."):
+            continue
+        date, val = r[0], r[1]
+        year = date[:4]
+        try:
+            obs.append((year, float(val)))
+        except ValueError:
+            continue
+    if not obs:
+        raise ValueError("no parseable observations")
+    return obs
+
+
 def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
     url_template = entry["source_url"]          # contains {STATE}
     out_value_col = entry["value_columns"][0]
@@ -333,25 +397,7 @@ def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
         url = url_template.replace("{STATE}", usps)
         try:
             raw = http_get(url, timeout=40)
-            text = raw.decode("utf-8-sig")
-            lines = text.splitlines()
-            reader = csv.reader(lines)
-            rows = list(reader)
-            if len(rows) < 2:
-                raise ValueError("no data rows")
-            # header: observation_date,<SERIESID>
-            obs = []
-            for r in rows[1:]:
-                if len(r) < 2 or r[1] in ("", "."):
-                    continue
-                date, val = r[0], r[1]
-                year = date[:4]
-                try:
-                    obs.append((year, float(val)))
-                except ValueError:
-                    continue
-            if not obs:
-                raise ValueError("no parseable observations")
+            obs = _parse_fred_csv(raw)
             annual = _annual_reduce(obs, reduce_mean)
             for year, value in sorted(annual.items()):
                 # round mean to 2dp, leave annual series as-is
@@ -378,6 +424,80 @@ def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
             f"US-state coverage too low: only {states_ok}/{total_states} states succeeded "
             f"({success_rate:.1%} < threshold {COVERAGE_THRESHOLD_PCT:.0%}). "
             f"Failed: {states_failed}"
+        )
+
+    return out_headers, out_rows, coverage
+
+
+# ---------------------------------------------------------------------------
+# US-county (FRED per-county CSV) handling
+# ---------------------------------------------------------------------------
+
+def fetch_county_entry(entry: dict) -> tuple[list, list, dict]:
+    """County analog of fetch_us_state_entry: iterate ONE state's county roster, fetch a
+    FRED single-series CSV per county, and emit tidy long [fips, county, year, <value>]
+    with a 5-digit zero-padded county FIPS join key (matches us-atlas counties-10m ids).
+
+    The state is selected by the entry's `state_fips` field (e.g. '06' = California); its
+    roster comes from the embedded COUNTY_ROSTERS table (built from the same authoritative
+    counties-10m geometry). The source_url is a template containing `{FIPS}` (the 5-digit
+    county FIPS). FRED county series here are already ANNUAL (one obs per year), so the
+    last/only value per year is kept — same _parse_fred_csv + _annual_reduce(last) path as
+    a state series with no annual_reduction. Coverage mirrors the us_state shape and the
+    entry fails if fewer than COVERAGE_THRESHOLD_PCT of counties succeed."""
+    url_template = entry["source_url"]          # contains {FIPS}
+    out_value_col = entry["value_columns"][0]
+    state_fips = entry.get("state_fips")
+    if not state_fips:
+        raise ValueError(
+            f"Manifest entry {entry.get('id')!r} (us_county) is missing the required "
+            "'state_fips' field selecting which state's county roster to fetch."
+        )
+    roster = COUNTY_ROSTERS.get(state_fips)
+    if not roster:
+        raise ValueError(
+            f"No county roster for state_fips {state_fips!r} in COUNTY_ROSTERS "
+            f"(have: {sorted(COUNTY_ROSTERS)}). Add the state's counties from the "
+            "us-atlas counties-10m geometry."
+        )
+    # FRED county series are already annual (one obs/year); keep the only value per year.
+    reduce_mean = entry.get("annual_reduction", "last") == "mean"
+
+    out_headers = ["fips", "county", "year", out_value_col]
+    out_rows = []
+    counties_ok = 0
+    counties_failed = []
+    for fips5, county_name in roster:
+        fips5 = fips5.zfill(COUNTY_FIPS_WIDTH)
+        url = url_template.replace("{FIPS}", fips5)
+        try:
+            raw = http_get(url, timeout=40)
+            obs = _parse_fred_csv(raw)
+            annual = _annual_reduce(obs, reduce_mean)
+            for year, value in sorted(annual.items()):
+                v = round(value, 2) if reduce_mean else value
+                out_rows.append([fips5, county_name, year, v])
+            counties_ok += 1
+        except (urllib.error.URLError, urllib.error.HTTPError, ValueError) as e:
+            counties_failed.append(f"{fips5}:{type(e).__name__}")
+            continue
+
+    total_counties = len(roster)
+    success_rate = counties_ok / total_counties if total_counties > 0 else 0.0
+    coverage = {
+        "rows": len(out_rows),
+        "counties_ok": counties_ok,
+        "counties_total": total_counties,
+        "counties_failed": counties_failed,
+        "distinct_fips": len({r[0] for r in out_rows}),
+        "success_rate": success_rate,
+    }
+
+    if success_rate < COVERAGE_THRESHOLD_PCT:
+        raise ValueError(
+            f"US-county coverage too low: only {counties_ok}/{total_counties} counties "
+            f"succeeded ({success_rate:.1%} < threshold {COVERAGE_THRESHOLD_PCT:.0%}). "
+            f"Failed: {counties_failed}"
         )
 
     return out_headers, out_rows, coverage
@@ -574,6 +694,15 @@ def process_entry(entry: dict) -> dict:
             f"# multi-series FRED fetch; template={entry['source_url']}\n"
             f"# states_ok={coverage['states_ok']}/{coverage['states_total']}\n",
         )
+    elif grain == "us_county":
+        headers, rows, coverage = fetch_county_entry(entry)
+        # save a marker raw file noting the templated multi-fetch (atomic)
+        raw_path = DATA_DIR / f"{eid}.raw"
+        _atomic_write_text(
+            raw_path,
+            f"# multi-series FRED fetch; template={entry['source_url']}\n"
+            f"# counties_ok={coverage['counties_ok']}/{coverage['counties_total']}\n",
+        )
     else:
         raw = http_get(entry["source_url"])
         raw_path = DATA_DIR / f"{eid}.raw"
@@ -617,11 +746,15 @@ def main():
             print(f"[fetch] {eid} ... ", end="", flush=True)
             result = process_entry(entry)
             cov = result["coverage"]
-            extra = (
-                f"iso3={cov.get('distinct_iso3')}, m49_mapped={cov.get('m49_mapped')}"
-                if entry.get("entity_grain") != "us_state"
-                else f"states_ok={cov.get('states_ok')}/{cov.get('states_total')}, fips={cov.get('distinct_fips')}"
-            )
+            grain = entry.get("entity_grain")
+            if grain == "us_state":
+                extra = (f"states_ok={cov.get('states_ok')}/{cov.get('states_total')}, "
+                         f"fips={cov.get('distinct_fips')}")
+            elif grain == "us_county":
+                extra = (f"counties_ok={cov.get('counties_ok')}/{cov.get('counties_total')}, "
+                         f"fips={cov.get('distinct_fips')}")
+            else:
+                extra = f"iso3={cov.get('distinct_iso3')}, m49_mapped={cov.get('m49_mapped')}"
             print(f"OK  rows={result['rows']}  {extra}")
             ok.append(result)
         except Exception as e:

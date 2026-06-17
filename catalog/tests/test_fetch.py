@@ -555,5 +555,125 @@ class TestDependentTerritoryM49(unittest.TestCase):
         self.assertEqual(coverage["m49_unmapped"], 0)
 
 
+# ---------------------------------------------------------------------------
+# Test 8: us_county grain — roster fetch, 5-digit FIPS, dispatch routing
+# ---------------------------------------------------------------------------
+
+class TestFetchCountyEntry(unittest.TestCase):
+    """The us_county path mirrors us_state but iterates ONE state's county roster,
+    emits a 5-digit zero-padded county FIPS, and tidies to [fips, county, year, value].
+    All HTTP is mocked so the test never touches the network."""
+
+    def _make_county_entry(self, eid="ca-county-test", state_fips="06"):
+        return {
+            "id": eid,
+            "entity_grain": "us_county",
+            "join_keys": ["fips", "year"],
+            "state_fips": state_fips,
+            "source_url": "https://fred.stlouisfed.org/graph/fredgraph.csv?id=LAUCN{FIPS}0000000003A",
+            "value_columns": ["unemployment_rate"],
+            "cadence": "annual",
+        }
+
+    def test_county_parse_yields_5digit_fips_and_tidy_shape(self):
+        """fetch_county_entry emits [fips, county, year, value] with 5-digit FIPS and
+        the {FIPS} template is substituted with each roster county's 5-digit code."""
+        # Annual FRED CSV: one obs per year (date YYYY-01-01).
+        fred = _make_fred_csv(
+            "LAUCN0000", [["1990-01-01", "5.9"], ["1991-01-01", "8.0"]])
+        seen_urls = []
+
+        def fake_http_get(url, timeout=60):
+            seen_urls.append(url)
+            return fred
+
+        with patch("catalog.fetch.http_get", side_effect=fake_http_get), \
+             patch.object(fetch, "COVERAGE_THRESHOLD_PCT", 0.90):
+            headers, rows, coverage = fetch.fetch_county_entry(self._make_county_entry())
+
+        self.assertEqual(headers, ["fips", "county", "year", "unemployment_rate"])
+        # Every emitted fips is a 5-digit zero-padded string.
+        for r in rows:
+            self.assertEqual(len(r[0]), 5, f"fips {r[0]!r} should be 5 chars")
+            self.assertTrue(r[0].isdigit())
+            self.assertTrue(r[0].startswith("06"))
+        # CA roster has 58 counties; all succeeded.
+        self.assertEqual(coverage["counties_ok"], 58)
+        self.assertEqual(coverage["counties_total"], 58)
+        self.assertEqual(coverage["distinct_fips"], 58)
+        # The {FIPS} template was substituted with the real 5-digit codes.
+        self.assertTrue(any("LAUCN06037" in u for u in seen_urls),
+                        "Los Angeles 06037 should be fetched")
+        self.assertFalse(any("{FIPS}" in u for u in seen_urls),
+                         "template placeholder must be fully substituted")
+        # A specific tidy row carries the verbatim annual value.
+        la_1990 = next(r for r in rows if r[0] == "06037" and r[2] == "1990")
+        self.assertEqual(la_1990[1], "Los Angeles")
+        self.assertEqual(la_1990[3], 5.9)
+
+    def test_county_raises_below_coverage_threshold(self):
+        """fetch_county_entry must raise when too few counties succeed."""
+        fred = _make_fred_csv("LAUCN0000", [["1990-01-01", "5.9"]])
+
+        def fake_http_get(url, timeout=60):
+            # Only Los Angeles (06037) succeeds; all others fail.
+            if "LAUCN06037" in url:
+                return fred
+            raise urllib.error.URLError("simulated timeout")
+
+        import urllib.error
+        with patch("catalog.fetch.http_get", side_effect=fake_http_get), \
+             patch.object(fetch, "COVERAGE_THRESHOLD_PCT", 0.90):
+            with self.assertRaises(ValueError) as ctx:
+                fetch.fetch_county_entry(self._make_county_entry())
+            self.assertIn("coverage too low", str(ctx.exception).lower())
+
+    def test_county_raises_without_state_fips(self):
+        """A us_county entry missing state_fips must fail loudly."""
+        entry = self._make_county_entry()
+        del entry["state_fips"]
+        with self.assertRaises(ValueError) as ctx:
+            fetch.fetch_county_entry(entry)
+        self.assertIn("state_fips", str(ctx.exception))
+
+    def test_county_raises_on_unknown_state_fips(self):
+        """A state with no embedded roster must fail loudly, not silently emit 0 rows."""
+        entry = self._make_county_entry(state_fips="99")
+        with self.assertRaises(ValueError) as ctx:
+            fetch.fetch_county_entry(entry)
+        self.assertIn("roster", str(ctx.exception).lower())
+
+    def test_process_entry_routes_us_county_to_fetch_county_entry(self):
+        """process_entry must dispatch entity_grain 'us_county' to fetch_county_entry
+        and write the templated multi-fetch .raw marker (like the us_state branch)."""
+        entry = self._make_county_entry()
+        fake_cov = {"rows": 2, "counties_ok": 58, "counties_total": 58,
+                    "counties_failed": [], "distinct_fips": 58, "success_rate": 1.0}
+        fake_out = (["fips", "county", "year", "unemployment_rate"],
+                    [["06037", "Los Angeles", "1990", 5.9]], fake_cov)
+        with tempfile.TemporaryDirectory() as td:
+            with patch.object(fetch, "DATA_DIR", Path(td)), \
+                 patch("catalog.fetch.fetch_county_entry", return_value=fake_out) as mock_cty:
+                result = fetch.process_entry(entry)
+            mock_cty.assert_called_once()
+            # The templated multi-fetch marker .raw was written.
+            raw = Path(td, "ca-county-test.raw").read_text()
+            self.assertIn("counties_ok=58/58", raw)
+            self.assertIn("LAUCN{FIPS}", raw)
+            self.assertEqual(result["coverage"]["counties_ok"], 58)
+
+    def test_california_roster_matches_geometry_count(self):
+        """The embedded CA roster must hold all 58 counties, each a unique 5-digit
+        FIPS under the '06' prefix with a non-empty name."""
+        roster = fetch.COUNTY_ROSTERS["06"]
+        self.assertEqual(len(roster), 58)
+        fips_set = {f for f, _ in roster}
+        self.assertEqual(len(fips_set), 58, "FIPS must be unique")
+        for fips5, name in roster:
+            self.assertEqual(len(fips5), 5)
+            self.assertTrue(fips5.startswith("06"))
+            self.assertTrue(name and name.strip())
+
+
 if __name__ == "__main__":
     unittest.main()

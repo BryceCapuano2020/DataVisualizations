@@ -32,10 +32,26 @@ _US_STATE_REQUIRED = [
     "source_url", "publisher", "license", "value_columns",
     "cadence", "notes",
 ]
+# us_county entries are FRED-templated like us_state but additionally declare the
+# state whose county roster fetch.py iterates (state_fips). No value_header (the value
+# column is the templated FRED series, not an OWID column).
+_US_COUNTY_REQUIRED = [
+    "id", "title", "domain", "entity_grain", "join_keys",
+    "source_url", "publisher", "license", "value_columns",
+    "state_fips", "cadence", "notes",
+]
 
 _GRAIN_JOIN_KEYS = {
     "country_year": ["iso3", "year"],
     "us_state": ["fips", "year"],
+    "us_county": ["fips", "year"],
+}
+
+# Required-field set per grain (fetch.py reads each of these on that grain's path).
+_GRAIN_REQUIRED = {
+    "country_year": _COUNTRY_YEAR_REQUIRED,
+    "us_state": _US_STATE_REQUIRED,
+    "us_county": _US_COUNTY_REQUIRED,
 }
 
 
@@ -64,10 +80,7 @@ class TestDatasetEntries(unittest.TestCase):
                 grain, _GRAIN_JOIN_KEYS,
                 f"{eid}: unknown entity_grain {grain!r}",
             )
-            required = (
-                _COUNTRY_YEAR_REQUIRED if grain == "country_year"
-                else _US_STATE_REQUIRED
-            )
+            required = _GRAIN_REQUIRED[grain]
             for field in required:
                 self.assertIn(
                     field, entry,
@@ -145,6 +158,33 @@ class TestDatasetEntries(unittest.TestCase):
                 f"{eid}: us_state source_url must contain the '{{STATE}}' "
                 f"placeholder fetch.py substitutes per state, got {url!r}",
             )
+
+    def test_us_county_source_url_has_fips_placeholder(self):
+        """us_county entries are FRED-templated: fetch.py substitutes each roster
+        county's 5-digit FIPS for the literal '{FIPS}' token in source_url. An entry
+        without the placeholder would fetch the same (broken) URL for every county."""
+        for entry in self.datasets:
+            if entry["entity_grain"] != "us_county":
+                continue
+            eid = entry["id"]
+            url = entry["source_url"]
+            self.assertIn(
+                "{FIPS}", url,
+                f"{eid}: us_county source_url must contain the '{{FIPS}}' "
+                f"placeholder fetch.py substitutes per county, got {url!r}",
+            )
+
+    def test_us_county_has_state_fips(self):
+        """us_county entries must declare a 2-char zero-padded state_fips selecting
+        which state's county roster fetch.py iterates."""
+        for entry in self.datasets:
+            if entry["entity_grain"] != "us_county":
+                continue
+            eid = entry["id"]
+            sf = entry.get("state_fips")
+            self.assertTrue(sf and isinstance(sf, str),
+                            f"{eid}: us_county needs a non-empty string state_fips")
+            self.assertEqual(len(sf), 2, f"{eid}: state_fips must be 2 chars, got {sf!r}")
 
     def test_country_year_uses_owid_grapher_url(self):
         """Country-year entries are served by the generic OWID-grapher path, so
