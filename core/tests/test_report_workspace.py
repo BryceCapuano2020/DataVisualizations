@@ -72,6 +72,7 @@ class TestCreateAndManifest(WorkspaceTestBase):
         self.assertEqual(m["created_at"], T0)
         self.assertEqual(m["updated_at"], T0)
         self.assertEqual(m["raw"], [])
+        self.assertEqual(m["derived"], [])
         self.assertEqual(m["scripts"], [])
         self.assertIsNone(m["bundle"])
 
@@ -180,6 +181,143 @@ class TestRegisterScript(WorkspaceTestBase):
         scripts = ws.read_manifest()["scripts"]
         self.assertEqual(len(scripts), 1)
         self.assertEqual(scripts[0]["purpose"], "new purpose")
+
+
+class TestRegisterRawExtras(WorkspaceTestBase):
+    def test_fetch_record_stored_alongside_source(self):
+        ws = self.ws(now=T0)
+        src = self.write_file("d.csv", b"x")
+        fetch = {"method": "GET", "headers": {"Accept": "text/csv"}, "notes": "flaky host"}
+        ws.register_raw(src, source="https://src/d.csv", fetch=fetch, now=T0)
+        entry = ws.read_manifest()["raw"][0]
+        self.assertEqual(entry["fetch"], fetch)
+        self.assertEqual(entry["source"], "https://src/d.csv")
+
+    def test_no_fetch_key_when_unset(self):
+        ws = self.ws(now=T0)
+        src = self.write_file("d.csv", b"x")
+        ws.register_raw(src, source="s", now=T0)
+        self.assertNotIn("fetch", ws.read_manifest()["raw"][0])
+
+    def test_skip_if_hash_matches_skips_recopy_and_manifest_churn(self):
+        ws = self.ws(now=T0)
+        src = self.write_file("d.csv", b"same-bytes")
+        ws.register_raw(src, source="s1", now=T0)
+        before = ws.read_manifest()
+
+        # Re-run with identical content: no copy, no manifest write, existing record kept.
+        ws.register_raw(src, source="s2-ignored", skip_if_hash_matches=True, now=T1)
+        after = ws.read_manifest()
+        self.assertEqual(after, before)                  # updated_at + source unchanged
+        self.assertEqual(after["raw"][0]["source"], "s1")
+
+    def test_skip_if_hash_matches_recopies_when_content_differs(self):
+        ws = self.ws(now=T0)
+        ws.register_raw(self.write_file("d.csv", b"v1"), source="s1", now=T0)
+        # Different bytes under the same filename: the guard does NOT skip.
+        ws.register_raw(self.write_file("d.csv", b"v2-changed"),
+                        source="s2", skip_if_hash_matches=True, now=T1)
+        entry = ws.read_manifest()["raw"][0]
+        self.assertEqual(entry["source"], "s2")
+        self.assertEqual(entry["sha256"], hashlib.sha256(b"v2-changed").hexdigest())
+
+
+class TestRegisterDerived(WorkspaceTestBase):
+    def test_create_makes_derived_dir(self):
+        ws = self.ws(now=T0)
+        self.assertTrue(os.path.isdir(ws.derived_dir))
+
+    def test_records_kind_hash_size_and_produced_by(self):
+        ws = self.ws(now=T0)
+        content = b"key,joined\nA,3.0\n"
+        src = self.write_file("joined.csv", content)
+        dest = ws.register_derived(src, produced_by="join.py",
+                                   source="inner-join of a,b on key", now=T1)
+        self.assertTrue(os.path.isfile(dest))
+        self.assertTrue(dest.endswith(os.path.join("derived", "joined.csv")))
+        entry = ws.read_manifest()["derived"][0]
+        self.assertEqual(entry["filename"], "joined.csv")
+        self.assertEqual(entry["kind"], rw.KIND_DERIVED)
+        self.assertEqual(entry["produced_by"], "join.py")
+        self.assertEqual(entry["source"], "inner-join of a,b on key")
+        self.assertEqual(entry["bytes"], len(content))
+        self.assertEqual(entry["sha256"], hashlib.sha256(content).hexdigest())
+
+    def test_optional_fields_omitted_when_unset(self):
+        ws = self.ws(now=T0)
+        ws.register_derived(self.write_file("d.csv", b"x"), now=T0)
+        entry = ws.read_manifest()["derived"][0]
+        for k in ("produced_by", "source", "fetch"):
+            self.assertNotIn(k, entry)
+
+    def test_reregister_derived_replaces_not_duplicates(self):
+        ws = self.ws(now=T0)
+        ws.register_derived(self.write_file("d.csv", b"v1"), produced_by="a.py", now=T0)
+        ws.register_derived(self.write_file("d.csv", b"v2-longer"), produced_by="b.py", now=T1)
+        derived = ws.read_manifest()["derived"]
+        self.assertEqual(len(derived), 1)
+        self.assertEqual(derived[0]["produced_by"], "b.py")
+        self.assertEqual(derived[0]["sha256"], hashlib.sha256(b"v2-longer").hexdigest())
+
+    def test_skip_if_hash_matches_on_derived(self):
+        ws = self.ws(now=T0)
+        src = self.write_file("d.csv", b"same")
+        ws.register_derived(src, produced_by="a.py", now=T0)
+        before = ws.read_manifest()
+        ws.register_derived(src, produced_by="ignored.py", skip_if_hash_matches=True, now=T1)
+        self.assertEqual(ws.read_manifest(), before)
+
+
+class TestScriptLineageEdges(WorkspaceTestBase):
+    def test_produces_and_consumes_recorded(self):
+        ws = self.ws(now=T0)
+        src = self.write_file("join.py", b"# join")
+        ws.register_script(src, purpose="join a and b",
+                           consumes=["a.csv", "b.csv"], produces=["joined.csv"], now=T0)
+        entry = ws.read_manifest()["scripts"][0]
+        self.assertEqual(entry["consumes"], ["a.csv", "b.csv"])
+        self.assertEqual(entry["produces"], ["joined.csv"])
+
+    def test_edges_omitted_when_unset_backward_compatible(self):
+        ws = self.ws(now=T0)
+        ws.register_script(self.write_file("f.py", b"x"), purpose="fetch", now=T0)
+        entry = ws.read_manifest()["scripts"][0]
+        self.assertEqual(entry, {"filename": "f.py", "purpose": "fetch"})
+
+    def test_dag_round_trips_raw_script_derived(self):
+        # The full middle of the lineage DAG: raw -> script(consumes raw, produces derived)
+        # -> derived(produced_by script).
+        ws = self.ws(now=T0)
+        ws.register_raw(self.write_file("a.csv", b"a"), source="sA", now=T0)
+        ws.register_script(self.write_file("j.py", b"#"), purpose="join",
+                           consumes=["a.csv"], produces=["j.csv"], now=T0)
+        ws.register_derived(self.write_file("j.csv", b"j"), produced_by="j.py", now=T0)
+        m = ws.read_manifest()
+        self.assertEqual(m["scripts"][0]["produces"], ["j.csv"])
+        self.assertEqual(m["derived"][0]["produced_by"], "j.py")
+        self.assertEqual(m["raw"][0]["filename"], "a.csv")
+
+
+class TestCertifiedStatus(WorkspaceTestBase):
+    def test_mark_certified_sets_status_and_records_bundle(self):
+        ws = self.ws(slug="demo-report", now=T0)
+        bundle = {"slug": "demo-report", "title": "Demo Report", "datasets": []}
+        path = ws.mark_certified(bundle, now=T1)
+        self.assertEqual(path, ws.bundle_path)
+        self.assertTrue(os.path.isfile(ws.bundle_path))
+        m = ws.read_manifest()
+        self.assertEqual(m["status"], rw.STATUS_CERTIFIED)
+        self.assertEqual(m["bundle"]["filename"], rw.BUNDLE_FILENAME)
+        expected = hashlib.sha256(self.read_bytes(ws.bundle_path)).hexdigest()
+        self.assertEqual(m["bundle"]["sha256"], expected)
+
+    def test_certified_then_finalize_advances_to_submitted(self):
+        ws = self.ws(slug="demo-report", now=T0)
+        bundle = {"slug": "demo-report", "title": "Demo Report", "datasets": []}
+        ws.mark_certified(bundle, now=T0)
+        self.assertEqual(ws.read_manifest()["status"], rw.STATUS_CERTIFIED)
+        ws.finalize(bundle, now=T1)
+        self.assertEqual(ws.read_manifest()["status"], rw.STATUS_SUBMITTED)
 
 
 class TestFinalize(WorkspaceTestBase):

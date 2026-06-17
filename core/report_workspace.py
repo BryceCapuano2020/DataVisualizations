@@ -7,6 +7,7 @@ material behind the certified bundle, so the agent stops losing gathered data to
 
     reports/<slug>/
         raw/            raw inputs verbatim (fetched CSVs, internal spreadsheets…)
+        derived/        intermediate/joined tables the agent computed from raw
         scripts/        the fetch/derive/build scripts the agent wrote
         bundle.json     a copy of the final certified bundle (self-contained record)
         manifest.json   the auditable index (schema below)
@@ -16,6 +17,13 @@ the single source of truth for the report itself; this module never touches them
 the schema, or any stat core. `reports/` is gitignored — it is data (possibly
 proprietary), not source.
 
+PROVENANCE-ONLY GUARANTEE (do not fork this): `raw[]`, `derived[]`, and the script
+lineage edges are an auditable record FOR HUMANS — a re-derivation trail, nothing
+more. Certification recomputes every badge SOLELY from the rows shipped inside the
+certified bundle (see core/integrity.py); no gate, lint, or stat core reads any file
+under raw/ or derived/ as a source of truth. A `derived/` table is context, never
+evidence — keep it that way so the single recompute guarantee never splits.
+
 MANIFEST SCHEMA (lean but enough to re-derive):
 
     {
@@ -24,17 +32,30 @@ MANIFEST SCHEMA (lean but enough to re-derive):
       "agent_type": null | str,          # genre; null/absent == journalist (the default)
       "created_at": RFC3339 UTC,
       "updated_at": RFC3339 UTC,
-      "status":     "working" | "submitted" | "archived",
-      "raw":     [ {filename, source, retrieved_at, sha256, bytes}, ... ],
-      "scripts": [ {filename, purpose}, ... ],
+      "status":     "working" | "certified" | "submitted" | "archived",
+      "raw":     [ {filename, source, retrieved_at, sha256, bytes, fetch?}, ... ],
+      "derived": [ {filename, kind:"derived", sha256, bytes, produced_by?, source?,
+                    retrieved_at, fetch?}, ... ],
+      "scripts": [ {filename, purpose, produces?, consumes?}, ... ],
       "bundle":  null | {filename, sha256, produced_at},
       "notes":   str                     # optional; omitted when unset
     }
 
   * `raw[].source` is the spec's source_url_or_origin: a fetch URL, or a prose
-    description of where an internal/given file came from.
-  * `raw[]`/`scripts[]` are keyed by `filename`: re-registering the same filename
-    REPLACES its entry (idempotent re-runs don't pile up duplicates).
+    description of where an internal/given file came from. `fetch` (optional) is a
+    structured reproduction record (method/headers/params/notes) so a flaky source
+    can be replayed from the manifest, not just from a script.
+  * `derived[]` records the intermediate middle of the lineage DAG (raw -> script ->
+    derived -> bundle). `produced_by` links a derived table to the script that built
+    it; together with each script's `produces`/`consumes` the manifest is a real DAG.
+    `derived[]` is PROVENANCE ONLY (see the guarantee above) — never read as evidence.
+  * `raw[]`/`derived[]`/`scripts[]` are keyed by `filename`: re-registering the same
+    filename REPLACES its entry (idempotent re-runs don't pile up duplicates).
+  * STATUS LIFECYCLE: working -> (certified) -> submitted, with archived reachable from
+    any state on reject. `certified` is the limbo where a bundle passed local validation
+    but the live POST has not landed (or was rejected, e.g. a stale server); it preserves
+    the validated bundle on disk without claiming the report was accepted. finalize() (a
+    real successful submit) moves it to submitted.
 
 GENRE-BLINDNESS / IMPORT DIRECTION — like the other core/ rails (genre.py,
 integrity.py, bundle_size.py) this module must NOT import anything from `agents/*`.
@@ -67,14 +88,21 @@ REPORTS_DIRNAME = "reports"
 
 # Per-report subdirectories and files.
 RAW_DIRNAME = "raw"            # raw inputs, verbatim
+DERIVED_DIRNAME = "derived"    # intermediate/joined tables computed from raw
 SCRIPTS_DIRNAME = "scripts"    # the agent's fetch/derive/build scripts
 MANIFEST_FILENAME = "manifest.json"
 BUNDLE_FILENAME = "bundle.json"
 
-# Manifest `status` values.
+# Manifest `status` values. Lifecycle: working -> (certified) -> submitted, with
+# archived reachable from any state on reject (see REJECT_BEHAVIOR).
 STATUS_WORKING = "working"      # agent is still gathering data / building
-STATUS_SUBMITTED = "submitted"  # bundle was certified and POSTed
+STATUS_CERTIFIED = "certified"  # bundle passed LOCAL validation; live POST not yet landed
+STATUS_SUBMITTED = "submitted"  # bundle was certified and POSTed (accepted by the API)
 STATUS_ARCHIVED = "archived"    # report rejected/deleted upstream; data kept
+
+# A derived[] entry's `kind`, recorded so the entry is self-describing even apart from
+# the array it lives in (raw[] entries carry no kind — absence == raw).
+KIND_DERIVED = "derived"
 
 # Reject/hard-delete policy, at a SINGLE documented point. "archive" keeps the
 # folder and sets status -> archived; flip to "delete" here (and route on_reject)
@@ -162,6 +190,10 @@ class ReportWorkspace:
         return os.path.join(self.root, RAW_DIRNAME)
 
     @property
+    def derived_dir(self) -> str:
+        return os.path.join(self.root, DERIVED_DIRNAME)
+
+    @property
     def scripts_dir(self) -> str:
         return os.path.join(self.root, SCRIPTS_DIRNAME)
 
@@ -198,6 +230,7 @@ class ReportWorkspace:
         """
         ws = cls(slug, reports_root=reports_root)
         os.makedirs(ws.raw_dir, exist_ok=True)
+        os.makedirs(ws.derived_dir, exist_ok=True)
         os.makedirs(ws.scripts_dir, exist_ok=True)
 
         ts = _resolve_now(now)
@@ -226,6 +259,7 @@ class ReportWorkspace:
             "updated_at": ts,
             "status": STATUS_WORKING,
             "raw": [],
+            "derived": [],
             "scripts": [],
             "bundle": None,
         }
@@ -267,6 +301,8 @@ class ReportWorkspace:
         source: str,
         retrieved_at: str | None = None,
         dest_filename: str | None = None,
+        fetch: dict | None = None,
+        skip_if_hash_matches: bool = False,
         now: str | None = None,
     ) -> str:
         """Copy a raw input into `raw/`, recording sha256 + bytes + provenance.
@@ -276,10 +312,25 @@ class ReportWorkspace:
         where they came from (`source`) and when (`retrieved_at`, default: now).
         If the source already sits inside `raw/`, it is hashed in place (no self-copy).
         Returns the absolute path of the file inside `raw/`.
+
+        `fetch` (optional) is a structured reproduction record stored alongside
+        `source` — e.g. {"method", "headers", "params", "notes"} — so a flaky source
+        is replayable from the manifest, not just from a script. Stored verbatim.
+
+        `skip_if_hash_matches` (default False) makes re-runs cheap: when the dest file
+        already exists AND its content hash equals the source's, the copy + re-hash +
+        manifest write are all skipped and the EXISTING record is returned unchanged.
+        Use it to avoid re-copying (and to gate re-downloading) on an offline re-run.
         """
         os.makedirs(self.raw_dir, exist_ok=True)
         filename = dest_filename or os.path.basename(src_path)
         dest = os.path.join(self.raw_dir, filename)
+
+        if skip_if_hash_matches and os.path.isfile(dest) and os.path.isfile(src_path):
+            if _sha256_file(dest) == _sha256_file(src_path):
+                # Nothing changed since the prior run — leave the file and manifest as-is.
+                return dest
+
         if os.path.abspath(src_path) != os.path.abspath(dest):
             shutil.copy2(src_path, dest)
 
@@ -291,8 +342,68 @@ class ReportWorkspace:
             "sha256": _sha256_file(dest),
             "bytes": os.path.getsize(dest),
         }
+        if fetch is not None:
+            entry["fetch"] = fetch
         manifest = self.read_manifest()
         _upsert_by_filename(manifest.setdefault("raw", []), entry)
+        self._touch(manifest, ts)
+        return dest
+
+    def register_derived(
+        self,
+        src_path: str,
+        produced_by: str | None = None,
+        source: str | None = None,
+        retrieved_at: str | None = None,
+        dest_filename: str | None = None,
+        fetch: dict | None = None,
+        skip_if_hash_matches: bool = False,
+        now: str | None = None,
+    ) -> str:
+        """Record an INTERMEDIATE/joined table under `derived/` — the lineage middle.
+
+        Like register_raw, but for a table the agent COMPUTED (a join, a cleaned cut,
+        a fit's outputs) rather than fetched verbatim. The bytes are copied into
+        `derived/`, hashed, and recorded in the manifest's `derived[]` array with
+        `kind:"derived"`. `produced_by` (optional) names the script that built it, so
+        the manifest is a real DAG (raw -> script -> derived -> bundle). `source`/
+        `fetch` are optional (a derived table is usually computed, not sourced).
+
+        PROVENANCE ONLY: a `derived/` table is an auditable re-derivation trail for
+        humans. Certification recomputes solely from the bundle's shipped rows — no
+        gate ever reads a derived file as evidence (see the module docstring). Do not
+        wire integrity or any lint to a derived table.
+
+        `skip_if_hash_matches` behaves as in register_raw. Idempotent per filename.
+        Returns the absolute path of the file inside `derived/`.
+        """
+        os.makedirs(self.derived_dir, exist_ok=True)
+        filename = dest_filename or os.path.basename(src_path)
+        dest = os.path.join(self.derived_dir, filename)
+
+        if skip_if_hash_matches and os.path.isfile(dest) and os.path.isfile(src_path):
+            if _sha256_file(dest) == _sha256_file(src_path):
+                return dest
+
+        if os.path.abspath(src_path) != os.path.abspath(dest):
+            shutil.copy2(src_path, dest)
+
+        ts = _resolve_now(now)
+        entry = {
+            "filename": filename,
+            "kind": KIND_DERIVED,
+            "retrieved_at": retrieved_at or ts,
+            "sha256": _sha256_file(dest),
+            "bytes": os.path.getsize(dest),
+        }
+        if produced_by is not None:
+            entry["produced_by"] = produced_by
+        if source is not None:
+            entry["source"] = source
+        if fetch is not None:
+            entry["fetch"] = fetch
+        manifest = self.read_manifest()
+        _upsert_by_filename(manifest.setdefault("derived", []), entry)
         self._touch(manifest, ts)
         return dest
 
@@ -301,6 +412,8 @@ class ReportWorkspace:
         src_path: str,
         purpose: str,
         dest_filename: str | None = None,
+        produces: list | None = None,
+        consumes: list | None = None,
         now: str | None = None,
     ) -> str:
         """Record a script under `scripts/` with a one-line `purpose`.
@@ -308,6 +421,11 @@ class ReportWorkspace:
         Copies `src_path` into `scripts/` unless it already lives there (the agent
         typically authors scripts in place). Returns the script's path inside
         `scripts/`. Idempotent per filename.
+
+        `produces`/`consumes` (optional lists of filenames) record the script's
+        lineage edges — the raw/derived files it reads and the derived files it
+        writes — so the manifest forms a real DAG. Omitted from the entry when unset,
+        so existing callers and manifests are unaffected.
         """
         os.makedirs(self.scripts_dir, exist_ok=True)
         filename = dest_filename or os.path.basename(src_path)
@@ -316,6 +434,10 @@ class ReportWorkspace:
             shutil.copy2(src_path, dest)
 
         entry = {"filename": filename, "purpose": purpose}
+        if produces:
+            entry["produces"] = list(produces)
+        if consumes:
+            entry["consumes"] = list(consumes)
         manifest = self.read_manifest()
         _upsert_by_filename(manifest.setdefault("scripts", []), entry)
         self._touch(manifest, now)
@@ -323,13 +445,11 @@ class ReportWorkspace:
 
     # -- finalize / rename / archive --------------------------------------
 
-    def finalize(self, bundle, now: str | None = None) -> str:
-        """Record the certified bundle and mark the report submitted.
+    def _record_bundle(self, bundle, status: str, now: str | None) -> str:
+        """Copy the bundle into `reports/<slug>/bundle.json`, hash it, set `status`.
 
-        `bundle` is either a path to the bundle JSON file or the already-parsed
-        bundle dict. Either way a self-contained copy is written to
-        `reports/<slug>/bundle.json`, hashed, and recorded in the manifest; status
-        becomes "submitted". Returns the path of the copied bundle.
+        The single copy+hash path shared by finalize() (status=submitted) and
+        mark_certified() (status=certified). `bundle` is a path or a parsed dict.
         """
         ts = _resolve_now(now)
         if isinstance(bundle, dict):
@@ -346,9 +466,30 @@ class ReportWorkspace:
             "sha256": _sha256_file(self.bundle_path),
             "produced_at": ts,
         }
-        manifest["status"] = STATUS_SUBMITTED
+        manifest["status"] = status
         self._touch(manifest, ts)
         return self.bundle_path
+
+    def mark_certified(self, bundle, now: str | None = None) -> str:
+        """Record a locally-validated bundle WITHOUT claiming it was submitted.
+
+        The limbo between working and submitted (see STATUS_CERTIFIED): the bundle
+        passed local validation but the live POST has not landed (or was rejected by a
+        stale server). It preserves the validated bundle on disk so a re-run can replay
+        it; a real successful submit then calls finalize() to advance to submitted.
+        Returns the path of the copied bundle.
+        """
+        return self._record_bundle(bundle, STATUS_CERTIFIED, now)
+
+    def finalize(self, bundle, now: str | None = None) -> str:
+        """Record the certified bundle and mark the report submitted.
+
+        `bundle` is either a path to the bundle JSON file or the already-parsed
+        bundle dict. Either way a self-contained copy is written to
+        `reports/<slug>/bundle.json`, hashed, and recorded in the manifest; status
+        becomes "submitted". Returns the path of the copied bundle.
+        """
+        return self._record_bundle(bundle, STATUS_SUBMITTED, now)
 
     def rename(self, new_slug: str, now: str | None = None) -> "ReportWorkspace":
         """Rename the workspace folder when the report's slug changes.
