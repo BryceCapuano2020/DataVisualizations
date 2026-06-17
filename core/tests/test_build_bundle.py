@@ -26,17 +26,17 @@ import sys
 import tempfile
 import unittest
 
-# Make agent/ importable (so `import build_bundle`) and the repo root importable.
+# Make core/ and the repo root importable (so `from core import ...` resolves).
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-_REPO_ROOT = os.path.dirname(_AGENT_DIR)
-for p in (_AGENT_DIR, _REPO_ROOT):
+_CORE_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(_CORE_DIR)
+for p in (_CORE_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import build_bundle  # noqa: E402
-import bundle_size  # noqa: E402
-from build_bundle import BundleBuilder  # noqa: E402
+from core import bundle_builder as build_bundle  # noqa: E402
+from core import bundle_size  # noqa: E402
+from core.bundle_builder import BundleBuilder  # noqa: E402
 from catalog.join import _pearson  # noqa: E402
 
 # Two materialised catalog series with a strong cross-section in 2018.
@@ -346,7 +346,7 @@ class TestEndToEndAgainstRealValidators(unittest.TestCase):
         self.assertIn("Clean — no statistical-integrity findings", r.stdout)
 
     def test_integrity_gate_clean_under_strict(self):
-        import integrity
+        from core import integrity
         with open(self.path) as fh:
             bundle = json.load(fh)
         findings = integrity.run_integrity_checks(bundle)
@@ -354,7 +354,7 @@ class TestEndToEndAgainstRealValidators(unittest.TestCase):
         self.assertEqual(fatal, [], msg=[repr(f) for f in fatal])
 
     def test_render_lint_strict_exits_zero(self):
-        r = self._run("agent/render_lint.py", "--strict")
+        r = self._run("core/render_lint.py", "--strict")
         self.assertEqual(r.returncode, 0, msg=r.stdout + r.stderr)
 
 

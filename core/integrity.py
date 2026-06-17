@@ -34,22 +34,22 @@ import math
 import os
 import sys
 
-# Make the repo root importable so `from catalog.join import ...` resolves even when
-# submit.py is invoked as `python3 agent/submit.py` (which puts agent/ on sys.path,
-# not the repo root). Contained to agent/*.py per the task's edit boundary.
+# Make the repo root importable so `from catalog.join import ...` and `from core import ...`
+# resolve even when submit.py is invoked as `python3 agent/submit.py` (which puts agent/ on
+# sys.path, not the repo root).
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-# Claim-integrity layer (genre-neutral prose-vs-statistic lints). Imported flat — agent/ is on
-# sys.path when submit.py runs as `python3 agent/submit.py` (mirrors `import integrity`).
-import claim_lint
+# Claim-integrity layer (genre-neutral prose-vs-statistic lints), now a sibling under core/.
+from core import claim_lint
 
 # Journalism-editorial layer (genre-specific guardrails: causation ban, hypothesis-before-
-# correlation, robustness nudge). Re-exported here so the CAUSAL_PHRASES constant resolves at
-# integrity's namespace for back-compat; the journalist composes the layer's run_editorial_checks
-# alongside this (now genre-neutral) gate so the union of findings is unchanged.
-import editorial_journalist
+# correlation, robustness nudge), which still lives under agent/. Re-exported here so the
+# CAUSAL_PHRASES constant resolves at integrity's namespace for back-compat; the journalist
+# composes the layer's run_editorial_checks alongside this (now genre-neutral) gate so the
+# union of findings is unchanged.
+from agent import editorial_journalist
 
 # ---------------------------------------------------------------------------
 # POLICY — read this block to understand the gate. Tune here.

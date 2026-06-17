@@ -15,11 +15,11 @@ hypothesis — the agent never picks an angle from memory and then searches to c
 | `PROMPT.md` | The operating prompt given to the scheduled Claude agent on each run. Encodes the 8 pipeline stages, source constraints, billing hygiene, and hard validation checklist. |
 | `scoring.md` | The candidate **scoring rubric** (value function) the agent applies in Stage 2/3: four 0–3 axes (Novelty-to-informed-reader, Timeliness, Non-circularity, Synthesis depth) with bands, hard gates, and worked examples. A durable artifact a later automated critic stage can attack. |
 | `submit.py` | Helper script: validates a Story bundle JSON file against `schema/story.schema.json`, then POSTs it to the API. Supports `--dry-run` to validate without POSTing. **A bad bundle never reaches the API** — the script exits nonzero on any validation failure. The integrity gate (`integrity.py`) recomputes every shipped statistic from the bundle rows: a `Visual.stats.pearson_r` (bivariate, via `source_dataset_id` + `value_columns`) **and** a `Visual.stats.model` **regression badge** (multivariate — `relationship:"regression"`, `outcome` + ordered `predictors[]` each with `beta_std`/`transform`(`raw`\|`log`)/optional `partial_r`/`vif`, plus `r2`/`n`). The gate re-runs `catalog.derive.regress_from_rows` on the raw shipped rows (the same core `multi_regress` uses), so a fabricated `r2`/`beta_std`/`partial_r` is fatal — model numbers match **by construction** or fail. |
-| `build_bundle.py` | **Programmatic bundle builder** (`BundleBuilder`) — the agent calls this in Stage 5 instead of hand-writing the story JSON. `add_catalog_dataset(id, year=)` and `add_derived_join(...)` pull catalog rows **verbatim** (no rounding → row-provenance passes), and `add_scatter(..., stats_from=(a,b))` **computes** the stats and auto-fills `n`/`pearson_r`/`value_columns`/`source_dataset_id` from those exact rows. **Multivariate helpers (all betas COMPUTED, never hand-typed):** `add_regression(outcome_id, [predictor_ids], year=)` runs `catalog.derive.multi_regress`, ships the RAW joined rows, attaches the certified `model` badge (outcome/predictors/beta_std/partial_r/transform/vif/r2/adj_r2/n/pooled built straight from the engine, so integrity **recompute-passes** by construction), and draws an **added-variable / partial-regression plot** of the lead predictor's controlled effect by default; `add_bubble(ds, x, y, size, color=, stats_from=)` is a 3–4-D scatter (size + continuous color); `add_small_multiples(ds, x, y, facet, stats_from=)` is a faceted small-multiples view of the relationship across groups. Because no load-bearing number is typed by hand, its output passes `submit.py --dry-run --strict` + integrity + `render_lint --strict` on the first try. `add_visual(...)` is the escape hatch for any mark; read the module docstring for the full API. Stdlib only (may import `catalog.join`/`catalog.derive`). |
+| `core/bundle_builder.py` | **Programmatic bundle builder** (`BundleBuilder`) — the agent calls this in Stage 5 instead of hand-writing the story JSON. `add_catalog_dataset(id, year=)` and `add_derived_join(...)` pull catalog rows **verbatim** (no rounding → row-provenance passes), and `add_scatter(..., stats_from=(a,b))` **computes** the stats and auto-fills `n`/`pearson_r`/`value_columns`/`source_dataset_id` from those exact rows. **Multivariate helpers (all betas COMPUTED, never hand-typed):** `add_regression(outcome_id, [predictor_ids], year=)` runs `catalog.derive.multi_regress`, ships the RAW joined rows, attaches the certified `model` badge (outcome/predictors/beta_std/partial_r/transform/vif/r2/adj_r2/n/pooled built straight from the engine, so integrity **recompute-passes** by construction), and draws an **added-variable / partial-regression plot** of the lead predictor's controlled effect by default; `add_bubble(ds, x, y, size, color=, stats_from=)` is a 3–4-D scatter (size + continuous color); `add_small_multiples(ds, x, y, facet, stats_from=)` is a faceted small-multiples view of the relationship across groups. Because no load-bearing number is typed by hand, its output passes `submit.py --dry-run --strict` + integrity + `render_lint --strict` on the first try. `add_visual(...)` is the escape hatch for any mark; read the module docstring for the full API. Stdlib only (may import `catalog.join`/`catalog.derive`). |
 | `news.py` | Discovery script (the news analog of the data catalog): harvests **current headlines** from a curated set of agent-fetchable RSS/Atom feeds (Al Jazeera, Google News, BBC, Guardian, NPR, PBS, CNBC) and prints them structured (headline / source / url / date), with a `--json` mode. The agent runs it FIRST (Stage 1) to **observe what is actually in the news** and extract candidate themes — instead of guessing an angle from memory and searching to confirm it. Stdlib-only; fails gracefully per source; exits nonzero only if every source fails. |
 | `critique.py` | Helper script (the **editorial sibling** of the statistical-integrity gate): a deterministic "hostile editor" that runs over a finished `bundle.json` and attacks the `scoring.md` rubric axes — flags **overclaim-on-a-weak-r** (strong/reversal wording over `\|r\| < 0.3`), **textbook patterns** (ecological-fallacy "both track wealth" chestnuts), **circularity candidates** (true-by-construction findings), **low-synthesis** (single famous series, no join), and **evergreen-without-peg**. Severity-tagged + actionable. `--strict` promotes warnings to fatal (advisories never block). Used in Stage 6.5. Stdlib-only; clean exit codes. |
-| `render_lint.py` | Helper script (the **render sibling** of the integrity gate): statically inspects each visual's `vega_lite` spec **together with its dataset rows** and flags chart-legibility tells BEFORE a browser render — **point-label crowding** (the 57-point connected-scatter case the frontend auto-labels into a mess), **too-many-series** (>8 nominal color/detail categories), **annotation-out-of-range** (a literal point/band/threshold coordinate outside the plotted data), plus advisories (scatter overplot, many-category bars). Mirrors `enhanceSpec.ts` so it predicts the rendered mark, not just the literal JSON. `--strict` promotes warnings to fatal; `--json` for a findings array. Used in Stage 6. Stdlib-only; clean exit codes. |
-| `check_dedupe.py` | Helper script: fetches `GET /api/stories` and prints existing published slugs + titles, so the agent knows what topics to avoid repeating. |
+| `core/render_lint.py` | Helper script (the **render sibling** of the integrity gate): statically inspects each visual's `vega_lite` spec **together with its dataset rows** and flags chart-legibility tells BEFORE a browser render — **point-label crowding** (the 57-point connected-scatter case the frontend auto-labels into a mess), **too-many-series** (>8 nominal color/detail categories), **annotation-out-of-range** (a literal point/band/threshold coordinate outside the plotted data), plus advisories (scatter overplot, many-category bars). Mirrors `enhanceSpec.ts` so it predicts the rendered mark, not just the literal JSON. `--strict` promotes warnings to fatal; `--json` for a findings array. Used in Stage 6. Stdlib-only; clean exit codes. |
+| `core/dedupe.py` | Helper script: fetches `GET /api/stories` and prints existing published slugs + titles, so the agent knows what topics to avoid repeating. |
 | `TASTE.md` | **Taste memory** — the durable, repo-resident, append-only record of THIS owner's concrete editorial calls (publishes, rejections, corrections). The *compounding* layer ON TOP of `scoring.md` (the *general* value function) and `critique.py` (the deterministic critic): the rubric says what makes any candidate good; taste memory is the accumulating record of what this owner specifically said yes/no to, so the agent converges on the owner's taste over runs without re-guidance. Human-readable Markdown whose `### LESSON` + fenced `taste` blocks (`KEY: value`) are trivially machine-parsable. Read at the start of every run (Stage 1) and re-checked in Stage 6.5. Seeded with the five real owner corrections. |
 | `taste.py` | Canonical reader/writer for taste memory: `load_lessons()`/`append_lesson()` for other scripts, plus a CLI (`python3 agent/taste.py`, `--json`) that lists the current lessons. The agent runs it in Stage 1 right before `news.py`. Stdlib-only; clean exit codes. |
 | `record_feedback.py` | The **reviewer feedback loop**: the owner/reviewer runs it on each publish/reject (or to record a standing preference) to append a structured lesson to `TASTE.md` — `--slug --decision {publish\|reject\|note} --reason "…" [--lesson "…"]`. Validates input (non-empty reason, known decision), is idempotent-ish (refuses exact-content duplicates), and prompts for or stores a `TODO` placeholder when `--lesson` is omitted. The durable mechanism that feeds reviewer decisions back into the agent's memory. Stdlib-only. |
@@ -33,7 +33,7 @@ hypothesis — the agent never picks an angle from memory and then searches to c
 ```
 taste.py                 →   this owner's accumulated taste lessons (Stage 1, read FIRST)
 news.py                  →   harvests live headlines → themes (Stage 1, observe)
-check_dedupe.py          →   prints existing slugs (Stage 1, dedupe)
+core/dedupe.py           →   prints existing slugs (Stage 1, dedupe)
      ↓
 Agent turns themes into candidates + vets, honoring taste memory  (Stages 2–3)
      ↓
@@ -42,7 +42,7 @@ Agent fetches real data     (Stage 4, via web/API fetches)
 Agent builds bundle.json    (Stage 5)
      ↓
 submit.py --dry-run bundle.json   →   validates schema + integrity (Stage 6)
-render_lint.py --strict bundle.json →  lints chart legibility before render (Stage 6)
+core/render_lint.py --strict bundle.json → lints chart legibility before render (Stage 6)
      ↓
 critique.py --strict bundle.json  →   red-teams the finding editorially (Stage 6.5)
 + re-check the pick against taste.py lessons (Stage 6.5, judgment)
@@ -118,8 +118,8 @@ fully usable in the meantime.
 ### 1. Check Python compiles
 
 ```bash
-python3 -m py_compile agent/submit.py agent/check_dedupe.py agent/news.py \
-  agent/critique.py agent/render_lint.py agent/taste.py agent/record_feedback.py
+python3 -m py_compile agent/submit.py core/dedupe.py agent/news.py \
+  agent/critique.py core/render_lint.py agent/taste.py agent/record_feedback.py
 echo "Compile: OK"
 ```
 
@@ -165,7 +165,7 @@ Expected: `Clean — the finding survived the red-team pass`, exit 0. Run it on 
 ### 5b. Lint chart legibility (no server needed)
 
 ```bash
-python3 agent/render_lint.py --strict schema/examples/example-story-annotated.json
+python3 core/render_lint.py --strict schema/examples/example-story-annotated.json
 ```
 
 Expected: `Clean — no render-legibility tells`, exit 0. Run it on your own `bundle.json` in
@@ -188,7 +188,7 @@ is filled (not the blank-map mismatch).
 # Start the server first (from the project root):
 #   go run ./cmd/server
 export API_BASE=http://localhost:8080
-python3 agent/check_dedupe.py
+python3 core/dedupe.py
 ```
 
 ### 7. Submit the example story as a real draft (server must be running)
@@ -213,7 +213,7 @@ working directory set to the project root. The agent will run all 8 stages and c
 
 | Variable    | Used by | Description |
 |-------------|---------|-------------|
-| `API_BASE`  | `submit.py`, `check_dedupe.py` | Base URL of the server. Default: `http://localhost:8080`. |
+| `API_BASE`  | `submit.py`, `core/dedupe.py` | Base URL of the server. Default: `http://localhost:8080`. |
 | `AUTH_TOKEN`| `submit.py` | Bearer token for protected API endpoints. Required for live submit; not needed for `--dry-run`. |
 
 **Do NOT set `ANTHROPIC_API_KEY`.** See `SCHEDULE.md` for why.

@@ -27,8 +27,8 @@ for p in (_AGENT_DIR, _REPO_ROOT):
         sys.path.insert(0, p)
 
 import submit  # noqa: E402
-import bundle_size  # noqa: E402
-from build_bundle import BundleBuilder  # noqa: E402
+from core import bundle_size  # noqa: E402
+from core.bundle_builder import BundleBuilder  # noqa: E402
 
 
 def _bundle_with_datasets(*dataset_sizes):
@@ -147,12 +147,12 @@ class TestSingleSourceOfTruth(unittest.TestCase):
     neither keeps a private copy, and patching the shared constant is honored by both."""
 
     def test_both_callers_reference_the_same_module(self):
-        import build_bundle  # noqa: E402
+        from core import bundle_builder as build_bundle  # noqa: E402
         self.assertIs(submit.bundle_size, bundle_size)
         self.assertIs(build_bundle.bundle_size, bundle_size)
 
     def test_no_private_copies_remain(self):
-        import build_bundle  # noqa: E402
+        from core import bundle_builder as build_bundle  # noqa: E402
         self.assertFalse(hasattr(submit, "_serialized_bundle_size"))
         self.assertFalse(hasattr(submit, "_bundle_dataset_sizes"))
         self.assertFalse(hasattr(submit, "_SOFT_BUNDLE_BYTES"))
@@ -164,7 +164,7 @@ class TestSingleSourceOfTruth(unittest.TestCase):
     def test_patching_shared_constant_is_honored_by_both_paths(self):
         import io
         import tempfile
-        import build_bundle  # noqa: E402
+        from core import bundle_builder as build_bundle  # noqa: E402
 
         orig = bundle_size.SOFT_BUNDLE_BYTES
         bundle_size.SOFT_BUNDLE_BYTES = 8  # tiny: anything non-trivial trips the gate

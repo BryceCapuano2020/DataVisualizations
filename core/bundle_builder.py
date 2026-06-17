@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""build_bundle.py — Programmatic builder for Story bundles the validators accept on the first try.
+"""bundle_builder.py — Programmatic builder for Story bundles the validators accept on the first try.
 
 Hand-writing the story JSON is where the agent keeps losing: it rounds a raw value
 (`17.71` when the catalog has `17.7089`) and trips row-provenance, or it hand-types
@@ -19,7 +19,7 @@ load-bearing number is ever typed by hand.
 
 Importable API (the agent calls this instead of writing JSON):
 
-    from agent.build_bundle import BundleBuilder
+    from core.bundle_builder import BundleBuilder
 
     b = BundleBuilder(slug="health-and-wealth", title="...", dek="...",
                       topic_tags=["health", "economy"])
@@ -63,18 +63,14 @@ import json
 import os
 import sys
 
-# Make the repo root importable so `from catalog.join import ...` resolves even when
-# this module is imported as `agent.build_bundle` or run as `python3 agent/build_bundle.py`.
+# Make the repo root importable so `from catalog.join import ...` and `from core import ...`
+# resolve even when this module is run as `python3 core/bundle_builder.py`.
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 # Shared POST-size guard (single source of truth; leaf module, so no import cycle).
-# build_bundle may be imported as top-level `build_bundle` OR as `agent.build_bundle`.
-try:
-    import bundle_size  # noqa: E402
-except ModuleNotFoundError:  # imported as agent.build_bundle
-    from agent import bundle_size  # noqa: E402
+from core import bundle_size  # noqa: E402
 
 from catalog.join import _pearson, inner_join  # noqa: E402  (shared Pearson + cross-section join)
 from catalog.derive import (  # noqa: E402  (certified multivariate engine + shared OLS)

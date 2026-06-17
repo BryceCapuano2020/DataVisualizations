@@ -25,13 +25,13 @@ import unittest
 
 # Make agent/ importable (so `import integrity`) and the repo root importable.
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-_REPO_ROOT = os.path.dirname(_AGENT_DIR)
-for p in (_AGENT_DIR, _REPO_ROOT):
+_CORE_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(_CORE_DIR)
+for p in (_CORE_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import integrity  # noqa: E402
+from core import integrity  # noqa: E402
 
 EXAMPLES_DIR = os.path.join(_REPO_ROOT, "schema", "examples")
 EXAMPLE_FILES = [
@@ -376,7 +376,7 @@ class TestRowProvenance(unittest.TestCase):
 
 class TestExamplesPassGate(unittest.TestCase):
     def test_each_example_exits_zero(self):
-        submit = os.path.join(_AGENT_DIR, "submit.py")
+        submit = os.path.join(_REPO_ROOT, "agent", "submit.py")
         for name in EXAMPLE_FILES:
             path = os.path.join(EXAMPLES_DIR, name)
             with self.subTest(example=name):

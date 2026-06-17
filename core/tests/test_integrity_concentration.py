@@ -16,13 +16,13 @@ import sys
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-_REPO_ROOT = os.path.dirname(_AGENT_DIR)
-for p in (_AGENT_DIR, _REPO_ROOT):
+_CORE_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(_CORE_DIR)
+for p in (_CORE_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import integrity  # noqa: E402
+from core import integrity  # noqa: E402
 from catalog.derive import gini_from_rows, topk_share_from_rows  # noqa: E402
 
 

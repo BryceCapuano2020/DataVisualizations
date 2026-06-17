@@ -20,16 +20,16 @@ import sys
 import pytest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-_REPO_ROOT = os.path.dirname(_AGENT_DIR)
-for p in (_AGENT_DIR, _REPO_ROOT):
+_CORE_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(_CORE_DIR)
+for p in (_CORE_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import build_bundle  # noqa: E402
-from build_bundle import BundleBuilder  # noqa: E402
-import integrity  # noqa: E402
-import render_lint  # noqa: E402
+from core import bundle_builder as build_bundle  # noqa: E402
+from core.bundle_builder import BundleBuilder  # noqa: E402
+from core import integrity  # noqa: E402
+from core import render_lint  # noqa: E402
 from catalog.derive import within_regress  # noqa: E402
 
 _OUTCOME = "happiness"

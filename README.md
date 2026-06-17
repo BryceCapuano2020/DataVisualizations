@@ -147,10 +147,10 @@ fails. Three more gates run before a draft lands:
 
 | Script | Role |
 |---|---|
-| `build_bundle.py` | Programmatic bundle builder — computes every stat from shipped rows |
-| `integrity.py` | Recompute-every-stat-from-raw-rows certification (called by `submit.py`) |
+| `core/bundle_builder.py` | Programmatic bundle builder — computes every stat from shipped rows |
+| `core/integrity.py` | Recompute-every-stat-from-raw-rows certification (called by `submit.py`) |
 | `submit.py` | Validate (schema + integrity) then POST; `--dry-run` validates only |
-| `render_lint.py` | Static chart-legibility lint (label crowding, >8 series, out-of-range annotations) — mirrors `enhanceSpec.ts` |
+| `core/render_lint.py` | Static chart-legibility lint (label crowding, >8 series, out-of-range annotations) — mirrors `enhanceSpec.ts` |
 | `critique.py` | Deterministic "hostile editor": overclaim-on-weak-r, textbook patterns, circularity, and the **no-causation guardrail** |
 | `news.py` | Harvests live headlines (RSS/Atom) so the agent observes before it hypothesizes |
 | `taste.py` / `record_feedback.py` | Owner taste memory (`TASTE.md`) — reviewer decisions feed back into the next run |
@@ -250,7 +250,7 @@ Local dry runs (no server needed):
 
 ```bash
 python3 agent/submit.py --dry-run schema/examples/example-story.json   # schema + integrity
-python3 agent/render_lint.py --strict schema/examples/example-story-annotated.json
+python3 core/render_lint.py --strict schema/examples/example-story-annotated.json
 python3 agent/critique.py    --strict schema/examples/example-story-annotated.json
 python3 agent/taste.py                                                  # owner taste memory
 python3 agent/news.py                                                   # live headline harvest
@@ -287,7 +287,8 @@ internal/api/        HTTP handlers, auth, CORS
 internal/store/      SQLite store
 internal/validate/   Schema + cross-field validation (embedded schema)
 frontend/            React SPA (components, pages, API client, render pipeline)
-agent/               Journalist pipeline (PROMPT.md, build/submit, integrity/lint/critique, taste)
+core/                Genre-neutral rails (bundle_builder, integrity, claim_lint, render_lint, dedupe, bundle_size)
+agent/               Journalist pipeline (PROMPT.md, submit/critique, editorial/news/taste)
 catalog/             Pre-vetted joinable datasets + shared deterministic math cores
 scripts/             seed.sh (smoke test), verify-ui.mjs (browser verification), one-off probes
 docs/DESIGN.md       Original design doc

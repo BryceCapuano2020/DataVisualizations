@@ -12,11 +12,11 @@ import sys
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-if _AGENT_DIR not in sys.path:
-    sys.path.insert(0, _AGENT_DIR)
+_CORE_DIR = os.path.dirname(_HERE)
+if _CORE_DIR not in sys.path:
+    sys.path.insert(0, _CORE_DIR)
 
-import check_dedupe  # noqa: E402
+from core import dedupe as check_dedupe  # noqa: E402
 
 
 class TestFormatReport(unittest.TestCase):

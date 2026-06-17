@@ -20,7 +20,7 @@ _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__f
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
-from agent.build_bundle import BundleBuilder
+from core.bundle_builder import BundleBuilder
 from catalog.classify import load_classifications, group_of
 
 OUTCOME = "obesity-adults"

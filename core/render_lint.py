@@ -26,7 +26,7 @@ pure coaching and are NEVER promoted.
 
 CLI (mirrors submit.py / critique.py):
 
-    python3 agent/render_lint.py [--strict] [--json] <bundle.json>
+    python3 core/render_lint.py [--strict] [--json] <bundle.json>
 
 Exit codes:
     0  No fatal findings (clean, or only warnings/advisories without --strict).

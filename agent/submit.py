@@ -34,18 +34,25 @@ try:
 except ImportError:
     _HAS_JSONSCHEMA = False
 
-# Statistical-integrity gate (stdlib-only, sibling module). Numeric-integrity layer:
-# recompute/badge-match, provenance, n-consistency, transforms (now genre-neutral).
-import integrity
+# Make the repo root importable so `from core import ...` / `from agent import ...` resolve when
+# this entrypoint is run as `python3 agent/submit.py` (which puts agent/, not the repo root, on
+# sys.path).
+_REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
-# Journalism-editorial gate (stdlib-only, sibling module). Genre-specific guardrails:
+# Statistical-integrity gate (stdlib-only). Numeric-integrity layer (genre-neutral, now under
+# core/): recompute/badge-match, provenance, n-consistency, transforms.
+from core import integrity
+
+# Journalism-editorial gate (stdlib-only, still under agent/). Genre-specific guardrails:
 # the causation-language ban, hypothesis-before-correlation, and the robustness nudge.
 # The journalist's total gate is the UNION of integrity (numeric) + editorial_journalist
 # (genre) — composed in run_integrity_report below so no finding is dropped.
-import editorial_journalist
+from agent import editorial_journalist
 
-# Shared POST-size guard (single source of truth; leaf module, so no import cycle).
-import bundle_size
+# Shared POST-size guard (single source of truth; genre-neutral, now under core/).
+from core import bundle_size
 
 
 # ---------------------------------------------------------------------------

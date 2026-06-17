@@ -48,12 +48,15 @@ import os
 import re
 import sys
 
-# Claim-integrity layer (genre-neutral prose-vs-statistic lints). Imported flat at the same
-# namespace level as `import critique` — agent/ is on sys.path whenever critique itself is
-# importable, so this resolves the same way.
-import claim_lint
-
+# Make the repo root importable so `from core import ...` resolves when this script is run as
+# `python3 agent/critique.py` (which puts agent/, not the repo root, on sys.path).
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+# Claim-integrity layer (genre-neutral prose-vs-statistic lints), now a sibling under core/.
+from core import claim_lint
+
 _SCORING_MD = os.path.join(_REPO_ROOT, "agent", "scoring.md")
 
 # ---------------------------------------------------------------------------

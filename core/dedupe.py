@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""check_dedupe.py — Fetch published story slugs (and their findings) from the DataViz API.
+"""dedupe.py — Fetch published story slugs (and their findings) from the DataViz API.
 
 The pipeline agent runs this at the start of every run (Stage 1 — Dedupe) to know which
 topics have already been published, so it avoids repeating them. It reports not just each
@@ -12,7 +12,7 @@ That enrichment degrades gracefully: a story whose bundle can't be fetched/parse
 no finding — dedupe never hard-fails on the enrichment.
 
 Usage:
-    python3 agent/check_dedupe.py
+    python3 core/dedupe.py
 
 Environment variables:
     API_BASE   Base URL of the API server  (default: http://localhost:8080)

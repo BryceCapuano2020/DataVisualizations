@@ -22,7 +22,7 @@ for p in (_AGENT_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import integrity  # noqa: E402
+from core import integrity  # noqa: E402
 import editorial_journalist  # noqa: E402
 
 

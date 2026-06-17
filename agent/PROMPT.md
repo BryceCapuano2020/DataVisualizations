@@ -215,7 +215,7 @@ news right now — not by recalling a topic and then searching to back it up (Pr
 ```
 python3 agent/taste.py           # this owner's accumulated taste lessons — read FIRST
 python3 agent/news.py            # or --json for a machine-readable list
-python3 agent/check_dedupe.py
+python3 core/dedupe.py
 ```
 
 **Read the owner's taste memory first (`agent/taste.py`).** `agent/TASTE.md` is the
@@ -240,7 +240,7 @@ report", "an election result", "a drug-approval story", "a food-price spike"). T
 anti-confirmation mechanism: you extract candidates *from what is there* instead of guessing
 an angle and googling to confirm it.
 
-Then run `check_dedupe.py`; keep the existing slugs in mind so you don't repeat a topic.
+Then run `core/dedupe.py`; keep the existing slugs in mind so you don't repeat a topic.
 
 > **Anti-confirmation rule (binding).** Every discovery search/fetch must aim to *find what
 > is there*, never to *validate a pre-chosen angle*. Do NOT issue queries shaped like "news
@@ -530,14 +530,14 @@ integrity gate recomputes identical numbers.
 
 Construct the Story bundle conforming to `schema/story.schema.json`.
 
-**Prefer `agent/build_bundle.py` (`BundleBuilder`) over hand-writing the JSON** — hand-typing
+**Prefer `core/bundle_builder.py` (`BundleBuilder`) over hand-writing the JSON** — hand-typing
 is where the Stage-6 validators keep failing (a rounded value trips row-provenance; a typed
 `stats` field drifts from the shipped rows). `add_catalog_dataset(id, year=)` and
 `add_derived_join(...)` pull rows VERBATIM, and `add_scatter(..., stats_from=(a,b))` computes
 the stats and auto-fills provenance (n, pearson_r, value_columns, source_dataset_id) from those
 exact rows — so it passes `submit --dry-run --strict` + integrity + `render_lint --strict` on
 the first try. Read the module docstring for the API
-(`python3 -c "import agent.build_bundle; print(agent.build_bundle.__doc__)"`); `add_visual(...)`
+(`python3 -c "import core.bundle_builder; print(core.bundle_builder.__doc__)"`); `add_visual(...)`
 is the escape hatch for any mark without a helper.
 
 **Stay under the 2 MiB POST cap.** The API rejects a request body over 2 MiB (HTTP 413), and
@@ -854,7 +854,7 @@ Running with `--strict` here is recommended — it holds you to the full bar.
 **Then lint render legibility (catch chart clutter before it renders):**
 
 ```
-python3 agent/render_lint.py --strict bundle.json
+python3 core/render_lint.py --strict bundle.json
 ```
 
 `submit.py` proves the spec is structurally valid; it does NOT prove the chart will draw
@@ -1012,7 +1012,7 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 - [ ] No `narrative_md`, no prose paragraphs, no article blurbs.
 - [ ] `status` is `"draft"`, `published_at` is `null`, `slug` is new.
 - [ ] `python3 agent/submit.py --dry-run --strict bundle.json` exited 0.
-- [ ] `python3 agent/render_lint.py --strict bundle.json` exited 0 (no point-label crowding,
+- [ ] `python3 core/render_lint.py --strict bundle.json` exited 0 (no point-label crowding,
       no >8-series legend, no out-of-range annotation).
 - [ ] `ANTHROPIC_API_KEY` is NOT set in the environment.
 

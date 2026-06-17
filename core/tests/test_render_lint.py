@@ -30,13 +30,13 @@ import tempfile
 import unittest
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
-_AGENT_DIR = os.path.dirname(_HERE)
-_REPO_ROOT = os.path.dirname(_AGENT_DIR)
-for p in (_AGENT_DIR, _REPO_ROOT):
+_CORE_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(_CORE_DIR)
+for p in (_CORE_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import render_lint  # noqa: E402
+from core import render_lint  # noqa: E402
 
 EXAMPLES_DIR = os.path.join(_REPO_ROOT, "schema", "examples")
 EXAMPLE_FILES = [
@@ -518,7 +518,7 @@ class TestExamplesNoFalseAlarm(unittest.TestCase):
         for fn in EXAMPLE_FILES:
             path = os.path.join(EXAMPLES_DIR, fn)
             proc = subprocess.run(
-                [sys.executable, os.path.join(_AGENT_DIR, "render_lint.py"),
+                [sys.executable, os.path.join(_CORE_DIR, "render_lint.py"),
                  "--strict", path],
                 capture_output=True, text=True,
             )
@@ -538,7 +538,7 @@ class TestCLI(unittest.TestCase):
             path = tf.name
         try:
             return subprocess.run(
-                [sys.executable, os.path.join(_AGENT_DIR, "render_lint.py"), *flags, path],
+                [sys.executable, os.path.join(_CORE_DIR, "render_lint.py"), *flags, path],
                 capture_output=True, text=True,
             )
         finally:
