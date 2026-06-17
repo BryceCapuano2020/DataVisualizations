@@ -3,6 +3,7 @@ import {
   JournalistStoryRenderer,
   type JournalistStoryRendererProps,
 } from './JournalistStoryRenderer';
+import { ConsultingRenderer } from './ConsultingRenderer';
 
 /**
  * Props every story-body renderer accepts. The journalist renderer's props are
@@ -21,6 +22,7 @@ export const DEFAULT_AGENT_TYPE = 'journalist';
  */
 const registry: Record<string, StoryRenderer> = {
   journalist: JournalistStoryRenderer,
+  consulting: ConsultingRenderer,
 };
 
 /**

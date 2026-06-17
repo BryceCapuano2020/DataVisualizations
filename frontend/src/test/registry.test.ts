@@ -8,6 +8,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { getRenderer } from '../renderers/registry';
 import { JournalistStoryRenderer } from '../renderers/JournalistStoryRenderer';
+import { ConsultingRenderer } from '../renderers/ConsultingRenderer';
 
 describe('getRenderer', () => {
   afterEach(() => {
@@ -20,6 +21,10 @@ describe('getRenderer', () => {
 
   it("returns the journalist renderer for agent_type 'journalist'", () => {
     expect(getRenderer('journalist')).toBe(JournalistStoryRenderer);
+  });
+
+  it("returns the consulting renderer for agent_type 'consulting'", () => {
+    expect(getRenderer('consulting')).toBe(ConsultingRenderer);
   });
 
   it('falls back to the journalist renderer for an unknown genre and warns', () => {

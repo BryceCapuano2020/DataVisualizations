@@ -504,6 +504,7 @@ func TestBaselineExamplesStillValidate(t *testing.T) {
 		"../../schema/examples/example-story.json",
 		"../../schema/examples/comparison-story.json",
 		"../../schema/examples/map-comparison-story.json",
+		"../../schema/examples/consulting-story.json",
 	} {
 		data, err := os.ReadFile(p)
 		if err != nil {
@@ -760,7 +761,7 @@ func TestAbsentAgentTypeNoBranchFires(t *testing.T) {
 // "consultant") is rejected by the closed agent_type enum, NOT by the allOf
 // scaffold — the if/then blocks never reject unknown genres, the enum does.
 func TestUnknownAgentTypeRejectedByEnum(t *testing.T) {
-	for _, genre := range []string{"consultant", "consulting", "data-engineer"} {
+	for _, genre := range []string{"consultant", "data-engineer"} {
 		m := baseStory()
 		m["agent_type"] = genre
 		if err := mustValidate(t, m); err == nil {
