@@ -415,6 +415,25 @@ the surviving candidates by composite order rather than forcing a gate-failed on
 
 ### Stage 4 — Fetch / assemble the real data
 
+**Open your report workspace first — never work out of /tmp.** Pick your `slug` now
+(lowercase, hyphen-separated, URL-safe — the same one the bundle will carry in Stage 5)
+and create `reports/<slug>/` via the genre-neutral helper, then keep every byte you
+gather inside it. This is how gathered data and the scripts behind it survive the run
+instead of vanishing from /tmp:
+```python
+from core.report_workspace import ReportWorkspace
+ws = ReportWorkspace.create(slug="your-slug", title="Working title")  # idempotent
+```
+- **Raw inputs → `reports/<slug>/raw/`.** Every file you fetch or are given goes in
+  verbatim, recorded with its provenance and a content hash:
+  `ws.register_raw("/path/to/download.csv", source="<exact URL or origin>")`.
+- **Your scripts → `reports/<slug>/scripts/`.** Each fetch/derive/build script you write
+  gets recorded with a one-line purpose: `ws.register_script("fetch_dhs.py", purpose="…")`.
+- The manifest (`reports/<slug>/manifest.json`) is the auditable index; the helper keeps it
+  current. The certified bundle is copied in and the manifest finalized automatically on a
+  successful submit (Stage 5) — you do not hand-write the manifest. If your slug changes,
+  `ws.rename("new-slug")` moves the folder and keeps the manifest consistent.
+
 **Catalog path (preferred):** run `catalog/fetch.py` for the entries you need, then
 `catalog/join.py <id_a> <id_b>` for the relationship. Copy the joined rows and the printed
 `stats` (r, n, drop-extreme, log) — you will put these in the `stats` badge and the caption.
@@ -513,8 +532,9 @@ integrity gate recomputes identical numbers.
 - **Pull the raw bytes and parse them yourself — never transcribe values from a summary.**
   A page-summarising fetch (e.g. WebFetch) runs data through a small model and returns prose
   plus example rows; the values it omits are not real data. Download the actual file
-  (`curl`/`wget` to a temp path, or fetch in code) and parse the bytes (CSV/JSON). If you
-  can only see a summary, you have not fetched it.
+  (`curl`/`wget` into `reports/<slug>/raw/`, or fetch in code) and parse the bytes
+  (CSV/JSON), then `ws.register_raw(...)` it. If you can only see a summary, you have not
+  fetched it.
 - Use the direct data URL, not the HTML page. **Our World in Data** grapher CSV:
   `https://ourworldindata.org/grapher/<slug>.csv?v=1&csvType=full&useColumnShortNames=false`.
   World Bank, FRED, Eurostat expose CSV/JSON endpoints — use those.
@@ -552,7 +572,8 @@ and `submit.py` (including `--dry-run`) now fail early with a clear message nami
 largest datasets and the single-year fix — no more mystery 413.
 
 **Core fields**
-- `slug`: lowercase, hyphen-separated, URL-safe, new.
+- `slug`: lowercase, hyphen-separated, URL-safe, new — the same slug you opened your
+  `reports/<slug>/` workspace under in Stage 4 (if it drifted, `ws.rename(...)` first).
 - `title`: evocative but precise; the surprise can live here.
 - `dek`: one factual sentence summarising what the data shows.
 - `finding`: **the one-sentence surprising-but-true claim the story proves** (factual, no
