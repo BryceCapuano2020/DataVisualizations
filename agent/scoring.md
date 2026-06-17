@@ -91,6 +91,19 @@ displayed?
 | 2 | A genuine cross-source join or a normalization flip that re-ranks a famous leaderboard. |
 | 3 | Derived insight that *controls for or exposes a confounder* — e.g. the relationship survives after partialling out the obvious driver, the per-capita/per-dollar cut reverses the raw one, **or a structure-first insight on a multivariate system: a typology (the population falls into N distinct profiles), the defiers of a certified joint model (residuals-as-subject), or a joint model honestly reported on collinear data.** |
 
+**Size/exposure confound for count/total outcomes (required before a relationship OR a null
+scores).** The confounder to control is usually wealth, but for a COUNT / TOTAL / EXTENT outcome
+(acres burned, deaths, cases, total emissions) it is SIZE / EXPOSURE — land area, population, the
+denominator, time at risk: bigger units have more of everything. A raw count-vs-driver correlation
+is a likely size artifact, and so is a raw "no relationship" **null** ("population doesn't predict
+acres") — the null can be size hiding the signal, or the signal can be size masquerading as a
+relationship. Neither scores as a derived finding until you hold size constant (residualize on /
+normalize by the size variable and read the partial r; on fresh rows `add_regression_from_dataset`
+with the size column as a covariate). A null shipped WITHOUT that control is the textbook trap, not
+a finding; a relationship that survives the size control, or a null that survives it, is the level-3
+synthesis move. "Populous/large units have large total X" (the tautology row above) is the
+uncontrolled version of exactly this.
+
 **Collinearity-honesty failure (caps Synthesis below the top band — and on collinear data is
 actively misleading).** When the candidate predictors are collinear (the multivariate model
 reports high VIF — `multi_regress`/`screen.py` flag VIF>5 moderate, >10 severe), crowning ONE

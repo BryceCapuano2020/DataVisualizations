@@ -114,3 +114,14 @@ decision: note
 reason: An 11/12-composite, novel, structure-first evergreen finding was forced to fake a news peg to satisfy the timeliness mandate. Timeliness should strengthen a pick, not gate it.
 lesson: Timeliness is a weighted BONUS, not a gate. A live news peg strengthens a pick but its absence never disqualifies a strong finding; what kills an evergreen story is low NOVELTY (a textbook/ecological-fallacy chestnut — the Novelty gate's job), not the lack of a peg. NEVER bolt a thin or fake timeliness peg onto an otherwise-strong, novel, deep finding — especially a structure-first one (defiers/typology, Synthesis 3): a pick that clears the evergreen floor (composite >= 9, Novelty >= 2, Synthesis >= 2) on structural depth is fully publishable with no headline. Keep starting every run from the Stage-1 news harvest for OBSERVATION / anti-confirmation (that is still binding) — only the SCORING weight of timeliness changes. Supersedes seed-001-news-cycle-relevance's 'timeliness is mandatory' framing; the real intent of that reject (kill evergreen TEXTBOOK patterns) is preserved by the Novelty gate.
 ```
+
+### LESSON 2026-06-16-note-002
+
+```taste
+date: 2026-06-16
+slug: -
+topic: control for the obvious size/exposure confound before shipping a null OR a relationship
+decision: note
+reason: A count/total outcome (e.g. acres burned) correlated with — or shown as NOT correlated with — a driver is a size artifact until size is held constant; the "does the null survive?" check must be the default, not an afterthought.
+lesson: Before you ship a relationship OR a null whose outcome is a COUNT / TOTAL / EXTENT (acres, deaths, cases, total emissions), control for the obvious SIZE / EXPOSURE confound — land area, population, the denominator, time at risk. Bigger units have more of everything, so a raw count-vs-driver correlation AND a raw "no relationship" null are both size artifacts until you hold size constant. Run the control by DEFAULT: residualize/normalize on the size variable and read the partial r — on catalog ids `catalog/derive.py residualize`, on fresh/in-bundle rows `add_regression_from_dataset(ds, outcome=Y, predictors=[size, predictor])` (read the predictor's certified partial_r; ≈0 ⇒ it was size, the null survives; still substantial ⇒ a genuine finding). A null shipped WITHOUT this control is the textbook trap, not a finding. The certified analytical helpers now run on fresh-fetched / hand-built rows too (add_fresh_dataset + the add_*_from_dataset twins), so there is no excuse to skip the control just because the data isn't a catalog id. When the real story is how UNEVENLY a quantity is spread (a few units carry most of the total), ship the certified add_concentration badge (Gini + top-k share, recomputed from rows) rather than an uncertified caption number.
+```

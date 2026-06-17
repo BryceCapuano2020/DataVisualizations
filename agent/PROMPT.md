@@ -642,8 +642,12 @@ above), or hand-built the rows — ship it with:
   **recompute-clean by construction** — never hand-type a number. (`predictors` is a list of
   column names OR `(name, "raw"|"log")` tuples; a bare name gets the same right-skew auto-log
   treatment as the catalog path.)
-- **Controlling for a confounder on fresh data (e.g. the California wildfire land-area case).**
-  To test whether an apparent signal/null SURVIVES holding a covariate constant, either:
+- **Controlling for a confounder on fresh data — do this by DEFAULT for a count/total/extent
+  outcome, and before shipping ANY null.** Bigger units have more of everything, so a
+  count-vs-driver relationship OR a bare "no relationship" null is a SIZE / EXPOSURE artifact
+  (land area, population, a denominator, time at risk) until you hold size constant — this is the
+  fresh-data twin of doctrine step 5. To test whether an apparent signal/null SURVIVES holding a
+  covariate constant, either:
   - `add_regression_from_dataset(ds, outcome=Y, predictors=[covariate, predictor])` and read
     `predictor`'s certified `partial_r` off the badge: ≈0 ⇒ the apparent signal WAS the
     covariate (the null survives); still substantial ⇒ the signal survives the control. (E.g.
@@ -658,6 +662,18 @@ above), or hand-built the rows — ship it with:
   This is **STRICTLY DESCRIPTIVE** — an association under adjustment, never a cause. Do not
   narrate it as mediation / a pathway / "operates through" (the gate's mediation lint bans that
   on a decomposition).
+
+**Concentration / inequality device (`BundleBuilder.add_concentration`).** When the story is how
+UNEVENLY a quantity is distributed — a few units carry most of the total (a handful of fires are
+most of the acreage; a few counties most of the cases) — ship a certified concentration badge:
+`add_concentration(dataset_id, value, top_k=N)` reads one non-negative numeric column of an
+in-bundle dataset (catalog OR fresh) and attaches a `relationship:"concentration"` badge with the
+Gini coefficient and the top-`N` share, plus a ranked bar. The integrity gate recomputes the Gini
+and the top-k share from the shipped column (`catalog.derive.gini_from_rows` /
+`topk_share_from_rows`) and FAILS on a mismatch — recompute-clean by construction, never
+hand-typed. Descriptive only: it reports how uneven a distribution is, never why. This is the
+honest home for a "Gini = …" / "the top 20 = …% of the total" number that you'd otherwise be
+tempted to drop into a caption uncertified.
 
 **The narrative arc.** The reader scrolls title → dek → finding/expectation → each visual in
 order. A reliable shape — **at least 5 beats** (expand a function into two beats rather than
@@ -785,12 +801,20 @@ values are looked up onto it. Include a **join-key column that matches the geome
    badge matches the integrity recompute. On the `stats` badge set `source_dataset_id` to the
    derived join's id and `value_columns` to the two correlated columns so the integrity gate
    can recompute and verify it.
-5. **If a confounder (usually wealth) could explain the link, control for it with
-   `catalog/derive.py residualize <outcome> <predictor> <control>`** and make whether the link
-   *survives or collapses* the relate beat's finding — ship the residualized derived dataset
-   (`--json`) and report `headline_partial_r` (the honest log-control number) alongside
-   `raw r`, heeding the pooled-panel warning. That confounder-controlled cut is the single
-   highest-value synthesis move and what lifts a pair off `scoring.md`'s textbook-trap floor.
+5. **Control for the OBVIOUS confound before you ship the link — or the null.** The usual
+   suspect cross-country is wealth, but for a COUNT / TOTAL / EXTENT outcome (acres burned,
+   deaths, cases, total emissions) the obvious confound is SIZE / EXPOSURE: bigger units — more
+   land area, more people, a larger denominator, more time at risk — have more of everything, so
+   a raw count-vs-driver correlation **AND** a raw "no relationship" null are size artifacts until
+   you hold size constant. Control with `catalog/derive.py residualize <outcome> <predictor>
+   <control>` (catalog ids) or, on fresh / in-bundle rows, `add_regression_from_dataset(ds,
+   outcome=Y, predictors=[size, predictor])` and read the predictor's certified `partial_r`
+   (≈0 ⇒ it was the size confound — the null survives; still substantial ⇒ a genuine finding).
+   Make whether the link *survives or collapses* — or whether the null *survives* the size
+   control — the relate beat's finding; ship the residualized/regressed derived dataset and report
+   `headline_partial_r` / the badge `partial_r` alongside the raw number, heeding the pooled-panel
+   warning. That confounder-controlled cut is the single highest-value synthesis move and what
+   lifts a pair off `scoring.md`'s textbook-trap floor — and shipping a null WITHOUT it is the trap.
 
 **Articles** (2–3): real, publicly-accessible URLs that motivate or corroborate the
 question. Include `title`, `url`, `publisher`, `published_at` (RFC3339). No blurbs.
