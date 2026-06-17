@@ -922,3 +922,100 @@ describe('enhanceSpec — normalize axis tick density', () => {
 });
 
 type AnyRec = Record<string, unknown>;
+
+// ── Line end-label halo: two text layers, halo behind foreground ───────────
+
+describe('enhanceSpec — line end-label halo', () => {
+  const multiLineSpec = {
+    mark: { type: 'line' },
+    encoding: {
+      x: { field: 'year', type: 'quantitative' },
+      y: { field: 'value', type: 'quantitative' },
+      color: { field: 'region', type: 'nominal' },
+    },
+  };
+
+  const rows = [
+    { year: 2020, region: 'Asia', value: 16000 },
+    { year: 2020, region: 'Europe', value: 16200 },
+    { year: 2021, region: 'Asia', value: 17000 },
+    { year: 2021, region: 'Europe', value: 16800 },
+  ];
+
+  it('produces TWO end-label text layers — halo then foreground', () => {
+    const enhanced = enhanceSpec(multiLineSpec as VegaLiteSpec, rows) as AnyRec;
+    const layers = enhanced.layer as AnyRec[];
+    expect(Array.isArray(layers)).toBe(true);
+
+    // Collect all text layers whose encoding.text.field === 'region'
+    const endLabelLayers = layers.filter(l => {
+      const mark = l.mark as AnyRec | undefined;
+      if (!mark || mark.type !== 'text') return false;
+      const enc = l.encoding as AnyRec | undefined;
+      const text = enc?.text as AnyRec | undefined;
+      return text?.field === 'region';
+    });
+
+    expect(endLabelLayers).toHaveLength(2);
+  });
+
+  it('halo layer appears BEFORE the foreground layer in the layer array', () => {
+    const enhanced = enhanceSpec(multiLineSpec as VegaLiteSpec, rows) as AnyRec;
+    const layers = enhanced.layer as AnyRec[];
+
+    const endLabelIndices = layers
+      .map((l, i) => {
+        const mark = l.mark as AnyRec | undefined;
+        const enc = l.encoding as AnyRec | undefined;
+        const text = enc?.text as AnyRec | undefined;
+        return mark?.type === 'text' && text?.field === 'region' ? i : -1;
+      })
+      .filter(i => i >= 0);
+
+    expect(endLabelIndices).toHaveLength(2);
+    expect(endLabelIndices[0]).toBeLessThan(endLabelIndices[1]);
+
+    // The first (halo) layer must have a stroke set to the background color.
+    const haloMark = layers[endLabelIndices[0]].mark as AnyRec;
+    expect(typeof haloMark.stroke).toBe('string');
+    // stroke must look like a CSS color (non-empty string, starts with # or is a named color)
+    expect((haloMark.stroke as string).length).toBeGreaterThan(0);
+    // strokeWidth must be set to give the halo its thickness
+    expect(typeof haloMark.strokeWidth).toBe('number');
+    expect(haloMark.strokeWidth as number).toBeGreaterThan(0);
+  });
+
+  it('foreground layer (second text layer) has no stroke override', () => {
+    const enhanced = enhanceSpec(multiLineSpec as VegaLiteSpec, rows) as AnyRec;
+    const layers = enhanced.layer as AnyRec[];
+
+    const endLabelLayers = layers.filter(l => {
+      const mark = l.mark as AnyRec | undefined;
+      const enc = l.encoding as AnyRec | undefined;
+      const text = enc?.text as AnyRec | undefined;
+      return mark?.type === 'text' && text?.field === 'region';
+    });
+
+    const fgMark = endLabelLayers[1].mark as AnyRec;
+    // The foreground label should NOT carry a stroke (so the series color shows through)
+    expect(fgMark.stroke).toBeUndefined();
+  });
+
+  it('both end-label layers share the same transform (joinaggregate __maxX filter)', () => {
+    const enhanced = enhanceSpec(multiLineSpec as VegaLiteSpec, rows) as AnyRec;
+    const layers = enhanced.layer as AnyRec[];
+
+    const endLabelLayers = layers.filter(l => {
+      const mark = l.mark as AnyRec | undefined;
+      const enc = l.encoding as AnyRec | undefined;
+      const text = enc?.text as AnyRec | undefined;
+      return mark?.type === 'text' && text?.field === 'region';
+    });
+
+    const t0 = JSON.stringify(endLabelLayers[0].transform);
+    const t1 = JSON.stringify(endLabelLayers[1].transform);
+    expect(t0).toContain('joinaggregate');
+    expect(t0).toContain('__maxX');
+    expect(t0).toBe(t1);
+  });
+});

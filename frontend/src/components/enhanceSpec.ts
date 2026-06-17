@@ -476,15 +476,24 @@ function enhanceBump(spec: AnyRec): AnyRec {
   ];
 
   // Label each series at its final x (so the lines are identifiable without a
-  // legend). joinaggregate max → robust to row order.
+  // legend). joinaggregate max → robust to row order. Two layers: halo (bottom)
+  // + foreground text (top) so overlapping labels remain legible.
   if (labelField && xField) {
+    const endLabelTransform = [
+      { joinaggregate: [{ op: 'max', field: xField, as: '__maxX' }], groupby: [labelField] },
+      { filter: `datum[${JSON.stringify(xField)}] === datum.__maxX` },
+    ];
+    const endLabelEncoding = { ...baseEnc, text: { field: labelField } };
+    const bg = cssBackground();
     layers.push({
-      transform: [
-        { joinaggregate: [{ op: 'max', field: xField, as: '__maxX' }], groupby: [labelField] },
-        { filter: `datum[${JSON.stringify(xField)}] === datum.__maxX` },
-      ],
+      transform: endLabelTransform,
+      mark: { type: 'text', align: 'left', baseline: 'middle', dx: 8, font, fontSize: 10.5, fontWeight: 600, fill: bg, stroke: bg, strokeWidth: 3 },
+      encoding: endLabelEncoding,
+    });
+    layers.push({
+      transform: endLabelTransform,
       mark: { type: 'text', align: 'left', baseline: 'middle', dx: 8, font, fontSize: 10.5, fontWeight: 600 },
-      encoding: { ...baseEnc, text: { field: labelField } },
+      encoding: endLabelEncoding,
     });
   }
 
@@ -594,12 +603,32 @@ function enhanceSlopeChart(spec: AnyRec): AnyRec {
   ];
 
   // End labels at the rightmost period, identifying each category line.
+  // Two layers: halo (bottom) + foreground text (top) for legibility under overlap.
   if (labelField) {
+    const endLabelTransform = [
+      { window: [{ op: 'last_value', field: enc.x?.field, as: '_lastX' }], frame: [null, null], groupby: [labelField] },
+      { filter: 'datum._lastX === datum["' + enc.x?.field + '"]' },
+    ];
+    const endLabelEncoding = { ...baseEnc, text: { field: labelField } };
+    const bg = cssBackground();
     layers.push({
-      transform: [
-        { window: [{ op: 'last_value', field: enc.x?.field, as: '_lastX' }], frame: [null, null], groupby: [labelField] },
-        { filter: 'datum._lastX === datum["' + enc.x?.field + '"]' },
-      ],
+      transform: endLabelTransform,
+      mark: {
+        type: 'text',
+        align: 'left',
+        baseline: 'middle',
+        dx: 8,
+        font: '"Libre Franklin", system-ui, sans-serif',
+        fontSize: 10.5,
+        fontWeight: 600,
+        fill: bg,
+        stroke: bg,
+        strokeWidth: 3,
+      },
+      encoding: endLabelEncoding,
+    });
+    layers.push({
+      transform: endLabelTransform,
       mark: {
         type: 'text',
         align: 'left',
@@ -609,7 +638,7 @@ function enhanceSlopeChart(spec: AnyRec): AnyRec {
         fontSize: 10.5,
         fontWeight: 600,
       },
-      encoding: { ...baseEnc, text: { field: labelField } },
+      encoding: endLabelEncoding,
     });
   }
 
@@ -754,12 +783,35 @@ function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   // Label each series at its final x so the lines are identifiable IN PLACE (a phone-friendly
   // read) rather than via a color legend. joinaggregate max → robust to row order; mirrors the
   // bump/slope end-of-line labelers. The label inherits the series color via baseEnc.
+  // Two layers: a background-colored halo (bottom) + the colored foreground text (top) so
+  // overlapping end labels remain legible when two series end at nearly the same y value.
   if (hasEndLabels) {
+    const endLabelTransform = [
+      { joinaggregate: [{ op: 'max', field: xField, as: '__maxX' }], groupby: [seriesField] },
+      { filter: `datum[${JSON.stringify(xField)}] === datum.__maxX` },
+    ];
+    const endLabelEncoding = { ...baseEnc, text: { field: seriesField } };
+    const bg = cssBackground();
+    // Halo layer (rendered FIRST so it sits behind the foreground text).
     layers.push({
-      transform: [
-        { joinaggregate: [{ op: 'max', field: xField, as: '__maxX' }], groupby: [seriesField] },
-        { filter: `datum[${JSON.stringify(xField)}] === datum.__maxX` },
-      ],
+      transform: endLabelTransform,
+      mark: {
+        type: 'text',
+        align: 'left',
+        baseline: 'middle',
+        dx: 8,
+        font: '"Libre Franklin", system-ui, sans-serif',
+        fontSize: 10.5,
+        fontWeight: 600,
+        fill: bg,
+        stroke: bg,
+        strokeWidth: 3,
+      },
+      encoding: endLabelEncoding,
+    });
+    // Foreground label layer on top — colored fill from baseEnc, unchanged.
+    layers.push({
+      transform: endLabelTransform,
       mark: {
         type: 'text',
         align: 'left',
@@ -769,7 +821,7 @@ function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
         fontSize: 10.5,
         fontWeight: 600,
       },
-      encoding: { ...baseEnc, text: { field: seriesField } },
+      encoding: endLabelEncoding,
     });
   }
 
