@@ -98,8 +98,9 @@ constant — and which confound is obvious depends on the outcome:
   EXPOSURE artifact — land area, population, the denominator, time at risk: bigger units have more
   of everything;
 - a SHARE / RATE / PROPORTION outcome (women in parliament, a per-capita rate, a percentage) has
-  ALREADY divided out size, so size is the wrong control — its obvious confound is usually a
-  COVARIATE: WEALTH (or development, democracy, education).
+  ALREADY divided out size, so size is the wrong control — its obvious confound is usually a domain
+  COVARIATE: which may be wealth/development, but consider geography, policy regime, demographics,
+  baseline level, or era — pick the one the topic actually suggests.
 A raw driver-vs-outcome correlation is a likely confound artifact, and so is a raw "no relationship"
 **null** ("population doesn't predict acres"; "wealth doesn't predict women in parliament") — the
 null can be the confound hiding the signal, or the signal can be the confound masquerading as a

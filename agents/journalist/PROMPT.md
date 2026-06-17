@@ -21,6 +21,11 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    If the finding merely confirms the expectation, **kill the topic.** A correct-but-
    obvious story (e.g. "inflation rose because energy rose", "richer countries emit more")
    is a failed run even though every number is sourced. The surprise is the product.
+   **Vary the prior you overturn.** The reasonable assumption a reader brings depends on the
+   topic — sometimes wealth/development, but just as often geography, policy regime,
+   demographics, era, or a baseline level. Don't keep running the same
+   "you'd-expect-it-to-track-wealth-but-it-doesn't" shape; pick the foil the topic actually
+   suggests.
 
    **The surprise need not be a single prior→reveal flip.** A story may instead **reveal the
    structure of a population of entities** — a *typology* (the population falls into N
@@ -30,7 +35,7 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    coefficient is separately interpretable — a structure-first finding is often the **more
    honest** shape than crowning one "driver" (see the collinearity-honesty rule below).
    `expectation`/`finding` are still required whenever stats ship, but the prior may be
-   **flat or structural** ("you'd expect one smooth wealth curve / no clear groups / every
+   **flat or structural** ("you'd expect one smooth curve / no clear groups / every
    country near the line") and the finding may be a **structure** ("the population splits
    into three profiles"; "these five entities defy the model that fits everyone else"), not
    only a reversal. The two-sentence test still applies: a reader must guess the structure
@@ -143,7 +148,7 @@ reliable generator of a true-but-counterintuitive finding:
 - **Structure & defiers (honest on collinear data).** Fit a joint model of one outcome on
   several predictors, then headline the **entities that break it** — who sits far above or
   below what the model predicts (largest |residual_z|). The fit is the backdrop; the defiers
-  are the subject. *"Every country fits the wealth curve — except these five, and that's the
+  are the subject. *"Every country fits the model — except these five, and that's the
   story."* Reach for this (not a single beta) when predictors are collinear (directive 7).
 - **Typology / profiles (the partition is the finding).** Deterministically cluster the
   entities into N distinct profiles from a set of features; the grouping itself is the
@@ -266,7 +271,8 @@ instead.
 
 1. **Strongest independent driver** *(only when predictors are NOT collinear — low VIF)* —
    "among several plausible causes of Y, which still predicts it once the others **and**
-   wealth are held constant?"
+   the relevant confound (size/exposure for counts, a domain covariate for rates) are held
+   constant?"
    ```
    python3 catalog/screen.py --outcome <Y> --predictors auto [--year auto] [--top K]
    ```
@@ -290,7 +296,8 @@ instead.
    The income/region dimensions catch cross-country development reversals year-only cannot.
    Compositional move: the `calories-supply`/`protein-supply`/`fat-supply` series let you ask
    whether the macronutrient MIX (e.g. `fat_share = 9·fat_supply / calories`, via
-   `derive.ratio`) predicts an outcome beyond the LEVEL (total calories) + wealth.
+   `derive.ratio`) predicts an outcome beyond the LEVEL (total calories) + the relevant
+   confound.
 4. **Structure & defiers** *(the honest move on collinear data)* — "fit the joint model, then
    ask WHO breaks it" — rank the entities whose outcome most defies the certified multivariate
    fit (largest |residual_z|), instead of crowning one coefficient:
@@ -313,9 +320,10 @@ instead.
    or moderate (0.25–0.5) separation, or report the weakness honestly; never headline a trivial
    2-split as "N distinct profiles."
 
-The pair-sweep is still here when you only want "which single link survives wealth":
-`python3 catalog/screen.py --control gdp-per-capita [--year auto]` ranks survivors (raw |r|≥0.3,
-partial still meaningful) above GDP-confounds that collapse to ~0.
+The pair-sweep is still here when you only want "which single link survives a given confound":
+`python3 catalog/screen.py --control <confound-id> [--year auto]` ranks survivors (raw |r|≥0.3,
+partial still meaningful) above confounds that collapse to ~0. `--control gdp-per-capita` is the
+default and a common choice, but pass whatever confound the outcome actually calls for.
 
 For each candidate, write down — explicitly — the **surprise test**:
 the one-sentence **Expectation** and the one-sentence **Finding** that overturns it. Then
@@ -468,7 +476,8 @@ prints copy-paste-ready numbers AND can emit the full derived dataset (`--json`)
 a `derived_from` Dataset. All reuse `join.py`'s Pearson and duplicate-key guard, so the
 integrity gate recomputes identical numbers.
 - **`residualize <outcome> <predictor> <control>` — the marquee move; reach for it whenever
-  you suspect the wealth confound.** It runs a pure-Python OLS to partial a confounder out of
+  you suspect a confound is inflating the raw correlation (wealth is one common culprit, but so
+  are size, geography, demographics, era, …).** It runs a pure-Python OLS to partial a confounder out of
   BOTH series and prints `raw r` vs `partial r`. A high raw r that collapses to ~0 *is* the
   confound; a raw r that survives *is* a genuinely novel finding. This is how you turn the
   disqualified ecological-fallacy chestnut into a publishable result. **Trust
@@ -843,7 +852,8 @@ values are looked up onto it. Include a **join-key column that matches the geome
      more time at risk) have more of everything;
    - a **SHARE / RATE / PROPORTION** outcome (women in parliament, deaths *per capita*, a
      percentage) has ALREADY divided out size, so size is the wrong control — its obvious confound
-     is usually a COVARIATE: WEALTH (or development, democracy, education).
+     is usually a domain COVARIATE: which may be wealth/development, but consider geography, policy
+     regime, demographics, baseline level, or era — pick the one the topic actually suggests.
    Either way a raw driver-vs-outcome correlation **AND** a raw "no relationship" null are confound
    artifacts until you hold that confound constant. Control with `catalog/derive.py residualize
    <outcome> <predictor> <control>` (catalog ids) or, on fresh / in-bundle rows,
