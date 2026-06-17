@@ -275,10 +275,10 @@ func TestGetStoryExposesAgentType(t *testing.T) {
 // agent_type field: a concrete value as-is, and the default genre as JSON null
 // (a nil pointer), matching the frontend's `agent_type ?? 'journalist'`.
 func TestListPublishedSerializesAgentType(t *testing.T) {
-	consulting := "consulting"
+	dataEngineer := "data-engineer"
 	fs := newFakeStore()
 	fs.published = []store.StorySummary{
-		{ID: "a", Slug: "with-agent", Title: "T", Dek: "D", Status: "published", AgentType: &consulting},
+		{ID: "a", Slug: "with-agent", Title: "T", Dek: "D", Status: "published", AgentType: &dataEngineer},
 		{ID: "b", Slug: "default-agent", Title: "T", Dek: "D", Status: "published", AgentType: nil},
 	}
 	h := newHandler(fs)
@@ -296,8 +296,8 @@ func TestListPublishedSerializesAgentType(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("expected 2 summaries, got %d", len(got))
 	}
-	if string(got[0]["agent_type"]) != `"consulting"` {
-		t.Errorf("summary[0].agent_type = %s, want \"consulting\"", got[0]["agent_type"])
+	if string(got[0]["agent_type"]) != `"data-engineer"` {
+		t.Errorf("summary[0].agent_type = %s, want \"data-engineer\"", got[0]["agent_type"])
 	}
 	if string(got[1]["agent_type"]) != "null" {
 		t.Errorf("summary[1].agent_type = %s, want null", got[1]["agent_type"])

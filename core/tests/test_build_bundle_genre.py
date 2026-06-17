@@ -65,21 +65,21 @@ def _build_real():
 @unittest.skipUnless(_HAS_DATA, "catalog data not materialised")
 class TestGenreSeam(unittest.TestCase):
     def test_round_trip_emits_both_keys_with_values(self):
-        payload = {"deck": "consulting", "slides": [{"n": 1}]}
+        payload = {"deck": "data-engineer", "slides": [{"n": 1}]}
         b = _build_real()
-        ret_a = b.set_agent_type("consulting")
+        ret_a = b.set_agent_type("data-engineer")
         ret_p = b.set_payload(payload)
         self.assertIs(ret_a, b)        # chainable, like set_finding
         self.assertIs(ret_p, b)
         bundle = b.build()
-        self.assertEqual(bundle["agent_type"], "consulting")
+        self.assertEqual(bundle["agent_type"], "data-engineer")
         self.assertEqual(bundle["payload"], payload)
 
     def test_journalist_path_byte_identical_keys_absent(self):
         """A bundle built WITHOUT the new setters omits both keys AND is byte-identical
         (same dict / same JSON) to the same bundle built before this change."""
         with_genre = _build_real()
-        with_genre.set_agent_type("consulting")
+        with_genre.set_agent_type("data-engineer")
         with_genre.set_payload({"k": "v"})
         with_genre.build()  # building one bundle must not affect another instance
 
@@ -120,12 +120,12 @@ class TestGenreSeam(unittest.TestCase):
         """The agent_type/payload constructor kwargs behave like the setters."""
         b = BundleBuilder(
             slug="s", title="t", dek="d", topic_tags=["x"],
-            agent_type="consulting", payload={"k": "v"},
+            agent_type="data-engineer", payload={"k": "v"},
         )
         ds = b.add_derived_join(_ID_A, _ID_B, year=_YEAR)
         b.add_scatter(ds, x=_COL_B, y=_COL_A, caption="c", stats_from=(_COL_B, _COL_A))
         bundle = b.build()
-        self.assertEqual(bundle["agent_type"], "consulting")
+        self.assertEqual(bundle["agent_type"], "data-engineer")
         self.assertEqual(bundle["payload"], {"k": "v"})
 
 

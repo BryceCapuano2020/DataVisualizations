@@ -504,7 +504,6 @@ func TestBaselineExamplesStillValidate(t *testing.T) {
 		"../../schema/examples/example-story.json",
 		"../../schema/examples/comparison-story.json",
 		"../../schema/examples/map-comparison-story.json",
-		"../../schema/examples/consulting-story.json",
 	} {
 		data, err := os.ReadFile(p)
 		if err != nil {
@@ -783,6 +782,19 @@ func TestExampleWithJournalistAgentTypeValidates(t *testing.T) {
 	modified, _ := json.Marshal(m)
 	if _, err := Bundle(modified); err != nil {
 		t.Fatalf("expected example with agent_type:'journalist' to validate, got: %v", err)
+	}
+}
+
+// TestJournalistPayloadStaysLoose: the payload extension point stays a loose
+// generic object for the journalist (default) genre — a journalist bundle with an
+// arbitrary payload still validates. The per-genre allOf scaffold can later narrow
+// payload for a specific genre without touching this.
+func TestJournalistPayloadStaysLoose(t *testing.T) {
+	m := baseStory()
+	m["agent_type"] = "journalist"
+	m["payload"] = map[string]any{"anything": []any{1, 2, 3}, "goes": "here"}
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected a journalist loose payload to still validate, got: %v", err)
 	}
 }
 

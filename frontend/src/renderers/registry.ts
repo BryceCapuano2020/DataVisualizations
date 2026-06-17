@@ -3,7 +3,6 @@ import {
   JournalistStoryRenderer,
   type JournalistStoryRendererProps,
 } from './JournalistStoryRenderer';
-import { ConsultingRenderer } from './ConsultingRenderer';
 
 /**
  * Props every story-body renderer accepts. The journalist renderer's props are
@@ -18,11 +17,11 @@ export const DEFAULT_AGENT_TYPE = 'journalist';
 
 /**
  * Maps an agent_type to its story-body renderer. Absent agent_type ==
- * 'journalist'. Add a genre by registering its renderer here.
+ * 'journalist'. Journalist is the only registered genre today; add a future genre
+ * by registering its renderer here (e.g. `dataEngineer: DataEngineerRenderer`).
  */
 const registry: Record<string, StoryRenderer> = {
   journalist: JournalistStoryRenderer,
-  consulting: ConsultingRenderer,
 };
 
 /**

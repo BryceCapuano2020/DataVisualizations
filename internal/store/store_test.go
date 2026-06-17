@@ -391,7 +391,7 @@ func TestAgentTypePresentStored(t *testing.T) {
 func TestAgentTypeForwardCompatible(t *testing.T) {
 	st := tempStore(t)
 	ctx := context.Background()
-	b := bundleWithAgentType("consult", "consulting")
+	b := bundleWithAgentType("consult", "data-engineer")
 	if err := st.Create(ctx, "id1", "consult", "T", "D", nil, b); err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -402,8 +402,8 @@ func TestAgentTypeForwardCompatible(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListPublished: %v", err)
 	}
-	if len(summaries) != 1 || summaries[0].AgentType == nil || *summaries[0].AgentType != "consulting" {
-		t.Errorf("expected summary AgentType 'consulting', got %+v", summaries[0])
+	if len(summaries) != 1 || summaries[0].AgentType == nil || *summaries[0].AgentType != "data-engineer" {
+		t.Errorf("expected summary AgentType 'data-engineer', got %+v", summaries[0])
 	}
 }
 

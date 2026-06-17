@@ -72,8 +72,8 @@
     },
     "agent_type": {
       "type": "string",
-      "enum": ["journalist", "consulting"],
-      "description": "OPTIONAL. Which agent genre produced this bundle. ABSENCE MEANS 'journalist' (the default value). The enum is intentionally extensible — future genres (e.g. data-engineer) are added here. Never required: back-compat depends on existing bundles omitting it. 'consulting' is a real second genre: it requires a structured `payload` (see ConsultingPayload + the consulting allOf block)."
+      "enum": ["journalist"],
+      "description": "OPTIONAL. Which agent genre produced this bundle. ABSENCE MEANS 'journalist' (the default value). The enum is intentionally extensible — a future genre (e.g. data-engineer) is added here. Never required: back-compat depends on existing bundles omitting it. Today 'journalist' is the only registered genre; a non-default genre that needs a structured `payload` adds its enum value, a `<Genre>Payload` $def, and an allOf if/then block (see the scaffold comments below)."
     },
     "payload": {
       "type": "object",
@@ -90,60 +90,12 @@
         "properties": { "agent_type": { "const": "journalist" } }
       },
       "then": true
-    },
-    {
-      "$comment": "CONSULTING is the first non-default genre with a structured payload. This block fires only when agent_type is explicitly \"consulting\"; its `then` makes the top-level `payload` REQUIRED and narrows it from the loose generic object to the strict #/$defs/ConsultingPayload shape (prose + recommendations). Journalist and absent-agent_type bundles never match this `if` (the `required: [agent_type]` guard makes it false when agent_type is absent), so their payload stays the loose generic object — back-compat unchanged. Data-integrity rules are untouched: payload carries no sourced/recomputed surfaces.",
-      "if": {
-        "required": ["agent_type"],
-        "properties": { "agent_type": { "const": "consulting" } }
-      },
-      "then": {
-        "required": ["payload"],
-        "properties": { "payload": { "$ref": "#/$defs/ConsultingPayload" } }
-      }
     }
   ],
 
-  "$comment-genre-payload-slot": "PER-GENRE PAYLOAD SUB-SCHEMA SLOT (convention only — no constraint). Future genres that need a structured payload define a sub-schema under `$defs` named `<Genre>Payload` (e.g. `ConsultingPayload`) and reference it from that genre's allOf block via `then.properties.payload.$ref: \"#/$defs/<Genre>Payload\"`. Journalist intentionally has NO payload $def — its payload stays the loose generic object declared at the top level. This documents the slot so a later genre commit drops in cleanly without restructuring. (Kept as a top-level $comment- key, NOT inside $defs, because every property under $defs is itself a schema.)",
+  "$comment-genre-payload-slot": "PER-GENRE PAYLOAD SUB-SCHEMA SLOT (convention only — no constraint). A future genre that needs a structured payload defines a sub-schema under `$defs` named `<Genre>Payload` (e.g. a hypothetical `DataEngineerPayload`) and references it from that genre's allOf block via `then.properties.payload.$ref: \"#/$defs/<Genre>Payload\"`. Journalist intentionally has NO payload $def — its payload stays the loose generic object declared at the top level. No genre currently uses this slot; it documents the convention so a later genre commit drops in cleanly without restructuring. (Kept as a top-level $comment- key, NOT inside $defs, because every property under $defs is itself a schema.)",
 
   "$defs": {
-
-    "ConsultingPayload": {
-      "title": "ConsultingPayload",
-      "description": "The structured genre payload for a consulting bundle (agent_type:'consulting'). It carries the engagement narrative and the recommendation set that the consulting renderer surfaces alongside the shared data/visual layer. This is the ONLY genre payload with a strict schema today; it is referenced from the consulting allOf block, which also makes `payload` required for consulting bundles. Data-integrity rules are NOT relaxed for anything here — datasets/visuals/stats remain the only sourced, recomputed surfaces.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["prose", "recommendations"],
-      "properties": {
-        "prose": {
-          "type": "string",
-          "minLength": 1,
-          "description": "The engagement narrative / executive summary: the prose framing of the brief."
-        },
-        "recommendations": {
-          "type": "array",
-          "minItems": 1,
-          "description": "The ordered recommendation set (1+). Each is a titled action item with supporting detail.",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["title", "detail"],
-            "properties": {
-              "title": {
-                "type": "string",
-                "minLength": 1,
-                "description": "Short headline of the recommendation."
-              },
-              "detail": {
-                "type": "string",
-                "minLength": 1,
-                "description": "Supporting rationale / specifics for the recommendation."
-              }
-            }
-          }
-        }
-      }
-    },
 
     "Dataset": {
       "title": "Dataset",

@@ -18,12 +18,6 @@ import (
 // agent_type resolves to this (the default genre).
 const genreJournalist = "journalist"
 
-// genreConsulting is the agent_type value for the consulting genre — the first
-// non-default genre. Unlike journalist, a consulting bundle MUST carry a
-// structured payload (enforced both by the schema's ConsultingPayload if/then and,
-// defense-in-depth, by this table's payloadRequired flag).
-const genreConsulting = "consulting"
-
 // defaultGenre is the genre assumed when a bundle carries no agent_type.
 const defaultGenre = genreJournalist
 
@@ -34,9 +28,10 @@ const defaultGenre = genreJournalist
 // self-describing. It must stay equal to the schema's top-level `required` —
 // TestJournalistRequiredMirrorsSchema pins that, so the two cannot drift. Do NOT
 // add requirements here that the schema does not also require: that would reject
-// bundles the schema accepts and break byte-identical journalist behavior. Both
-// the journalist and consulting rules reference this SAME slice (single source of
-// truth for the shared envelope) — neither duplicates the literal.
+// bundles the schema accepts and break byte-identical journalist behavior. The
+// journalist rule references this slice directly; a future genre would share the
+// SAME slice (single source of truth for the shared envelope) rather than
+// duplicating the literal.
 var baseRequiredTopLevel = []string{
 	"slug", "title", "dek", "topic_tags",
 	"status", "published_at", "datasets", "visuals",
@@ -72,18 +67,6 @@ var genreTable = map[string]genreRule{
 		requiredTopLevel:  journalistRequiredTopLevel,
 		forbiddenTopLevel: nil,
 		payloadRequired:   false,
-	},
-	genreConsulting: {
-		name: genreConsulting,
-		// Consulting shares the genre-neutral base envelope (same 8 fields,
-		// same backing slice — not a duplicated literal).
-		requiredTopLevel:  baseRequiredTopLevel,
-		forbiddenTopLevel: nil,
-		// Consulting REQUIRES a payload. This is defense-in-depth alongside the
-		// schema's ConsultingPayload if/then (which both requires payload and
-		// shape-checks it); this flag re-asserts presence for a Story built
-		// directly, bypassing schema validation.
-		payloadRequired: true,
 	},
 }
 

@@ -49,8 +49,9 @@ $defs), the Go genre table (`internal/validate/genre.go`), the Python registry
 (`core/genre.py` + per-genre self-registration under `agents/<genre>/genre.py`), and the
 frontend renderer registry (`frontend/src/renderers/registry.ts`). Absent `agent_type`
 resolves to the journalist default at every seam, and the certified data core stays
-genre-blind. **Consulting** is the first non-default genre (it adds a structured
-`payload`). To add one, see [`docs/adding-a-genre.md`](docs/adding-a-genre.md).
+genre-blind. Journalist is the only registered genre today; the registry is built to
+take a second genre (which may add a structured `payload`) without restructuring. To
+add one, see [`docs/adding-a-genre.md`](docs/adding-a-genre.md).
 
 | Layer | Stack | Location |
 |-------|-------|----------|
@@ -190,8 +191,9 @@ with provenance + a sha256 hash), `scripts/` holds the fetch/derive/build script
 agent wrote (each with a one-line purpose), `bundle.json` is a copy of the final certified
 bundle, and `manifest.json` is the auditable index. The shared submitter finalizes the
 manifest best-effort after a successful POST; reject/hard-delete keeps the folder and sets
-`status=archived`. It serves **both** genres — the journalist stops losing gathered data,
-consulting gets a home for internal data + working scripts. This folder is a filesystem
+`status=archived`. It serves **every** genre the same genre-blind way — the journalist
+stops losing gathered data, and any future genre gets the same home for internal data +
+working scripts. This folder is a filesystem
 **sidecar only**: it's data (possibly proprietary), never source, and the certified bundle
 plus the integrity gate remain the single source of truth — the workspace doesn't change them.
 See `core/report_workspace.py` for the public API and the full manifest schema.
@@ -260,8 +262,9 @@ passes schema validation — always run `mapcheck.py` first.
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs three jobs: Go, Python,
 and Frontend. The Python suites share the package name `tests`, so a single rootdir
 collection collides — each must be discovered **per-directory**. This repo uses
-`unittest`, **not** pytest. CI runs the `core/`, `agents/journalist/`,
-`agents/consulting/`, and `catalog/` suites as separate discover steps.
+`unittest`, **not** pytest. CI runs the `core/`, `agents/journalist/`, and `catalog/`
+suites as separate discover steps (a future genre adds its own `agents/<genre>/tests`
+step).
 
 ```bash
 # Go: build, vet, unit tests (schema + cross-field validation, store, handlers)
@@ -271,7 +274,6 @@ go build ./... && go vet ./... && go test ./...
 # if combined; this repo uses unittest, not pytest):
 python3 -m unittest discover -s core/tests               -p "test_*.py"
 python3 -m unittest discover -s agents/journalist/tests  -p "test_*.py"
-python3 -m unittest discover -s agents/consulting/tests  -p "test_*.py"
 python3 -m unittest discover -s catalog/tests            -p "test_*.py"
 
 # Frontend: typecheck, lint, build, and vitest

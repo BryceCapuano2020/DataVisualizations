@@ -63,11 +63,11 @@ class TestCreateAndManifest(WorkspaceTestBase):
         self.assertTrue(os.path.isfile(ws.manifest_path))
 
     def test_initial_manifest_shape(self):
-        ws = self.ws(slug="my-slug", title="My Title", agent_type="consulting", now=T0)
+        ws = self.ws(slug="my-slug", title="My Title", agent_type="data-engineer", now=T0)
         m = ws.read_manifest()
         self.assertEqual(m["slug"], "my-slug")
         self.assertEqual(m["title"], "My Title")
-        self.assertEqual(m["agent_type"], "consulting")
+        self.assertEqual(m["agent_type"], "data-engineer")
         self.assertEqual(m["status"], rw.STATUS_WORKING)
         self.assertEqual(m["created_at"], T0)
         self.assertEqual(m["updated_at"], T0)
@@ -398,10 +398,10 @@ class TestFinalizeOnSubmit(WorkspaceTestBase):
         self.assertEqual(ws.read_manifest()["status"], rw.STATUS_SUBMITTED)
 
     def test_carries_agent_type_from_bundle(self):
-        bundle = {"slug": "c-rep", "title": "C", "agent_type": "consulting", "datasets": []}
+        bundle = {"slug": "c-rep", "title": "C", "agent_type": "data-engineer", "datasets": []}
         rw.finalize_on_submit(bundle, reports_root=self.reports_root, now=T0)
         ws = rw.ReportWorkspace.resolve("c-rep", reports_root=self.reports_root)
-        self.assertEqual(ws.read_manifest()["agent_type"], "consulting")
+        self.assertEqual(ws.read_manifest()["agent_type"], "data-engineer")
 
     def test_slugless_bundle_raises(self):
         with self.assertRaises(ValueError):

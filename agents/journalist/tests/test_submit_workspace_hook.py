@@ -45,10 +45,10 @@ class TestFinalizeWorkspaceHook(unittest.TestCase):
         self.assertTrue(os.path.isfile(ws.bundle_path))
 
     def test_carries_agent_type(self):
-        bundle = {"slug": "hook-c", "title": "C", "agent_type": "consulting", "datasets": []}
+        bundle = {"slug": "hook-c", "title": "C", "agent_type": "data-engineer", "datasets": []}
         submit.finalize_workspace(bundle, reports_root=self.reports_root)
         ws = report_workspace.ReportWorkspace.resolve("hook-c", reports_root=self.reports_root)
-        self.assertEqual(ws.read_manifest()["agent_type"], "consulting")
+        self.assertEqual(ws.read_manifest()["agent_type"], "data-engineer")
 
     def test_slugless_bundle_is_swallowed_not_raised(self):
         buf = io.StringIO()
