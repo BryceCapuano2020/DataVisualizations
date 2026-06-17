@@ -42,6 +42,9 @@ __pycache__/
 verification/
 # Fetched catalog data — re-materialised by catalog/fetch.py; manifest.json stays tracked
 catalog/data/
+# Per-report workspaces (raw inputs, working scripts, bundle copy + manifest) — data,
+# possibly proprietary, owned by the agents (core/report_workspace.py); never source.
+reports/
 # Agent scratch output written to repo root
 /bundle.json
 /scripts
