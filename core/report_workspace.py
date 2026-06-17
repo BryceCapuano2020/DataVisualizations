@@ -1,0 +1,415 @@
+#!/usr/bin/env python3
+"""report_workspace.py — a genre-NEUTRAL per-report workspace sidecar.
+
+Every report (of any genre) gets a folder `reports/<slug>/` that persists the
+material behind the certified bundle, so the agent stops losing gathered data to
+/tmp and a future reader can re-derive the result:
+
+    reports/<slug>/
+        raw/            raw inputs verbatim (fetched CSVs, internal spreadsheets…)
+        scripts/        the fetch/derive/build scripts the agent wrote
+        bundle.json     a copy of the final certified bundle (self-contained record)
+        manifest.json   the auditable index (schema below)
+
+This is a FILESYSTEM SIDECAR ONLY. The certified bundle + the integrity gate stay
+the single source of truth for the report itself; this module never touches them,
+the schema, or any stat core. `reports/` is gitignored — it is data (possibly
+proprietary), not source.
+
+MANIFEST SCHEMA (lean but enough to re-derive):
+
+    {
+      "slug":       str,                 # the report's URL-safe slug == folder name
+      "title":      str,
+      "agent_type": null | str,          # genre; null/absent == journalist (the default)
+      "created_at": RFC3339 UTC,
+      "updated_at": RFC3339 UTC,
+      "status":     "working" | "submitted" | "archived",
+      "raw":     [ {filename, source, retrieved_at, sha256, bytes}, ... ],
+      "scripts": [ {filename, purpose}, ... ],
+      "bundle":  null | {filename, sha256, produced_at},
+      "notes":   str                     # optional; omitted when unset
+    }
+
+  * `raw[].source` is the spec's source_url_or_origin: a fetch URL, or a prose
+    description of where an internal/given file came from.
+  * `raw[]`/`scripts[]` are keyed by `filename`: re-registering the same filename
+    REPLACES its entry (idempotent re-runs don't pile up duplicates).
+
+GENRE-BLINDNESS / IMPORT DIRECTION — like the other core/ rails (genre.py,
+integrity.py, bundle_size.py) this module must NOT import anything from `agents/*`.
+It is the single source of truth for all workspace/manifest logic; agents and the
+submit path CALL it, nobody reimplements folder or manifest handling.
+
+REJECT BEHAVIOR — when a report is rejected or hard-deleted upstream, the workspace
+is ARCHIVED (manifest status -> "archived"), not deleted: the working data is the
+very thing we are trying to stop losing. This policy lives at a single documented
+point (REJECT_BEHAVIOR + archive()) so it is trivial to flip to deletion later.
+
+Stdlib only (runs in the scheduled-agent env, no pip). Deterministic: every
+timestamped call accepts an explicit `now` so callers (and tests) can pin time.
+"""
+
+import hashlib
+import json
+import os
+import re
+import shutil
+from datetime import datetime, timezone
+
+# ---------------------------------------------------------------------------
+# Documented constants — the one place these names/values live.
+# ---------------------------------------------------------------------------
+
+# Top-level directory (under the repo root) that holds every report's workspace.
+# Gitignored: it is data, not source.
+REPORTS_DIRNAME = "reports"
+
+# Per-report subdirectories and files.
+RAW_DIRNAME = "raw"            # raw inputs, verbatim
+SCRIPTS_DIRNAME = "scripts"    # the agent's fetch/derive/build scripts
+MANIFEST_FILENAME = "manifest.json"
+BUNDLE_FILENAME = "bundle.json"
+
+# Manifest `status` values.
+STATUS_WORKING = "working"      # agent is still gathering data / building
+STATUS_SUBMITTED = "submitted"  # bundle was certified and POSTed
+STATUS_ARCHIVED = "archived"    # report rejected/deleted upstream; data kept
+
+# Reject/hard-delete policy, at a SINGLE documented point. "archive" keeps the
+# folder and sets status -> archived; flip to "delete" here (and route on_reject)
+# only if losing the working data ever becomes the desired behavior.
+REJECT_BEHAVIOR = "archive"
+
+# A slug must be a safe single path segment (folder name). No separators, no
+# traversal, no leading dot — mirrors the URL-safe slugs the bundle already uses.
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+
+
+# ---------------------------------------------------------------------------
+# Small stdlib helpers (private).
+# ---------------------------------------------------------------------------
+
+def _utcnow_iso() -> str:
+    """RFC3339 UTC timestamp, e.g. '2026-06-17T14:03:09Z' (second precision)."""
+    return datetime.now(timezone.utc).replace(microsecond=0).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _resolve_now(now):
+    """A caller may pin time by passing an RFC3339 string; otherwise use real UTC."""
+    return now if now else _utcnow_iso()
+
+
+def _sha256_file(path: str) -> str:
+    """Hex SHA-256 of a file, streamed so large raw inputs don't load into memory."""
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 16), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _validate_slug(slug: str) -> str:
+    """Reject anything that is not a safe single path segment (no '/', '..', etc.)."""
+    if not isinstance(slug, str) or not _SLUG_RE.match(slug):
+        raise ValueError(
+            f"invalid report slug {slug!r}: must match {_SLUG_RE.pattern} "
+            "(lowercase alphanumerics plus . _ -, no path separators)."
+        )
+    return slug
+
+
+def default_reports_root() -> str:
+    """The repo-root `reports/` directory (this module lives at <repo>/core/…)."""
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(repo_root, REPORTS_DIRNAME)
+
+
+def _upsert_by_filename(entries: list, entry: dict) -> None:
+    """Append `entry`, or replace the existing one with the same filename in place.
+
+    Keeps raw[]/scripts[] idempotent: re-registering a filename updates its record
+    rather than duplicating it, and preserves ordering of first appearance.
+    """
+    for i, existing in enumerate(entries):
+        if existing.get("filename") == entry["filename"]:
+            entries[i] = entry
+            return
+    entries.append(entry)
+
+
+# ---------------------------------------------------------------------------
+# ReportWorkspace — the single object agents/submit talk to.
+# ---------------------------------------------------------------------------
+
+class ReportWorkspace:
+    """A handle on one report's `reports/<slug>/` folder and its manifest.
+
+    All mutating operations read the manifest from disk, mutate, and write it back,
+    so the on-disk manifest stays the single source of truth even across separate
+    process invocations within one report's lifecycle.
+    """
+
+    def __init__(self, slug: str, reports_root: str | None = None):
+        self.slug = _validate_slug(slug)
+        self.reports_root = reports_root or default_reports_root()
+        self.root = os.path.join(self.reports_root, self.slug)
+
+    # -- paths -------------------------------------------------------------
+
+    @property
+    def raw_dir(self) -> str:
+        return os.path.join(self.root, RAW_DIRNAME)
+
+    @property
+    def scripts_dir(self) -> str:
+        return os.path.join(self.root, SCRIPTS_DIRNAME)
+
+    @property
+    def manifest_path(self) -> str:
+        return os.path.join(self.root, MANIFEST_FILENAME)
+
+    @property
+    def bundle_path(self) -> str:
+        return os.path.join(self.root, BUNDLE_FILENAME)
+
+    def exists(self) -> bool:
+        return os.path.isfile(self.manifest_path)
+
+    # -- lifecycle ---------------------------------------------------------
+
+    @classmethod
+    def create(
+        cls,
+        slug: str,
+        title: str,
+        agent_type: str | None = None,
+        reports_root: str | None = None,
+        notes: str | None = None,
+        now: str | None = None,
+    ) -> "ReportWorkspace":
+        """Create OR resolve the workspace for `slug` (idempotent).
+
+        First call: makes `reports/<slug>/raw/`, `scripts/` and writes an initial
+        manifest (status=working). A later call with the same slug RESOLVES the
+        existing workspace, preserving its raw[]/scripts[]/bundle history; it only
+        refreshes title/agent_type/notes (and updated_at) when a new value is given.
+        Safe to call at the start of every run.
+        """
+        ws = cls(slug, reports_root=reports_root)
+        os.makedirs(ws.raw_dir, exist_ok=True)
+        os.makedirs(ws.scripts_dir, exist_ok=True)
+
+        ts = _resolve_now(now)
+        if ws.exists():
+            manifest = ws.read_manifest()
+            changed = False
+            if title and manifest.get("title") != title:
+                manifest["title"] = title
+                changed = True
+            if agent_type is not None and manifest.get("agent_type") != agent_type:
+                manifest["agent_type"] = agent_type
+                changed = True
+            if notes is not None and manifest.get("notes") != notes:
+                manifest["notes"] = notes
+                changed = True
+            if changed:
+                manifest["updated_at"] = ts
+                ws._write_manifest(manifest)
+            return ws
+
+        manifest = {
+            "slug": ws.slug,
+            "title": title,
+            "agent_type": agent_type,
+            "created_at": ts,
+            "updated_at": ts,
+            "status": STATUS_WORKING,
+            "raw": [],
+            "scripts": [],
+            "bundle": None,
+        }
+        if notes is not None:
+            manifest["notes"] = notes
+        ws._write_manifest(manifest)
+        return ws
+
+    @classmethod
+    def resolve(cls, slug: str, reports_root: str | None = None) -> "ReportWorkspace":
+        """Open an EXISTING workspace; raise FileNotFoundError if it has no manifest."""
+        ws = cls(slug, reports_root=reports_root)
+        if not ws.exists():
+            raise FileNotFoundError(f"no report workspace for slug {slug!r} at {ws.root}")
+        return ws
+
+    # -- manifest IO -------------------------------------------------------
+
+    def read_manifest(self) -> dict:
+        with open(self.manifest_path, "r", encoding="utf-8") as f:
+            return json.load(f)
+
+    def _write_manifest(self, manifest: dict) -> None:
+        # Pretty, stable, newline-terminated — the manifest is meant to be read and
+        # diffed by humans. sort_keys keeps a stable on-disk order across re-runs.
+        with open(self.manifest_path, "w", encoding="utf-8") as f:
+            json.dump(manifest, f, indent=2, sort_keys=True, ensure_ascii=False)
+            f.write("\n")
+
+    def _touch(self, manifest: dict, now: str | None) -> None:
+        manifest["updated_at"] = _resolve_now(now)
+        self._write_manifest(manifest)
+
+    # -- registration ------------------------------------------------------
+
+    def register_raw(
+        self,
+        src_path: str,
+        source: str,
+        retrieved_at: str | None = None,
+        dest_filename: str | None = None,
+        now: str | None = None,
+    ) -> str:
+        """Copy a raw input into `raw/`, recording sha256 + bytes + provenance.
+
+        `src_path` may live anywhere (e.g. a /tmp download or a given spreadsheet);
+        the bytes are copied VERBATIM into the workspace and the manifest records
+        where they came from (`source`) and when (`retrieved_at`, default: now).
+        If the source already sits inside `raw/`, it is hashed in place (no self-copy).
+        Returns the absolute path of the file inside `raw/`.
+        """
+        os.makedirs(self.raw_dir, exist_ok=True)
+        filename = dest_filename or os.path.basename(src_path)
+        dest = os.path.join(self.raw_dir, filename)
+        if os.path.abspath(src_path) != os.path.abspath(dest):
+            shutil.copy2(src_path, dest)
+
+        ts = _resolve_now(now)
+        entry = {
+            "filename": filename,
+            "source": source,
+            "retrieved_at": retrieved_at or ts,
+            "sha256": _sha256_file(dest),
+            "bytes": os.path.getsize(dest),
+        }
+        manifest = self.read_manifest()
+        _upsert_by_filename(manifest.setdefault("raw", []), entry)
+        self._touch(manifest, ts)
+        return dest
+
+    def register_script(
+        self,
+        src_path: str,
+        purpose: str,
+        dest_filename: str | None = None,
+        now: str | None = None,
+    ) -> str:
+        """Record a script under `scripts/` with a one-line `purpose`.
+
+        Copies `src_path` into `scripts/` unless it already lives there (the agent
+        typically authors scripts in place). Returns the script's path inside
+        `scripts/`. Idempotent per filename.
+        """
+        os.makedirs(self.scripts_dir, exist_ok=True)
+        filename = dest_filename or os.path.basename(src_path)
+        dest = os.path.join(self.scripts_dir, filename)
+        if os.path.abspath(src_path) != os.path.abspath(dest):
+            shutil.copy2(src_path, dest)
+
+        entry = {"filename": filename, "purpose": purpose}
+        manifest = self.read_manifest()
+        _upsert_by_filename(manifest.setdefault("scripts", []), entry)
+        self._touch(manifest, now)
+        return dest
+
+    # -- finalize / rename / archive --------------------------------------
+
+    def finalize(self, bundle, now: str | None = None) -> str:
+        """Record the certified bundle and mark the report submitted.
+
+        `bundle` is either a path to the bundle JSON file or the already-parsed
+        bundle dict. Either way a self-contained copy is written to
+        `reports/<slug>/bundle.json`, hashed, and recorded in the manifest; status
+        becomes "submitted". Returns the path of the copied bundle.
+        """
+        ts = _resolve_now(now)
+        if isinstance(bundle, dict):
+            with open(self.bundle_path, "w", encoding="utf-8") as f:
+                json.dump(bundle, f, ensure_ascii=False)
+                f.write("\n")
+        else:
+            if os.path.abspath(bundle) != os.path.abspath(self.bundle_path):
+                shutil.copy2(bundle, self.bundle_path)
+
+        manifest = self.read_manifest()
+        manifest["bundle"] = {
+            "filename": BUNDLE_FILENAME,
+            "sha256": _sha256_file(self.bundle_path),
+            "produced_at": ts,
+        }
+        manifest["status"] = STATUS_SUBMITTED
+        self._touch(manifest, ts)
+        return self.bundle_path
+
+    def rename(self, new_slug: str, now: str | None = None) -> "ReportWorkspace":
+        """Rename the workspace folder when the report's slug changes.
+
+        Moves `reports/<old>/` to `reports/<new>/` and updates manifest.slug, keeping
+        the two consistent. Raises if a workspace already exists at the new slug.
+        Returns a handle on the renamed workspace; this instance's slug/paths are
+        also updated so the caller can keep using it.
+        """
+        new_slug = _validate_slug(new_slug)
+        if new_slug == self.slug:
+            return self
+        new_root = os.path.join(self.reports_root, new_slug)
+        if os.path.exists(new_root):
+            raise FileExistsError(
+                f"cannot rename report to {new_slug!r}: {new_root} already exists."
+            )
+        os.rename(self.root, new_root)
+
+        self.slug = new_slug
+        self.root = new_root
+        manifest = self.read_manifest()
+        manifest["slug"] = new_slug
+        self._touch(manifest, now)
+        return self
+
+    def archive(self, now: str | None = None) -> None:
+        """Mark the report archived (status -> archived), keeping all data on disk.
+
+        The single behavior behind REJECT_BEHAVIOR == "archive": invoked when a
+        report is rejected or hard-deleted upstream. Flip the policy here if the
+        working data should instead be removed.
+        """
+        manifest = self.read_manifest()
+        manifest["status"] = STATUS_ARCHIVED
+        self._touch(manifest, now)
+
+
+# ---------------------------------------------------------------------------
+# Convenience for the submit path — keeps all logic here, not in the genre code.
+# ---------------------------------------------------------------------------
+
+def finalize_on_submit(bundle: dict, reports_root: str | None = None, now: str | None = None) -> str:
+    """Create-or-resolve the workspace for `bundle` and finalize it after a submit.
+
+    A thin, genre-NEUTRAL hook for the shared submit path: it reads slug/title/
+    agent_type straight off the certified bundle, ensures the workspace exists
+    (creating it if the agent never did — so the bundle is preserved either way),
+    copies the bundle in, and marks the report submitted. Returns the workspace
+    root. Raises on a malformed/slug-less bundle; the caller decides whether a
+    sidecar failure should be fatal (the submit path treats it as best-effort).
+    """
+    slug = bundle.get("slug") if isinstance(bundle, dict) else None
+    if not slug:
+        raise ValueError("bundle has no slug; cannot locate its report workspace.")
+    ws = ReportWorkspace.create(
+        slug=slug,
+        title=bundle.get("title", ""),
+        agent_type=bundle.get("agent_type"),
+        reports_root=reports_root,
+        now=now,
+    )
+    ws.finalize(bundle, now=now)
+    return ws.root
