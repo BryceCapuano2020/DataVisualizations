@@ -23,9 +23,9 @@ is still the Go POST; this catches shape errors early and returns ALL of them.
 Stdlib only (runs in the scheduled-agent env, no pip).
 """
 
-from datetime import datetime
-
 from core import genre as genre_core
+from core.editorial_common import is_rfc3339
+from agents.market_research import editorial_market_research
 
 
 # ---------------------------------------------------------------------------
@@ -62,22 +62,6 @@ def _is_nonempty_str(value) -> bool:
     return isinstance(value, str) and value.strip() != ""
 
 
-def _is_rfc3339(value) -> bool:
-    """True iff value is a parseable RFC3339 datetime string.
-
-    Accepts a trailing 'Z' (UTC) by normalizing it to '+00:00' before handing the
-    string to datetime.fromisoformat (which, on older stdlib, does not accept 'Z').
-    Any parse failure (wrong type, garbage text) returns False rather than raising.
-    """
-    if not isinstance(value, str) or value.strip() == "":
-        return False
-    try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return True
-    except (ValueError, TypeError):
-        return False
-
-
 def validate_market_research_payload(bundle) -> list[str]:
     """Structural validator for a market-research bundle's payload.
 
@@ -96,7 +80,7 @@ def validate_market_research_payload(bundle) -> list[str]:
     as_of = payload.get("as_of")
     if as_of is None:
         errors.append("payload.as_of is required (RFC3339 timestamp)")
-    elif not _is_rfc3339(as_of):
+    elif not is_rfc3339(as_of):
         errors.append(f"payload.as_of is not a valid RFC3339 datetime: {as_of!r}")
 
     # subject — dict with non-empty name + source and an allowed kind.
@@ -140,7 +124,7 @@ def validate_market_research_payload(bundle) -> list[str]:
                 gap_as_of = gap.get("as_of")
                 if gap_as_of is None:
                     errors.append(f"payload.coverage.gaps[{i}].as_of is required (RFC3339 timestamp)")
-                elif not _is_rfc3339(gap_as_of):
+                elif not is_rfc3339(gap_as_of):
                     errors.append(
                         f"payload.coverage.gaps[{i}].as_of is not a valid RFC3339 datetime: {gap_as_of!r}"
                     )
@@ -190,14 +174,26 @@ def validate_market_research_payload(bundle) -> list[str]:
     return errors
 
 
+def market_research_editorial_checks(bundle, finding_factory):
+    """Editorial-checks hook for the market-research genre.
+
+    Adapts editorial_market_research.run_editorial_checks into the seam submit.py drives: given the
+    bundle and the SAME finding_factory submit uses for the numeric layer, return the
+    market-research honesty-lint Finding list (mr-as-of, mr-causal-language, mr-forecast[-ambiguous],
+    mr-advice[-ambiguous], mr-macro-tether). Severities come from editorial_market_research's own
+    MR_SEVERITY table (the policy owner).
+    """
+    return editorial_market_research.run_editorial_checks(bundle, finding_factory)
+
+
 # The market-research Genre descriptor. required_top_level is the shared base
 # envelope; the genre-specific shape is enforced by the structural payload
-# validator above. editorial_checks wired in D2 (honesty lint).
+# validator above. editorial_checks was wired in D2 (the honesty lint).
 MARKET_RESEARCH_GENRE = genre_core.Genre(
     agent_type=MARKET_RESEARCH_AGENT_TYPE,
     required_top_level=MARKET_RESEARCH_REQUIRED_TOP_LEVEL,
     payload_validator=validate_market_research_payload,
-    editorial_checks=None,
+    editorial_checks=market_research_editorial_checks,
 )
 
 

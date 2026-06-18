@@ -45,9 +45,9 @@ class MarketResearchRegistrationTest(unittest.TestCase):
     def test_agent_type_constant_is_hyphenated(self):
         self.assertEqual(mr_genre.MARKET_RESEARCH_AGENT_TYPE, "market-research")
 
-    def test_editorial_checks_none_for_now(self):
-        # editorial_checks is wired in D2; None for this commit.
-        self.assertIsNone(genre_core.resolve("market-research").editorial_checks)
+    def test_editorial_checks_wired(self):
+        # editorial_checks was wired in D2 (the honesty lint) — no longer None.
+        self.assertIsNotNone(genre_core.resolve("market-research").editorial_checks)
 
     def test_default_fallback_unaffected(self):
         self.assertEqual(genre_core.resolve(None).agent_type, "journalist")

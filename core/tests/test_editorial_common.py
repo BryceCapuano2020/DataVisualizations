@@ -81,5 +81,19 @@ class TestScanCausalPhrases(unittest.TestCase):
         self.assertEqual(flagged, {"because", "driven by", "thanks to"})
 
 
+class TestIsRfc3339(unittest.TestCase):
+    """The shared RFC3339 check used by a genre's structural payload validator and its
+    editorial as-of lint (single source of truth)."""
+
+    def test_accepts_valid_with_z_and_offset(self):
+        self.assertTrue(editorial_common.is_rfc3339("2026-06-17T13:21:46Z"))
+        self.assertTrue(editorial_common.is_rfc3339("2026-06-17T13:21:46+00:00"))
+        self.assertTrue(editorial_common.is_rfc3339("2026-06-17T13:21:46-05:00"))
+
+    def test_rejects_garbage_empty_and_non_string(self):
+        for bad in ("not-a-date", "2026-13-40", "", "   ", None, 123, {"as_of": "x"}):
+            self.assertFalse(editorial_common.is_rfc3339(bad), repr(bad))
+
+
 if __name__ == "__main__":
     unittest.main()

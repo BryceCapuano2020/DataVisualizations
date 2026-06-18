@@ -22,6 +22,25 @@ Stdlib only (runs in the scheduled agent env, no pip).
 """
 
 import re
+from datetime import datetime
+
+
+def is_rfc3339(value) -> bool:
+    """True iff value is a parseable RFC3339 datetime string — the single source of
+    truth for the as_of / timestamp check shared by a genre's structural payload
+    validator and its editorial as-of lint.
+
+    Accepts a trailing 'Z' (UTC) by normalizing it to '+00:00' before handing the
+    string to datetime.fromisoformat (which, on older stdlib, does not accept 'Z').
+    Any parse failure (wrong type, garbage text) returns False rather than raising.
+    """
+    if not isinstance(value, str) or value.strip() == "":
+        return False
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return True
+    except (ValueError, TypeError):
+        return False
 
 
 # Canonical banned causal phrases — the single source of truth. A correlation is a fact; an
