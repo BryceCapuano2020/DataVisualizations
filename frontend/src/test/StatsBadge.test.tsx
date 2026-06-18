@@ -151,6 +151,64 @@ describe('StatsBadge', () => {
     expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
   });
 
+  it('renders a period-return badge with the total return, window and a not-a-forecast line', () => {
+    const stats: VisualStats = {
+      relationship: 'period_return',
+      period_return: {
+        price_field: 'close',
+        period_field: 'year',
+        n: 5,
+        first_period: 2019,
+        last_period: 2023,
+        first_price: 100,
+        last_price: 121,
+        total_return: 0.21,
+        returns: [
+          { year: 2020, pct_change: 0.05 },
+          { year: 2021, pct_change: 0.06 },
+        ],
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText('Period return')).toBeInTheDocument();
+    expect(screen.getByText('+21.0%')).toBeInTheDocument(); // total return
+    // The window span joins the periods with an arrow and non-breaking spaces;
+    // match on the SPAN's normalized textContent (digits + arrow).
+    const spanHas = (substr: string) => (_c: string, el: Element | null) =>
+      el?.tagName === 'SPAN' &&
+      ((el.textContent ?? '').replace(/ /g, ' ').includes(substr));
+    expect(screen.getByText(spanHas('2019 → 2023'))).toBeInTheDocument();
+    expect(screen.getByText(/not a forecast/i)).toBeInTheDocument();
+    // It must not present itself as another badge.
+    expect(screen.queryByText('Concentration')).not.toBeInTheDocument();
+    expect(screen.queryByText('Correlation')).not.toBeInTheDocument();
+  });
+
+  it('renders a historical-percentile badge with the percentile, observed and a not-a-prediction line', () => {
+    const stats: VisualStats = {
+      relationship: 'historical_percentile',
+      historical_percentile: {
+        move_field: 'daily_return',
+        observed: 3.2,
+        percentile_rank: 0.9,
+        n: 250,
+        min: -8.1,
+        max: 4.5,
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText('Historical percentile')).toBeInTheDocument();
+    expect(screen.getByText('90th percentile')).toBeInTheDocument();
+    const spanIs = (val: string) => (content: string, el: Element | null) =>
+      el?.tagName === 'SPAN' && content === val;
+    expect(screen.getByText(spanIs('3.20'))).toBeInTheDocument(); // observed (fmt → 2dp)
+    expect(screen.getByText(spanIs('250'))).toBeInTheDocument(); // n
+    expect(screen.getByText(/not a prediction/i)).toBeInTheDocument();
+    // It must not present itself as another badge.
+    expect(screen.queryByText('Period return')).not.toBeInTheDocument();
+    expect(screen.queryByText('Correlation')).not.toBeInTheDocument();
+  });
+
   it('renders a regression badge without crashing when predictors are missing fields', () => {
     const stats = {
       relationship: 'regression',

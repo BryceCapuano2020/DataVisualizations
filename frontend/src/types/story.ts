@@ -155,6 +155,54 @@ export interface CategoricalDecomposition {
 }
 
 /**
+ * A DESCRIPTIVE realized period return — the total move of a price series over a fixed
+ * window, plus the per-period percent changes that compose it. Mirrors
+ * core/bundle_builder.py's period_return payload and what the integrity gate recomputes.
+ * STRICTLY DESCRIPTIVE: a realized past move over a fixed window, never a forecast.
+ */
+export interface PeriodReturn {
+  /** Column holding the price/level whose return is measured. */
+  price_field: string;
+  /** Column holding the period (e.g. year/date) the return is indexed by. */
+  period_field: string;
+  /** Number of periods spanned. */
+  n: number;
+  /** OPTIONAL. First period in the window. */
+  first_period?: string | number;
+  /** OPTIONAL. Last period in the window. */
+  last_period?: string | number;
+  /** OPTIONAL. Price at the first period. */
+  first_price?: number;
+  /** OPTIONAL. Price at the last period. */
+  last_price?: number;
+  /** Total fractional return over the window (e.g. 0.21 = +21%). */
+  total_return: number;
+  /** Per-period rows, each carrying its fractional change plus the period key. */
+  returns: Array<{ pct_change: number } & Record<string, string | number>>;
+}
+
+/**
+ * A DESCRIPTIVE historical-percentile read — where an observed value sits within the
+ * empirical distribution of its own history. Mirrors core/bundle_builder.py's
+ * historical_percentile payload and what the integrity gate recomputes. STRICTLY
+ * DESCRIPTIVE: it locates a value in its own past, never a prediction.
+ */
+export interface HistoricalPercentile {
+  /** Column whose value is ranked against its history. */
+  move_field: string;
+  /** The observed value being located. */
+  observed: number;
+  /** Percentile rank of `observed` in its history, in [0, 1]. */
+  percentile_rank: number;
+  /** Number of historical observations the rank was computed against. */
+  n: number;
+  /** OPTIONAL. Minimum value in the history. */
+  min?: number;
+  /** OPTIONAL. Maximum value in the history. */
+  max?: number;
+}
+
+/**
  * Honest "curiosity, not causation" statistics for a relationship chart. Part of
  * the editorial voice — surfaced as a deliberate badge near the caption. A
  * `correlation` carries a single bivariate `pearson_r`; a `regression` carries a
@@ -168,7 +216,9 @@ export interface VisualStats {
     | 'regression'
     | 'decomposition'
     | 'concentration'
-    | 'categorical_decomposition';
+    | 'categorical_decomposition'
+    | 'period_return'
+    | 'historical_percentile';
   pearson_r?: number;
   /** Multivariate OLS fit, present for `relationship === 'regression'`. */
   model?: RegressionModel;
@@ -178,6 +228,10 @@ export interface VisualStats {
   concentration?: Concentration;
   /** Between-group variance decomposition, present for `relationship === 'categorical_decomposition'`. */
   categorical_decomposition?: CategoricalDecomposition;
+  /** Realized period return, present for `relationship === 'period_return'`. */
+  period_return?: PeriodReturn;
+  /** Historical-percentile read, present for `relationship === 'historical_percentile'`. */
+  historical_percentile?: HistoricalPercentile;
   n?: number;
   ci_low?: number;
   ci_high?: number;

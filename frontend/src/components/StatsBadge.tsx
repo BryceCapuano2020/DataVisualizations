@@ -5,6 +5,8 @@ import type {
   Decomposition,
   Concentration,
   CategoricalDecomposition,
+  PeriodReturn,
+  HistoricalPercentile,
 } from '../types/story';
 
 interface StatsBadgeProps {
@@ -279,6 +281,101 @@ const CategoricalDecompositionBadge: React.FC<{
   );
 };
 
+/** Signed percent from a fraction, e.g. 0.21 → "+21.0%", -0.034 → "−3.4%". */
+function fmtSignedPct(fraction: number): string {
+  const pct = (Math.abs(fraction) * 100).toFixed(1);
+  return `${fraction < 0 ? '−' : '+'}${pct}%`;
+}
+
+/**
+ * DESCRIPTIVE realized period-return badge. Shows the total return over the window as a
+ * signed percent, the window (first→last period when present), and the number of periods.
+ * STRICTLY DESCRIPTIVE: a realized past move over a fixed window — never a forecast. The
+ * honesty line says so plainly.
+ */
+const PeriodReturnBadge: React.FC<{ stats: VisualStats; ret: PeriodReturn }> = ({ ret }) => {
+  const n = typeof ret.n === 'number' ? ret.n : undefined;
+  const hasWindow = ret.first_period != null && ret.last_period != null;
+  return (
+    <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
+          <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
+          Period return
+        </span>
+        <span className="font-serif text-[15px] text-ink">
+          return&nbsp;=&nbsp;
+          <span className="font-semibold tabular-nums">{fmtSignedPct(ret.total_return)}</span>
+        </span>
+        {hasWindow && (
+          <span className="font-serif text-[15px] text-ink-light tabular-nums">
+            {ret.first_period}&nbsp;→&nbsp;{ret.last_period}
+          </span>
+        )}
+        {typeof n === 'number' && (
+          <span className="font-serif text-[15px] text-ink-light">
+            n&nbsp;=&nbsp;<span className="tabular-nums">{n}</span>
+            {n === 1 ? ' period' : ' periods'}
+          </span>
+        )}
+      </div>
+      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
+        A realized past move over a fixed window — descriptive, not a forecast.
+      </p>
+    </div>
+  );
+};
+
+/** Percentile rank from a fraction, e.g. 0.9 → "90th percentile". */
+function fmtPercentile(fraction: number): string {
+  return `${Math.round(fraction * 100)}th percentile`;
+}
+
+/**
+ * DESCRIPTIVE historical-percentile badge. Shows the observed value, where it sits in its
+ * own history as a percentile, n, and the historical range when present. STRICTLY
+ * DESCRIPTIVE: where a value sits in its own past — never a prediction. The honesty line
+ * says so plainly.
+ */
+const HistoricalPercentileBadge: React.FC<{
+  stats: VisualStats;
+  hp: HistoricalPercentile;
+}> = ({ hp }) => {
+  const hasRange = typeof hp.min === 'number' && typeof hp.max === 'number';
+  return (
+    <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
+          <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
+          Historical percentile
+        </span>
+        <span className="font-serif text-[15px] text-ink">
+          <span className="font-semibold tabular-nums">{fmtPercentile(hp.percentile_rank)}</span>
+        </span>
+        <span className="font-serif text-[15px] text-ink-light">
+          observed&nbsp;=&nbsp;<span className="tabular-nums">{fmt(hp.observed)}</span>
+        </span>
+        {typeof hp.n === 'number' && (
+          <span className="font-serif text-[15px] text-ink-light">
+            n&nbsp;=&nbsp;<span className="tabular-nums">{hp.n}</span>
+          </span>
+        )}
+        {hasRange && (
+          <span className="text-[12px] text-ink-muted">
+            range{' '}
+            <span className="tabular-nums">
+              [{fmt(hp.min as number)}, {fmt(hp.max as number)}]
+            </span>
+          </span>
+        )}
+      </div>
+      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
+        Where the observed value sits in its own history — descriptive, not a prediction.
+      </p>
+    </div>
+  );
+};
+
 /**
  * "Curiosity, not causation" — a deliberate editorial badge for a relationship
  * chart. A `correlation` surfaces Pearson r, n, optional 95% CI, and a
@@ -297,6 +394,14 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
     return (
       <CategoricalDecompositionBadge stats={stats} cat={stats.categorical_decomposition} />
     );
+  }
+  if (stats.relationship === 'period_return' || stats.period_return) {
+    if (!stats.period_return) return null;
+    return <PeriodReturnBadge stats={stats} ret={stats.period_return} />;
+  }
+  if (stats.relationship === 'historical_percentile' || stats.historical_percentile) {
+    if (!stats.historical_percentile) return null;
+    return <HistoricalPercentileBadge stats={stats} hp={stats.historical_percentile} />;
   }
   if (stats.relationship === 'concentration' || stats.concentration) {
     if (!stats.concentration) return null;
