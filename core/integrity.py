@@ -449,7 +449,17 @@ def _check_stats_per_visual(bundle, vis, where, findings):
         _verify_historical_percentile(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
-    if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
+    # This is the LEGACY heuristic for bivariate correlation badges WITHOUT explicit
+    # linkage: it infers the joined dataset by matching stats.n to a derived dataset's
+    # row count. A badge that names its source explicitly (source_dataset_id) is EXEMPT
+    # — its n is authoritatively verified against that named dataset by the relationship's
+    # dedicated verifier (_verify_model / _verify_concentration / _verify_period_return /
+    # _verify_historical_percentile / …), and the source may legitimately be a fresh (not
+    # derived) dataset whose row count this heuristic never considers. Running it there
+    # produces false n-consistency warnings (e.g. a period_return badge with n=periods on
+    # a fresh price series). Mirrors the has_explicit gate on the pearson_r path below.
+    if (isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool)
+            and "source_dataset_id" not in stats):
         matched = _find_matching_derived(bundle, int(claimed_n))
         if matched is None:
             # Is there any derived dataset at all whose n differs? Then flag the gap.
