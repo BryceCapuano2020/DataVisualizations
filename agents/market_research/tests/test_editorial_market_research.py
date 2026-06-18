@@ -273,5 +273,143 @@ class TestWiring(unittest.TestCase):
         self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in _fatals(findings)])
 
 
+# ---------------------------------------------------------------------------
+# Source-vetting (mr-source-*) — the adversarial source-appropriateness layer.
+# A well-provenanced authoritative source passes clean; thin / claim-mismatched /
+# non-authoritative sources flag as WARN (never fatal under the default policy).
+# ---------------------------------------------------------------------------
+def _dataset(ds_id="ds1", *, source_url="https://fred.stlouisfed.org/series/SP500",
+             publisher="Federal Reserve Bank of St. Louis (FRED)",
+             license="Public domain (U.S. Government work)",
+             retrieved_at=_VALID_AS_OF, derived_from=None, methodology_note=None):
+    ds = {
+        "id": ds_id,
+        "columns": [{"name": "date", "type": "date"}, {"name": "close", "type": "number"}],
+        "rows": [],
+        "source_url": source_url,
+        "publisher": publisher,
+        "license": license,
+        "retrieved_at": retrieved_at,
+    }
+    if derived_from is not None:
+        ds["derived_from"] = derived_from
+    if methodology_note is not None:
+        ds["methodology_note"] = methodology_note
+    return ds
+
+
+def _vis_with_stats(vis_id="v1", dataset_id="ds1", source_dataset_id="ds1",
+                    relationship="period_return"):
+    return {
+        "id": vis_id,
+        "dataset_id": dataset_id,
+        "caption": "A chart.",
+        "stats": {"relationship": relationship, "source_dataset_id": source_dataset_id},
+    }
+
+
+def _source_bundle(datasets, visuals):
+    """A structurally-plausible bundle carrying datasets + visuals for source-vetting tests."""
+    b = _base_bundle(
+        [_section("The index fell 3% over the week.", kind="move"),
+         _section("Rates set the backdrop.", kind="macro-backdrop")],
+        visuals=visuals,
+    )
+    b["datasets"] = datasets
+    return b
+
+
+def _source_checks(findings):
+    return [f.check for f in findings if f.check.startswith("mr-source-")]
+
+
+class TestSourceVetting(unittest.TestCase):
+    def test_well_provenanced_authoritative_source_clean(self):
+        # A complete, authoritative, claim-linked dataset raises NO source findings.
+        b = _source_bundle([_dataset("ds1")], [_vis_with_stats("v1", "ds1", "ds1")])
+        findings = _run(b)
+        self.assertEqual(_source_checks(findings), [], msg=[repr(f) for f in findings])
+        self.assertEqual(_fatals(findings), [])
+
+    def test_example_fixture_no_source_findings(self):
+        with open(_EXAMPLE_PATH) as fh:
+            bundle = json.load(fh)
+        self.assertEqual(_source_checks(_run(bundle)), [])
+
+    def test_missing_publisher_warns(self):
+        b = _source_bundle([_dataset("ds1", publisher="")], [_vis_with_stats()])
+        findings = _run(b)
+        self.assertIn("mr-source-provenance", _source_checks(findings))
+        self.assertEqual(_fatals(findings), [])
+
+    def test_unfetchable_source_url_warns(self):
+        b = _source_bundle([_dataset("ds1", source_url="see internal notes")], [_vis_with_stats()])
+        findings = _run(b)
+        self.assertIn("mr-source-provenance", _source_checks(findings))
+        self.assertEqual(_fatals(findings), [])
+
+    def test_bad_retrieved_at_warns(self):
+        b = _source_bundle([_dataset("ds1", retrieved_at="last Tuesday")], [_vis_with_stats()])
+        self.assertIn("mr-source-provenance", _source_checks(_run(b)))
+
+    def test_derived_without_methodology_warns(self):
+        b = _source_bundle(
+            [_dataset("ds1"),
+             _dataset("ds2", derived_from=["ds1"], methodology_note=None)],
+            [_vis_with_stats("v1", "ds1", "ds1")])
+        self.assertIn("mr-source-provenance", _source_checks(_run(b)))
+
+    def test_derived_with_methodology_clean(self):
+        b = _source_bundle(
+            [_dataset("ds1"),
+             _dataset("ds2", derived_from=["ds1"], methodology_note="Per-day pct change of ds1.")],
+            [_vis_with_stats("v1", "ds1", "ds1")])
+        self.assertEqual(_source_checks(_run(b)), [])
+
+    def test_stat_cites_unshipped_dataset_warns(self):
+        # source_dataset_id resolves to nothing shipped.
+        b = _source_bundle([_dataset("ds1")], [_vis_with_stats("v1", "ds1", "ghost")])
+        findings = _run(b)
+        self.assertIn("mr-source-claim-link", _source_checks(findings))
+        self.assertEqual(_fatals(findings), [])
+
+    def test_stat_dataset_mismatch_warns(self):
+        # The chart plots ds1 but the certified stat is computed from ds2 — proxy mismatch.
+        b = _source_bundle(
+            [_dataset("ds1"), _dataset("ds2")],
+            [_vis_with_stats("v1", "ds1", "ds2")])
+        self.assertIn("mr-source-claim-link", _source_checks(_run(b)))
+
+    def test_stat_without_source_dataset_id_no_link_warn(self):
+        # Absent source_dataset_id is the recompute gate's concern, not a link warn.
+        vis = {"id": "v1", "dataset_id": "ds1", "caption": "c", "stats": {"relationship": "correlation"}}
+        b = _source_bundle([_dataset("ds1")], [vis])
+        self.assertNotIn("mr-source-claim-link", _source_checks(_run(b)))
+
+    def test_non_authoritative_host_warns(self):
+        b = _source_bundle(
+            [_dataset("ds1", source_url="https://someanalyst.medium.com/my-take")],
+            [_vis_with_stats()])
+        findings = _run(b)
+        self.assertIn("mr-source-authority", _source_checks(findings))
+        self.assertEqual(_fatals(findings), [])
+
+    def test_authoritative_lookalike_host_not_flagged(self):
+        # A legitimate host that merely contains a flagged token as a substring is NOT matched.
+        b = _source_bundle(
+            [_dataset("ds1", source_url="https://data.max.com/series")],
+            [_vis_with_stats()])
+        self.assertNotIn("mr-source-authority", _source_checks(_run(b)))
+
+    def test_source_checks_promote_to_fatal_under_strict(self):
+        # The whole point: --strict makes these bite. Simulate by overriding the severity table.
+        strict_sev = dict(emr.MR_SEVERITY)
+        for k in ("mr-source-provenance", "mr-source-claim-link", "mr-source-authority"):
+            strict_sev[k] = "fatal"
+        b = _source_bundle([_dataset("ds1", publisher="")], [_vis_with_stats()])
+        findings = emr.run_editorial_checks(b, integrity.Finding, severity=strict_sev)
+        self.assertTrue(any(f.check == "mr-source-provenance" for f in _fatals(findings)))
+
+
 if __name__ == "__main__":
     unittest.main()

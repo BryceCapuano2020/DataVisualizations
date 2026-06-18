@@ -22,6 +22,24 @@ Checks (each a function appending via finding_factory):
   4. mr-advice              (fatal) — explicit recommendation constructions.
      mr-advice-ambiguous    (warn)  — bare imperative-ish verbs that COULD be advice.
   5. mr-macro-tether        (warn)  — a lone descriptive move with zero macro context is thin.
+  6. mr-source-provenance   (warn)  — a shipped dataset's provenance is incomplete/malformed.
+  7. mr-source-claim-link   (warn)  — a certified stat is attributed to a dataset other than the
+                                      one its own chart plots (or one not shipped at all).
+  8. mr-source-authority    (warn)  — a dataset's source_url sits on a non-authoritative
+                                      user-content / social host (heuristic, non-exhaustive).
+
+SOURCE-VETTING SEVERITY (PART of "free the source list" — owner-decided): checks 6-8 are the
+ADVERSARIAL source-appropriateness layer that lets the genre be source-agnostic without a hard-coded
+provider allowlist. They are deliberately WARN, not fatal, for three reasons: (a) the strict-sourcing
+PRESENCE bar (provenance fields required + non-empty, derived_from -> methodology_note, every stat
+recomputed from shipped rows) is ALREADY hard-gated upstream by the Go schema and the integrity
+recompute gate — checks 6-8 must not become a second, divergent hard gate; (b) the unknowable "is
+this source authoritative" judgment has no real registry to check against, so a brittle FATAL keyword
+rule would mostly false-positive — that judgment is delegated to the agent's own hostile-editor
+source-vetting pass (PROMPT.md Stage 2), and the code only flags STRUCTURAL signals it CAN check plus
+one soft host heuristic; (c) WARN is promoted to FATAL by `--strict` (the self-validate the PROMPT
+mandates), so these still bite where it counts. Net effect: nothing is loosened — presence/recompute
+stay fatal where they already were; this is an additive net, earlier-than-POST and adversarial.
 
 OVERLAP-EXCLUSION RULE (forecast + advice two-tier families): for each scanned text surface, first
 collect the (start, end) spans of every CLEAR-tier match, then run the AMBIGUOUS-tier patterns over
@@ -38,6 +56,7 @@ Stdlib only (runs in the scheduled-agent env, no pip).
 """
 
 import re
+from urllib.parse import urlparse
 
 from core import editorial_common
 # is_rfc3339 is the single source of truth (core/editorial_common), shared by the genre's
@@ -55,6 +74,9 @@ MR_SEVERITY = {
     "mr-advice": "fatal",
     "mr-advice-ambiguous": "warn",
     "mr-macro-tether": "warn",
+    "mr-source-provenance": "warn",
+    "mr-source-claim-link": "warn",
+    "mr-source-authority": "warn",
 }
 
 
@@ -285,6 +307,152 @@ def check_macro_tether(bundle, findings, finding_factory, severity):
 
 
 # ===========================================================================
+# Checks 6-8: SOURCE-VETTING (all warn). The adversarial source-appropriateness
+# layer that lets the genre be source-agnostic without a provider allowlist. See
+# the module docstring for the WARN-not-fatal severity rationale. These read
+# bundle["datasets"] / bundle["visuals"]; they are a clean no-op for the
+# prose-only fixtures the lint tests pass (no datasets -> nothing to vet).
+# ===========================================================================
+
+# A fetchable-LOOKING URL: an http(s) scheme + a host bearing a dot. This is a
+# SHAPE check (cheap, deterministic), NOT a liveness check — actual fetchability
+# is the agent's job at source time; this only flags empty/garbage source_urls
+# the local dry-run would otherwise miss (the dry-run skips jsonschema).
+_URL_SHAPE = re.compile(r"^https?://[^/\s]+\.[^/\s]+", re.IGNORECASE)
+
+# Non-authoritative user-content / social / blog hosts. A SMALL, NON-EXHAUSTIVE
+# heuristic — deliberately limited to platforms that publish user/forum/blog
+# content (never a primary/official keeper of market data). Matching is by
+# registered-domain suffix so subdomains (foo.blogspot.com) are caught and
+# unrelated hosts (max.com) are not. This is a WARN nudge, not an allowlist: a
+# host NOT on this list is NOT thereby blessed as authoritative — that judgment
+# is the agent's adversarial source-vetting pass (PROMPT.md Stage 2).
+_NON_AUTHORITATIVE_HOST_SUFFIXES = (
+    "blogspot.com", "wordpress.com", "medium.com", "substack.com",
+    "reddit.com", "twitter.com", "x.com", "facebook.com", "quora.com",
+    "stocktwits.com", "tumblr.com", "seekingalpha.com",
+)
+
+
+def _iter_datasets(bundle):
+    """Yield (i, dataset_dict) for every well-formed dataset; skips non-dicts."""
+    datasets = bundle.get("datasets") if isinstance(bundle, dict) else None
+    if not isinstance(datasets, list):
+        return
+    for i, ds in enumerate(datasets):
+        if isinstance(ds, dict):
+            yield i, ds
+
+
+def _nonempty(value) -> bool:
+    return isinstance(value, str) and value.strip() != ""
+
+
+def check_source_provenance(bundle, findings, finding_factory, severity):
+    """WARN when a shipped dataset's provenance is incomplete or malformed.
+
+    The PRESENCE of these fields is already a fatal Go-schema requirement; this is the earlier
+    (the local dry-run skips jsonschema) + shape-quality net: source_url must look fetchable,
+    publisher/license non-empty, retrieved_at a valid RFC3339, and a derived dataset (non-empty
+    derived_from) must carry a methodology_note. One finding per offending field."""
+    for i, ds in _iter_datasets(bundle):
+        url = ds.get("source_url")
+        if not _nonempty(url) or not _URL_SHAPE.match(url.strip()):
+            findings.append(finding_factory(
+                "mr-source-provenance", severity,
+                f"dataset {ds.get('id')!r} source_url is missing or not a fetchable-looking "
+                f"http(s) URL ({url!r}). Every sourced dataset must cite the URL it was fetched "
+                "and parsed from.",
+                f"datasets[{i}].source_url"))
+        if not _nonempty(ds.get("publisher")):
+            findings.append(finding_factory(
+                "mr-source-provenance", severity,
+                f"dataset {ds.get('id')!r} has no publisher. Name the authoritative body that "
+                "publishes this data.",
+                f"datasets[{i}].publisher"))
+        if not _nonempty(ds.get("license")):
+            findings.append(finding_factory(
+                "mr-source-provenance", severity,
+                f"dataset {ds.get('id')!r} has no license.",
+                f"datasets[{i}].license"))
+        if not is_rfc3339(ds.get("retrieved_at")):
+            findings.append(finding_factory(
+                "mr-source-provenance", severity,
+                f"dataset {ds.get('id')!r} retrieved_at is missing or not a valid RFC3339 "
+                f"timestamp ({ds.get('retrieved_at')!r}).",
+                f"datasets[{i}].retrieved_at"))
+        derived_from = ds.get("derived_from")
+        if isinstance(derived_from, list) and derived_from and not _nonempty(ds.get("methodology_note")):
+            findings.append(finding_factory(
+                "mr-source-provenance", severity,
+                f"dataset {ds.get('id')!r} is derived (derived_from={derived_from!r}) but carries "
+                "no methodology_note describing the derivation.",
+                f"datasets[{i}].methodology_note"))
+
+
+def check_source_claim_link(bundle, findings, finding_factory, severity):
+    """WARN when a certified stat is attributed to a dataset other than the one its own chart
+    plots, or to a dataset not shipped at all.
+
+    This is the structural form of "a source mismatched to the claim": the integrity gate recomputes
+    each badge from stats.source_dataset_id, so if that id does not resolve to a shipped dataset, or
+    differs from the visual's own dataset_id, the certified number does not measure what the chart
+    presents. Absent source_dataset_id is left to the recompute gate (and keeps prose-only lint
+    fixtures clean)."""
+    dataset_ids = {ds.get("id") for _, ds in _iter_datasets(bundle)}
+    visuals = bundle.get("visuals") if isinstance(bundle, dict) else None
+    if not isinstance(visuals, list):
+        return
+    for i, vis in enumerate(visuals):
+        if not isinstance(vis, dict):
+            continue
+        stats = vis.get("stats")
+        if not isinstance(stats, dict):
+            continue
+        sdid = stats.get("source_dataset_id")
+        if sdid is None:
+            continue  # recompute gate owns absence; nothing to link-check
+        if sdid not in dataset_ids:
+            findings.append(finding_factory(
+                "mr-source-claim-link", severity,
+                f"visual {vis.get('id')!r} stats cite source_dataset_id {sdid!r}, which is not a "
+                "shipped dataset. The certified stat must derive from a dataset present in this "
+                "bundle.",
+                f"visuals[{i}].stats.source_dataset_id"))
+            continue
+        vis_dsid = vis.get("dataset_id")
+        if _nonempty(vis_dsid) and vis_dsid != sdid:
+            findings.append(finding_factory(
+                "mr-source-claim-link", severity,
+                f"visual {vis.get('id')!r} plots dataset {vis_dsid!r} but its certified stat is "
+                f"computed from {sdid!r}. The badge and the chart must describe the same source — "
+                "a stat on a different series than the one shown reads as a proxy mismatch.",
+                f"visuals[{i}].stats.source_dataset_id"))
+
+
+def check_source_authority(bundle, findings, finding_factory, severity):
+    """WARN when a dataset's source_url host matches the small non-authoritative-host heuristic
+    (user-content / social / blog platforms). Non-exhaustive by design — a host NOT flagged is NOT
+    thereby authoritative; the real authoritative-source judgment is the agent's adversarial
+    source-vetting pass. This catches only the obvious 'sourced a number off a forum/blog' case."""
+    for i, ds in _iter_datasets(bundle):
+        url = ds.get("source_url")
+        if not _nonempty(url):
+            continue  # missing url is mr-source-provenance's concern
+        host = (urlparse(url.strip()).hostname or "").lower()
+        if not host:
+            continue
+        if any(host == s or host.endswith("." + s) for s in _NON_AUTHORITATIVE_HOST_SUFFIXES):
+            findings.append(finding_factory(
+                "mr-source-authority", severity,
+                f"dataset {ds.get('id')!r} is sourced from {host!r}, a user-content / social / blog "
+                "host — not an authoritative primary keeper of market data. Re-source it from an "
+                "authoritative publisher (the official agency, exchange, regulator, or data "
+                "provider) and confirm in your source-vetting pass why the source fits the claim.",
+                f"datasets[{i}].source_url"))
+
+
+# ===========================================================================
 # Entry point — mirrors the journalist's orchestration.
 # ===========================================================================
 def run_editorial_checks(bundle, finding_factory, severity=None):
@@ -303,5 +471,8 @@ def run_editorial_checks(bundle, finding_factory, severity=None):
     check_no_forecast(bundle, findings, finding_factory, severity)
     check_no_advice(bundle, findings, finding_factory, severity)
     check_macro_tether(bundle, findings, finding_factory, severity["mr-macro-tether"])
+    check_source_provenance(bundle, findings, finding_factory, severity["mr-source-provenance"])
+    check_source_claim_link(bundle, findings, finding_factory, severity["mr-source-claim-link"])
+    check_source_authority(bundle, findings, finding_factory, severity["mr-source-authority"])
 
     return findings
