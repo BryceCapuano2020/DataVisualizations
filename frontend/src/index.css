@@ -6,30 +6,37 @@
 
 /*
  * Color system — single source of truth.
- * Dark, journalistic "newsprint at night" palette. Every Tailwind color
- * token (ink / accent / surface) is wired to these variables in
- * tailwind.config.js, and the Vega chart theme reads them at runtime,
- * so this block is the only place the scheme is defined.
+ * "Throughline" runs a dark, warm "newsprint at night" palette: a near-black
+ * warm charcoal ground, warm off-white newsprint ink, and a single
+ * deliberate PERSIMMON signal accent (no stock Tailwind blue/indigo/violet).
+ * The warm-ink-on-warm-charcoal pairing gives the chrome a printed,
+ * archival character rather than a default-dark-mode look. Every Tailwind
+ * color token (ink / accent / surface) is wired to these variables in
+ * tailwind.config.js, and the Vega chart theme reads them at runtime, so
+ * this block is the only place the scheme is defined.
  */
 :root {
-  /* Surfaces — warm near-black, with a faintly cooler ink cast */
-  --color-surface: #0d0f14;        /* page background */
-  --color-surface-raised: #14171f; /* subtle raised band */
-  --color-surface-card: #171b24;   /* elevated cards / figures */
-  --color-surface-inset: #0f1218;  /* pills, code, recessed chips */
-  --color-surface-border: #262b36; /* hairlines */
-  --color-surface-border-strong: #343a48;
+  /* Surfaces — warm near-black charcoal, stepping up to raised ink panels */
+  --color-surface: #100f0d;        /* page background */
+  --color-surface-raised: #18160f; /* subtle raised band */
+  --color-surface-card: #1c1914;   /* elevated cards / figures */
+  --color-surface-inset: #131210;  /* pills, code, recessed chips */
+  --color-surface-border: #2c2820; /* hairlines */
+  --color-surface-border-strong: #3d382d;
 
   /* Ink — warm off-white "newsprint", stepping down to muted meta */
-  --color-ink: #f4f1ea;            /* headlines, primary */
-  --color-ink-light: #c9ccd4;      /* dek, strong body */
-  --color-ink-muted: #888e9c;      /* meta, captions, labels */
+  --color-ink: #f5f1e8;            /* headlines, primary */
+  --color-ink-light: #cdc7b9;      /* dek, strong body */
+  --color-ink-muted: #918b7c;      /* meta, captions, labels */
 
-  /* Accent — editorial blue, legible on dark; tint for tag fills */
-  --color-accent: #7ba8ff;
-  --color-accent-strong: #9dbdff;  /* hover */
-  --color-accent-tint: rgba(123, 168, 255, 0.12);
-  --color-on-accent: #0b0e15;      /* text atop a solid accent fill */
+  /* Accent — persimmon signal ink, legible on warm dark; tint for fills */
+  --color-accent: #e8704f;
+  --color-accent-strong: #f4875f;  /* hover / emphasis */
+  --color-accent-tint: rgba(232, 112, 79, 0.13);
+  --color-on-accent: #160d08;      /* text atop a solid accent fill */
+
+  /* The through-line: the brand's recurring hairline rule device. */
+  --throughline: rgba(232, 112, 79, 0.85);
 
   color-scheme: dark;
 }
@@ -50,6 +57,75 @@ body {
 /* Headlines get optical kerning + tight tracking for a printed feel */
 .font-display {
   font-feature-settings: 'kern', 'liga', 'dlig';
+}
+
+/* ---------------------------------------------------------------------------
+ * Brand — "Throughline" wordmark + the through-line rule device.
+ * The name's motif is a single hairline rule that threads across the layout.
+ * It appears: full-bleed beneath the masthead, as the wordmark's own underscore,
+ * and as section dividers in articles. Always the persimmon accent, always 1px.
+ * ------------------------------------------------------------------------- */
+
+/* The wordmark itself: Playfair, drawn tight, with deliberate identity. */
+.wordmark {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-weight: 800;
+  letter-spacing: -0.022em;
+  font-feature-settings: 'kern', 'liga', 'dlig';
+  color: var(--color-ink);
+  line-height: 0.95;
+}
+/* Small-caps "T·hroughline" lockup detail used at small sizes (nav/footer):
+   the leading cap stays full height, the rest reads as refined caps. */
+.wordmark-mark {
+  font-family: 'Playfair Display', Georgia, serif;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+/* The through-line: a 1px accent thread. As a standalone rule it carries a
+   short solid accent segment that fades into a hairline — a line "passing
+   through". Used full-bleed under the masthead and as a section divider. */
+.through-line {
+  position: relative;
+  height: 1px;
+  background: var(--color-surface-border);
+}
+.through-line::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 1px;
+  width: clamp(72px, 22%, 220px);
+  background: linear-gradient(90deg, var(--throughline) 0%, var(--throughline) 62%, transparent 100%);
+}
+/* Centered divider variant: the accent segment sits in the middle with a small
+   node, for between-section breaks in article bodies. */
+.through-divider {
+  position: relative;
+  height: 1px;
+  background: var(--color-surface-border);
+}
+.through-divider::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -2px;
+  height: 5px;
+  width: 5px;
+  transform: translateX(-50%) rotate(45deg);
+  background: var(--color-accent);
+}
+
+/* Eyebrow / kicker — small-cap meta label with tracked-out letterforms. */
+.kicker {
+  font-family: 'Libre Franklin', system-ui, sans-serif;
+  font-weight: 600;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.2em;
+  color: var(--color-ink-muted);
 }
 
 /* Slim, custom scrollbar so dark chrome stays consistent */
