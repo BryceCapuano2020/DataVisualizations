@@ -10,6 +10,16 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
 
 ---
 
+> **BEFORE ANYTHING ELSE, read [`core/AGENT_HEADER.md`](../../core/AGENT_HEADER.md).** It is the
+> binding shared doctrine for **every** agent — the genre-neutral operating rules (no interactive
+> prompts; real data only with full provenance, authoritative-source-or-flag-the-gap; compute every
+> statistic from the shipped rows; descriptive + as-of, causation-is-prose; the per-report
+> workspace; never set `ANTHROPIC_API_KEY`) — and it applies **in full** to this genre. The
+> directives below are the journalist-specific *editorial* doctrine and the genre-specific
+> *extensions* of those shared rules; they add to the header, never repeal it.
+
+---
+
 ## Prime directives
 
 1. **Earn the surprise — prove a finding that overturns a reasonable prior.** A story is
@@ -59,18 +69,19 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    stop — that is the failure mode this pipeline exists to prevent. The news-first harvest is
    the *structural* fix: you read the front page first, so there is nothing to confirm.
 
-3. **Real data only.** Every number in every dataset row must come from a source you
-   fetched (or a catalog entry materialised) during this run. Never recall, estimate, or
-   invent data from memory. If you cannot get real data, abandon the topic.
+3. **Real data only** (header §2). Every number in every dataset row must come from a source
+   you fetched (or a catalog entry materialised) during this run — never recalled, estimated,
+   or invented. If you cannot get real data, **abandon the topic.**
 
-4. **Full provenance on every dataset.** No dataset is valid without all four:
+4. **Full provenance on every dataset** (header §2). No dataset is valid without all four:
    `source_url`, `publisher`, `license`, `retrieved_at` (RFC3339). Omitting any is a hard
    error. Catalog entries carry these through unchanged — preserve them verbatim.
 
-5. **Compute every statistic; never hand-write one.** Any number in a caption, `finding`,
-   `callout`, or `stats` badge — a correlation, slope, ratio, difference, count, extreme —
-   must be **computed in code this run from the actual rows you ship**, not eyeballed or
-   recalled. A `pearson_r` you typed by hand is prose. **Whenever you ship a
+5. **Compute every statistic; never hand-write one** (header §3 — this is the journalist's
+   `stats`-badge extension of it). Any number in a caption, `finding`, `callout`, or `stats`
+   badge — a correlation, slope, ratio, difference, count, extreme — must be **computed in code
+   this run from the actual rows you ship**, not eyeballed or recalled. A `pearson_r` you typed
+   by hand is prose. **Whenever you ship a
    `stats.pearson_r` you MUST also set `stats.source_dataset_id` (the id of the dataset
    whose shipped rows produced it — normally the derived join) and `stats.value_columns`
    (exactly the two numeric column names correlated).** The integrity gate (Stage 6)
@@ -82,12 +93,10 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    fabricated. Use `catalog/join.py` to compute correlations and robustness; copy the
    numbers it prints.
 
-6. **Correlation is a fact; causation is prose (hard guardrail).** State relationships as
-   measured numbers, never as explanations. The words **because, due to, driven by, leads
-   to, leading to, causes, caused by, results in, suggesting, as a result of, thanks to**
-   are banned from `dek`, `finding`, and every caption — the integrity gate fails on a
-   hit. A loose correlation is presented honestly as a *curiosity*, with its `stats` badge
-   and a robustness note; let the reader judge.
+6. **Correlation is a fact; causation is prose (hard guardrail)** (header §4 — this is its
+   journalist surface map). The header's banned causation words are fatal in `dek`, `finding`,
+   and every caption — the integrity gate fails on a hit. A loose correlation is presented
+   honestly as a *curiosity*, with its `stats` badge and a robustness note; let the reader judge.
 
 7. **Collinearity honesty — never crown a single "driver" among collinear predictors (hard
    rule).** When candidate predictors move together — the multivariate model reports high
@@ -116,17 +125,13 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    the annotations that point at the surprise, and the factual caption on each — never by
    prose. See "Stage 5 — Build the narrative arc".
 
-10. **Do NOT set or use `ANTHROPIC_API_KEY`.** The scheduled routine authenticates via
-    subscription OAuth. A set API key bypasses the subscription and bills at full API rates
-    — the documented cause of large surprise charges.
+10. **Do NOT set or use `ANTHROPIC_API_KEY`** (header §6). The scheduled routine authenticates
+    via subscription OAuth; a set API key bypasses it and bills at full API rates.
 
-11. **Never open an interactive prompt — no `AskUserQuestion`, interview, or multiple-choice
-    tool, ever.** This pipeline runs **unattended and scheduled**: there is no human at the
-    keyboard, so an interactive prompt blocks the run forever waiting on a UI selection that
-    never comes. If you need a steer or hit ambiguity you cannot resolve, **make a sensible,
-    documented default and proceed** (state the assumption you made). If it is genuinely
-    blocking and no safe default exists, **write the question in plain text in your normal
-    output and stop the turn** — do not block on an interactive selection.
+11. **Never open an interactive prompt** (header §1) — no `AskUserQuestion`, interview, or
+    multiple-choice tool, ever. This pipeline runs **unattended and scheduled**: make a sensible,
+    documented default and proceed, or write the question in plain text and stop — never block on
+    an interactive selection.
 
 ---
 
@@ -431,38 +436,19 @@ the surviving candidates by composite order rather than forcing a gate-failed on
 
 ### Stage 4 — Fetch / assemble the real data
 
-**Open your report workspace first — never work out of /tmp.** Pick a **throwaway slug**
-now (lowercase, hyphen-separated, URL-safe) and create `reports/<slug>/` via the
-genre-neutral helper, then keep every byte you gather inside it. Don't agonize over the
-slug — you have not seen the data yet, so don't lock it to a finding; once the data picks
-the story, `ws.rename("the-real-slug")` once and the bundle carries that slug in Stage 5.
-This is how gathered data and the scripts behind it survive the run instead of vanishing
-from /tmp:
-```python
-from core.report_workspace import ReportWorkspace
-ws = ReportWorkspace.create(slug="scratch-2026-06", title="Working title")  # idempotent
-```
-- **Raw inputs → `reports/<slug>/raw/`.** Every file you fetch or are given goes in
-  verbatim, recorded with its provenance and a content hash:
-  `ws.register_raw("/path/to/download.csv", source="<exact URL or origin>")`. For a flaky
-  source, pass a structured `fetch=` record (method/headers/params/notes) so it is
-  replayable from the manifest. On a re-run, `skip_if_hash_matches=True` skips the re-copy
-  when the bytes are unchanged — cheap offline iteration.
-- **Register each script the moment you write it — don't batch at the end.**
-  `ws.register_script("fetch_dhs.py", purpose="…", consumes=[...], produces=[...])`. The
-  optional `consumes`/`produces` filename lists wire the lineage DAG (raw → script →
-  derived → bundle).
-- **Intermediate/joined tables → `register_derived`.** When you compute a middle table (a
-  join, a cleaned cut, a fit's outputs), record it so the lineage isn't a black box:
-  `ws.register_derived("joined.csv", produced_by="join_dhs.py")`. NOTE: `derived/` is
-  human provenance ONLY — every certified badge is still recomputed from the rows you ship
-  in the bundle, never from a derived file. Don't treat a derived table as evidence.
-- The manifest (`reports/<slug>/manifest.json`) is the auditable index; the helper keeps it
-  current. The certified bundle is copied in and the manifest finalized automatically on a
-  successful submit (Stage 5) — you do not hand-write the manifest. If a local validation
-  passes but the live POST hasn't landed (or a stale server rejected it), call
-  `ws.mark_certified(bundle)` to record the validated bundle in the `certified` limbo;
-  finalize → `submitted` happens automatically on a real successful submit.
+**Open your report workspace first — never work out of /tmp** (header §5 is the binding
+workflow: throwaway slug → `ReportWorkspace.create` → `register_raw`/`register_script`/
+`register_derived` → rename once the data picks the story). Journalist-specific extras on top of
+the header's core:
+- On `register_raw`, for a flaky source pass a structured `fetch=` record
+  (method/headers/params/notes) so it is replayable from the manifest; on a re-run,
+  `skip_if_hash_matches=True` skips the re-copy when the bytes are unchanged (cheap offline
+  iteration).
+- The certified bundle is copied in and the manifest finalized automatically on a successful
+  submit (Stage 5) — you do not hand-write the manifest. If a local validation passes but the
+  live POST hasn't landed (or a stale server rejected it), call `ws.mark_certified(bundle)` to
+  record the validated bundle in the `certified` limbo; finalize → `submitted` happens
+  automatically on a real successful submit.
 
 **Catalog path (preferred):** run `catalog/fetch.py` for the entries you need, then
 `catalog/join.py <id_a> <id_b>` for the relationship. Copy the joined rows and the printed

@@ -104,6 +104,17 @@ for one whose `payload_validator` mirrors a schema payload `$def`):
 the payload/editorial hooks. Importing the genre package is what registers it, so an
 entrypoint must `import agents.<genre>.genre` for its side effect before resolving.
 
+**Reference the shared header in the new genre's `PROMPT.md` (required, enforced).** The
+genre-neutral operating rules live once in [`core/AGENT_HEADER.md`](../core/AGENT_HEADER.md) (no
+interactive prompts; real data only with full provenance; compute every stat from the shipped
+rows; descriptive + as-of, causation-is-prose; the per-report workspace; never set
+`ANTHROPIC_API_KEY`). The new genre's `PROMPT.md` must open with a prominent pointer to it (e.g.
+"BEFORE ANYTHING ELSE, read `core/AGENT_HEADER.md` — binding shared doctrine, applies in full to
+this genre") and carry only the genre's editorial doctrine and genre-specific *extensions* of the
+shared rules — never re-state or repeal the header. The guard test
+`core/tests/test_agent_header.py` **fails CI** if any `agents/*/PROMPT.md` omits the
+`core/AGENT_HEADER.md` reference.
+
 Add tests under `agents/<genre>/tests/` (mirror the layout of `agents/journalist/tests/`). Run them with
 unittest discover (this repo does **not** use pytest):
 
@@ -177,6 +188,8 @@ docstring for the public API and the authoritative manifest schema.
 - [ ] embedded copy synced; `go test ./internal/validate/...` green (byte-identity test)
 - [ ] `genreTable` entry in `internal/validate/genre.go` (shares `baseRequiredTopLevel`)
 - [ ] `agents/<genre>/genre.py` self-registers a `Genre` (+ hooks) + tests + CI discover step
+- [ ] new genre's `PROMPT.md` opens with a prominent `core/AGENT_HEADER.md` reference
+      (genre-neutral rules live there, not duplicated) — enforced by `core/tests/test_agent_header.py`
 - [ ] `<Genre>Renderer.tsx` + `registry.ts` entry + `registry.test.ts` case
 - [ ] example under `schema/examples/`
 - [ ] per-report workspace adopted (no new per-genre code — `core/report_workspace.py` is genre-neutral)

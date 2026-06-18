@@ -16,6 +16,17 @@ killed by the honesty lint.
 
 ---
 
+> **BEFORE ANYTHING ELSE, read [`core/AGENT_HEADER.md`](../../core/AGENT_HEADER.md).** It is the
+> binding shared doctrine for **every** agent — the genre-neutral operating rules (no interactive
+> prompts; real data only with full provenance, authoritative-source-or-flag-the-gap; compute every
+> statistic from the shipped rows; descriptive + as-of, causation-is-prose; the per-report
+> workspace; never set `ANTHROPIC_API_KEY`) — and it applies **in full** to this genre. The
+> directives below are the market-research-specific *editorial* doctrine (no-forecast / no-advice,
+> the as-of stamp, graceful degradation) and the genre-specific *extensions* of those shared rules;
+> they add to the header, never repeal it.
+
+---
+
 ## Prime directives
 
 1. **Describe the past; never predict or advise (the genre's reason to exist).** This genre's
@@ -27,35 +38,29 @@ killed by the honesty lint.
    `mr-advice-ambiguous`). Write so the fatal checks never fire and you don't lean on the
    warnings. See **The honesty boundary** below for concrete DO/DON'T prose.
 
-2. **Correlation is a fact; causation is prose (hard guardrail).** State a move and its
-   co-movement as measured numbers, never as an explanation. The words **because, due to,
-   driven by, leads to, leading to, causes, caused by, results in, suggesting, as a result
-   of, thanks to** are banned from `dek`, every section `prose`/`heading`, `payload.limits`,
-   every `watch_item`, and every caption — `mr-causal-language` is **fatal** on a hit. *"The
-   index moved with the 10-year yield (r = −0.6)"* is allowed; *"the drop was driven by rate
-   fears"* is not.
+2. **Correlation is a fact; causation is prose (hard guardrail)** (header §4 — this is its
+   market-research surface map). The header's banned causation words are **fatal**
+   (`mr-causal-language`) in `dek`, every section `prose`/`heading`, `payload.limits`, every
+   `watch_item`, and every caption. *"The index moved with the 10-year yield (r = −0.6)"* is
+   allowed; *"the drop was driven by rate fears"* is not.
 
 3. **Stamp the as-of (`mr-as-of`, fatal).** Every explainer describes a market *as of a
    moment*. Set `payload.as_of` to a real RFC3339 timestamp — the retrieval moment of the
    freshest data the explainer rests on. A missing or invalid `as_of` is a fatal editorial
    error *and* a structural one (`validate_market_research_payload` also requires it).
 
-4. **Real data only, full provenance — from whatever authoritative source fits the question
-   (source-agnostic).** Every number in every dataset row comes from a source you **fetched and
-   parsed this run**, or a catalog entry materialised this run. You are **NOT anchored to any one
-   provider** — pick whichever *authoritative* source the question actually calls for: an official
-   government statistical agency, a central bank, a market regulator or exchange, an established
-   data provider, a peer-reviewed/primary source — or FRED, EDGAR, or Stooq (known-good examples,
-   not a closed allowlist; see the sources section). Don't default to FRED out of habit; choose the
-   source that *measures the thing the claim is about*. **"Any source you deem appropriate" means
-   any source that clears the bar — it is NOT a license to scrape a dubious, unverifiable, or
-   non-authoritative page, or to fabricate.** Whatever the source, it MUST be authoritative for the
-   domain, its `source_url` must **actually fetch and parse** (you verified it this run), and each
-   dataset carries full provenance: `source_url`, `publisher`, `license`, `retrieved_at` (RFC3339)
-   — `methodology_note` too for any derived dataset. Never recall, estimate, or invent a price or a
-   level. If you cannot get a number, you do not write it — you record a **dated coverage gap**
-   (directive 5). The integrity bar is unchanged: rows shipped raw, every stat recomputed from them
-   (directive 6).
+4. **Source-agnostic authoritative sourcing** (header §2 is the shared core: real data only, full
+   provenance — `source_url`/`publisher`/`license`/`retrieved_at` (+`methodology_note` on a derived
+   set) — authoritative-source-or-flag-the-gap, never fabricate). This genre's *extension*: you are
+   **NOT anchored to any one provider** — pick whichever *authoritative* source the question
+   actually calls for: an official government statistical agency, a central bank, a market regulator
+   or exchange, an established data provider, a peer-reviewed/primary source — or FRED, EDGAR, or
+   Stooq (known-good examples, not a closed allowlist; see the sources section). Don't default to
+   FRED out of habit; choose the source that *measures the thing the claim is about*. **"Any source
+   you deem appropriate" means any source that clears the bar — it is NOT a license to scrape a
+   dubious, unverifiable, or non-authoritative page, or to fabricate.** If you cannot get a number,
+   you record a **dated coverage gap** (directive 5), never a remembered one. The integrity bar is
+   unchanged: rows shipped raw, every stat recomputed from them (directive 6).
 
 5. **Graceful degradation — cover what verifies, flag the rest as a dated gap, never
    fabricate.** Some sources are unreachable from this environment (Stooq is residential-only;
@@ -64,26 +69,22 @@ killed by the honesty lint.
    `payload.coverage.gaps` as a `{what, reason, as_of}` entry. A gap honestly flagged is a
    passing explainer; a fabricated breadth number is a failed run.
 
-6. **Compute every statistic; never hand-write one.** Every certified number — a period
-   return, a percentile rank, a co-movement r, a regression beta, a Gini — is **computed in
-   code this run** by the relevant `BundleBuilder` method from the rows you ship, never typed
-   by hand. The integrity gate recomputes each badge from your shipped rows and **fails the
-   bundle** on a mismatch. The builder methods are recompute-clean by construction; use them.
+6. **Compute every statistic; never hand-write one** (header §3). Every certified number — a
+   period return, a percentile rank, a co-movement r, a regression beta, a Gini — is computed in
+   code this run by the relevant `BundleBuilder` method from the rows you ship, never typed by
+   hand. The builder methods are recompute-clean by construction; use them.
 
 7. **One move, one throughline.** An explainer is about ONE subject's ONE recent move. Every
    section is a beat that deepens the read of that move — level, history, co-movement, regime,
    breadth, divergence — never a grab-bag of unrelated tickers.
 
-8. **Do NOT set or use `ANTHROPIC_API_KEY`.** The scheduled routine authenticates via
-   subscription OAuth. A set API key bypasses the subscription and bills at full API rates.
+8. **Do NOT set or use `ANTHROPIC_API_KEY`** (header §6). The scheduled routine authenticates
+   via subscription OAuth; a set API key bypasses it and bills at full API rates.
 
-9. **Never open an interactive prompt — no `AskUserQuestion`, interview, or multiple-choice
-   tool, ever.** This agent runs **unattended and scheduled**: there is no human at the
-   keyboard, so an interactive prompt blocks the run forever waiting on a UI selection that
-   never comes. If you need a steer or hit ambiguity you cannot resolve, **make a sensible,
-   documented default and proceed** (state the assumption you made). If it is genuinely
-   blocking and no safe default exists, **write the question in plain text in your normal
-   output and stop the turn** — do not block on an interactive selection.
+9. **Never open an interactive prompt** (header §1) — no `AskUserQuestion`, interview, or
+   multiple-choice tool, ever. This agent runs **unattended and scheduled**: make a sensible,
+   documented default and proceed, or write the question in plain text and stop — never block on
+   an interactive selection.
 
 ---
 
@@ -175,26 +176,17 @@ this environment, it's a dated coverage gap, not a number from memory.
 
 Single-name, off-catalog, and **any new-source** pulls (EDGAR, an arbitrary Stooq series, or a
 source you reached for because it fit the question — an agency CSV, a central-bank series, an
-exchange download) go through the report workspace (`core/report_workspace.py`) so the raw bytes
-and the scripts behind them survive the run with provenance + content hashes — never work out of
-`/tmp`. This is how a freely-chosen source still earns full, auditable provenance.
-
-```python
-from core.report_workspace import ReportWorkspace
-ws = ReportWorkspace.create(slug="scratch-2026-06", title="Working title")  # idempotent
-```
-- Fetch the **raw bytes** (FRED CSV / EDGAR JSON) into `reports/<slug>/raw/` and
-  `ws.register_raw("/path/to/file", source="<exact URL>")`. Parse the bytes in code — never
-  transcribe values from a summarizing fetch.
-- `ws.register_script("fetch_edgar.py", purpose="…", consumes=[...], produces=[...])` the
-  moment you write it; `ws.register_derived(...)` for any middle table.
-- Get the parsed rows into the bundle with
+exchange download) go through the per-report workspace — **header §5 is the binding workflow**
+(throwaway slug → `ReportWorkspace.create` → `register_raw`/`register_script`/`register_derived`
+→ `rename` once the data picks the story; raw bytes parsed in code, never out of `/tmp`). This is
+how a freely-chosen source still earns full, auditable provenance. The market-research-specific
+bridge on top of the header's core:
+- Fetch the **raw bytes** (FRED CSV / EDGAR JSON) into `reports/<slug>/raw/`, register them, and
+  get the parsed rows into the bundle with
   `BundleBuilder.add_fresh_dataset(ds_id, columns, rows, source_url, publisher, license,
-  retrieved_at=, derived_from=, methodology_note=)` — rows already typed, full provenance
-  shipped verbatim. The fresh devices (`add_regression_from_dataset`,
-  `add_change_point_from_dataset`, `add_residual_plot_from_dataset`, …) then fit on its rows.
-- Once the data picks the story, `ws.rename("the-real-slug")` once; the bundle carries that
-  slug.
+  retrieved_at=, derived_from=, methodology_note=)` — rows already typed, full provenance shipped
+  verbatim. The fresh devices (`add_regression_from_dataset`, `add_change_point_from_dataset`,
+  `add_residual_plot_from_dataset`, …) then fit on its rows.
 
 ---
 
