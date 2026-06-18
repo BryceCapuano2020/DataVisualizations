@@ -4,9 +4,13 @@ import { getStory } from '../api/client';
 import type { Story } from '../types/story';
 import { getRenderer } from '../renderers/registry';
 import exampleStory from '../data/example-story.json';
+import { Wordmark, ThroughRule } from '../components/Brand';
 
 /** Residual columns that mark a "defiers" (residuals-as-subject) dataset. */
 const DEFIER_COLUMNS = ['predicted', 'residual', 'residual_z'];
+
+/** Shared reading measure for article prose + chrome. */
+const CONTAINER = 'mx-auto w-full max-w-3xl px-5 sm:px-8';
 
 /**
  * A story is "structure-first" (typology or defiers) — not a belief-flip — when
@@ -22,6 +26,24 @@ export function isStructureFirstStory(story: Story): boolean {
     return DEFIER_COLUMNS.every(c => names.has(c));
   });
 }
+
+/** Full-bleed brand bar shown atop every article, consistent with the landing. */
+const ArticleMasthead: React.FC = () => (
+  <header>
+    <div className="border-b border-surface-border">
+      <div className={`${CONTAINER} flex items-center justify-between py-3.5`}>
+        <Wordmark as="link" size="sm" />
+        <Link
+          to="/"
+          className="kicker transition-colors hover:text-accent"
+        >
+          ← All stories
+        </Link>
+      </div>
+    </div>
+    <ThroughRule />
+  </header>
+);
 
 export const StoryPage: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
@@ -51,17 +73,35 @@ export const StoryPage: React.FC = () => {
 
   if (loading) {
     return (
-      <div className="flex items-center justify-center min-h-[40vh]">
-        <div className="animate-pulse text-ink-muted">Loading story…</div>
+      <div className="min-h-screen">
+        <ArticleMasthead />
+        <div className={`${CONTAINER} animate-pulse py-16`}>
+          <div className="mb-5 h-2.5 w-32 rounded bg-surface-border-strong/60" />
+          <div className="mb-3 h-9 w-[92%] rounded bg-surface-border-strong/50" />
+          <div className="mb-7 h-9 w-[70%] rounded bg-surface-border-strong/50" />
+          <div className="mb-2.5 h-4 w-full rounded bg-surface-border/70" />
+          <div className="h-4 w-[85%] rounded bg-surface-border/70" />
+        </div>
       </div>
     );
   }
 
   if (error || !story) {
     return (
-      <div className="text-center py-20">
-        <p className="text-ink-muted mb-4">{error ?? 'Story not found.'}</p>
-        <Link to="/" className="text-accent hover:underline">← Back to home</Link>
+      <div className="min-h-screen">
+        <ArticleMasthead />
+        <div className="py-24 text-center">
+          <p className="font-display text-2xl font-semibold text-ink">Story not found</p>
+          <p className="mx-auto mt-3 max-w-sm font-serif text-[15px] leading-relaxed text-ink-muted">
+            {error ?? 'This story may have been unpublished or moved.'}
+          </p>
+          <Link
+            to="/"
+            className="mt-6 inline-block kicker text-accent hover:text-accent-strong"
+          >
+            ← Back to Throughline
+          </Link>
+        </div>
       </div>
     );
   }
@@ -70,30 +110,31 @@ export const StoryPage: React.FC = () => {
   const renderer = getRenderer(story.agent_type);
 
   return (
-    <article className="mx-auto max-w-3xl px-4 py-12 sm:px-6 sm:py-16">
-      <Link
-        to="/"
-        className="mb-10 inline-block text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-muted hover:text-accent"
-      >
-        ← DataViz
-      </Link>
-      {usingMock && (
-        <div className="mb-6 rounded-lg border border-amber-500/25 bg-amber-500/10 px-4 py-2.5 text-sm text-amber-300">
-          Dev mode — rendering bundled example story (API not reachable).
+    <div className="min-h-screen">
+      <ArticleMasthead />
+      <article className={`${CONTAINER} py-12 sm:py-16`}>
+        {usingMock && (
+          <div className="mb-8 rounded-md border border-accent/25 bg-accent-tint px-4 py-2.5 text-sm text-ink-light">
+            Preview mode — rendering the bundled example story (live API not reachable).
+          </div>
+        )}
+        {React.createElement(renderer, {
+          story,
+          findingVariant: structureFirst ? 'structure' : 'flip',
+        })}
+        <div className="mt-16">
+          <ThroughRule />
+          <div className="flex items-center justify-between pt-6">
+            <Link
+              to="/"
+              className="kicker text-ink-muted transition-colors hover:text-accent"
+            >
+              ← All stories
+            </Link>
+            <Wordmark as="link" size="sm" />
+          </div>
         </div>
-      )}
-      {React.createElement(renderer, {
-        story,
-        findingVariant: structureFirst ? 'structure' : 'flip',
-      })}
-      <div className="mt-14 border-t border-surface-border pt-6">
-        <Link
-          to="/"
-          className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-muted hover:text-accent"
-        >
-          ← All stories
-        </Link>
-      </div>
-    </article>
+      </article>
+    </div>
   );
 };

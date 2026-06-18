@@ -3,6 +3,7 @@ import type { MarketResearchPayload } from '../types/story';
 import { StoryHeader } from '../components/StoryHeader';
 import { VisualBlock } from '../components/VisualBlock';
 import { SourceList } from '../components/SourceList';
+import { ThroughDivider } from '../components/Brand';
 import type { StoryRendererProps } from './registry';
 
 function formatAsOf(iso: string): string {
@@ -71,15 +72,18 @@ export const MarketResearchStoryRenderer: React.FC<StoryRendererProps> = ({
         )}
       </section>
 
-      {/* Ordered explainer sections; each references charts by visual id. */}
+      {/* Ordered explainer sections; each references charts by visual id. The
+          through-line divider carries the brand motif between sections. */}
       {sections.map((section, i) => (
         <section key={i} className="mb-12">
-          <div className="mb-4 flex items-center gap-3">
-            <span className="h-3 w-[3px] rounded-full bg-accent" />
-            <h2 className="font-display text-2xl font-bold leading-tight tracking-[-0.01em] text-ink">
-              {section.heading}
-            </h2>
+          {i > 0 && <ThroughDivider className="mb-12" />}
+          <div className="mb-3 flex items-baseline gap-2.5">
+            <span className="kicker text-accent">{String(i + 1).padStart(2, '0')}</span>
+            <span aria-hidden className="kicker text-ink-muted/50">—</span>
           </div>
+          <h2 className="mb-4 font-display text-[1.65rem] font-bold leading-tight tracking-[-0.01em] text-ink">
+            {section.heading}
+          </h2>
           <p className="font-serif text-lg leading-relaxed text-ink-light max-w-2xl">
             {section.prose}
           </p>
