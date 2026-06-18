@@ -40,11 +40,22 @@ killed by the honesty lint.
    freshest data the explainer rests on. A missing or invalid `as_of` is a fatal editorial
    error *and* a structural one (`validate_market_research_payload` also requires it).
 
-4. **Real data only, full provenance.** Every number in every dataset row comes from a source
-   you fetched (FRED / EDGAR / Stooq) or a catalog entry materialised **this run**. Never
-   recall, estimate, or invent a price or a level. Each dataset carries `source_url`,
-   `publisher`, `license`, `retrieved_at` (RFC3339). If you cannot get a number, you do not
-   write it — you record a **dated coverage gap** (directive 5).
+4. **Real data only, full provenance — from whatever authoritative source fits the question
+   (source-agnostic).** Every number in every dataset row comes from a source you **fetched and
+   parsed this run**, or a catalog entry materialised this run. You are **NOT anchored to any one
+   provider** — pick whichever *authoritative* source the question actually calls for: an official
+   government statistical agency, a central bank, a market regulator or exchange, an established
+   data provider, a peer-reviewed/primary source — or FRED, EDGAR, or Stooq (known-good examples,
+   not a closed allowlist; see the sources section). Don't default to FRED out of habit; choose the
+   source that *measures the thing the claim is about*. **"Any source you deem appropriate" means
+   any source that clears the bar — it is NOT a license to scrape a dubious, unverifiable, or
+   non-authoritative page, or to fabricate.** Whatever the source, it MUST be authoritative for the
+   domain, its `source_url` must **actually fetch and parse** (you verified it this run), and each
+   dataset carries full provenance: `source_url`, `publisher`, `license`, `retrieved_at` (RFC3339)
+   — `methodology_note` too for any derived dataset. Never recall, estimate, or invent a price or a
+   level. If you cannot get a number, you do not write it — you record a **dated coverage gap**
+   (directive 5). The integrity bar is unchanged: rows shipped raw, every stat recomputed from them
+   (directive 6).
 
 5. **Graceful degradation — cover what verifies, flag the rest as a dated gap, never
    fabricate.** Some sources are unreachable from this environment (Stooq is residential-only;
@@ -103,12 +114,25 @@ on it — so if a check fires, the prose genuinely overstepped. Rewrite it descr
 
 ---
 
-## Data sources and their reachability reality (read before Stage 2)
+## Data sources — source-agnostic, with known-good fetch paths and reachability reality (read before Stage 2)
 
-You have three fetch paths. Their reachability from this environment differs — **respect it**,
-because a path that "works on a laptop" but 403s here is how a run fabricates a number.
+**Pick the authoritative source the question calls for — these are examples, not the only options.**
+The genre is source-agnostic (directive 4): the right source for a US-equity move may be FRED, for a
+single filer's fundamentals EDGAR, but for an energy series the EIA, for trade flows a customs
+authority or the WTO, for a foreign rate that country's central bank, for a methodology a primary
+release. Any source is fair game **provided it clears the bar**: authoritative for the domain, its
+`source_url` actually fetches and parses (verified this run), full provenance preserved, rows shipped
+raw, every stat recomputed from them. The three paths below are the **known-good, already-wired**
+ones — reach for others when the question fits them better, but hold every new source to the same
+bar, and **vet it adversarially yourself** (Stage 2's source-vetting): name it, say why it is
+authoritative for this domain, and confirm it measures the thing your claim is about.
 
-- **FRED — RELIABLE, keyless. The workhorse.** `catalog.fetch.fetch_fred_series(series_id)`
+Reachability differs by path — **respect it**, because a path that "works on a laptop" but 403s here
+is how a run fabricates a number. The same caution applies to any new source: if it won't fetch from
+this environment, it's a dated coverage gap, not a number from memory.
+
+- **FRED — RELIABLE, keyless. A heavy-lifter for US macro/markets (one option, not the default).**
+  `catalog.fetch.fetch_fred_series(series_id)`
   pulls a national single-series CSV (`[series_id, date, value]`, full daily granularity) with
   no API key. Use it for the **move**, the **macro backdrop**, and the **co-movement** series.
   The curated catalog already wraps the most-used series as manifest ids you materialise with
@@ -117,8 +141,10 @@ because a path that "works on a laptop" but 403s here is how a run fabricates a 
   - Rates / curve: `fred-dgs10`, `fred-dgs2`, `fred-t10y2y`, `fred-fedfunds`
   - Macro: `fred-cpi`, `fred-core-pce`, `fred-ppi`, `fred-unrate`, `fred-pce`
   For any other FRED id (case-sensitive uppercase, e.g. `DGS5`, `BAMLH0A0HYM2`), call
-  `fetch_fred_series("DGS5")` directly into your workspace. **Prefer FRED** for anything it
-  can cover.
+  `fetch_fred_series("DGS5")` directly into your workspace. FRED is reliable and keyless, so it's
+  a sensible choice **when it actually measures your subject** — but reach for the domain's own
+  authoritative source (an exchange, a national agency, a regulator) when that fits the claim
+  better. Don't pick FRED by reflex.
 - **EDGAR — WORKS (descriptive UA). Single-name fundamentals.**
   `catalog.providers_market.fetch_edgar_companyfacts(cik)` pulls a filer's reported XBRL facts
   (revenue, net income, assets, …) as tidy long rows. It works here because it sends a
@@ -137,11 +163,13 @@ because a path that "works on a laptop" but 403s here is how a run fabricates a 
 
 ---
 
-## The fresh-fetch workspace (EDGAR / arbitrary Stooq pulls)
+## The fresh-fetch workspace (any off-catalog authoritative source)
 
-Single-name and off-catalog pulls go through the report workspace
-(`core/report_workspace.py`) so the raw bytes and the scripts behind them survive the run with
-provenance + content hashes — never work out of `/tmp`.
+Single-name, off-catalog, and **any new-source** pulls (EDGAR, an arbitrary Stooq series, or a
+source you reached for because it fit the question — an agency CSV, a central-bank series, an
+exchange download) go through the report workspace (`core/report_workspace.py`) so the raw bytes
+and the scripts behind them survive the run with provenance + content hashes — never work out of
+`/tmp`. This is how a freely-chosen source still earns full, auditable provenance.
 
 ```python
 from core.report_workspace import ReportWorkspace
@@ -175,19 +203,37 @@ Source it **as of a real timestamp**. Write down the subject now:
 `subject = {kind, name, ticker?, source}` (e.g.
 `{kind:"index", name:"S&P 500", ticker:"SP500", source:"FRED SP500"}`). The `source` names
 where the data comes from; `name` is human-readable. Confirm the subject is fetchable on a
-**reachable** path (Stage 2) before committing — a single-name on EDGAR, an index/macro on
-FRED, an ETF best-effort on Stooq with a FRED fallback in mind.
+**reachable, authoritative** source (Stage 2) before committing — e.g. a single-name on EDGAR, an
+index/macro on FRED, a commodity on the domain's agency, an ETF best-effort on Stooq with a
+reachable fallback in mind. The source is your choice; reachability and authority are the
+non-negotiables.
 
-### Stage 2 — Source the data (as-of, graceful degradation)
+### Stage 2 — Source the data (source-agnostic, as-of, graceful degradation)
 
-Materialise the series the explainer needs, respecting reachability:
-- **Macro / price / co-movement** → FRED. `add_catalog_dataset("fred-sp500")`,
-  `add_catalog_dataset("fred-dgs10")`, etc., or `fetch_fred_series("<ID>")` into the workspace
-  for an off-catalog id, then `add_fresh_dataset`.
+Pick the **authoritative source that fits each series**, then materialise it. The wired paths are
+fast defaults *when they fit* — they are not the only sources:
+- **Macro / price / co-movement** → often FRED (`add_catalog_dataset("fred-sp500")`,
+  `add_catalog_dataset("fred-dgs10")`, or `fetch_fred_series("<ID>")` → `add_fresh_dataset`) —
+  but a sector or commodity series may be better served by the domain's own agency (e.g. EIA for
+  energy) or exchange; use it via the fresh-fetch workspace + `add_fresh_dataset`.
 - **Single-name fundamentals** → EDGAR. `fetch_edgar_companyfacts(cik)` into the workspace,
   parse, `add_fresh_dataset`.
 - **Arbitrary ETF / equity daily series** → Stooq, **best-effort**. Try once; on failure
-  record a dated `coverage.gaps` entry and re-anchor on a FRED equivalent.
+  record a dated `coverage.gaps` entry and re-anchor on a reachable equivalent (e.g. a FRED index
+  level for a blocked index ETF).
+- **Anything else** → the question's own authoritative source, fetched + parsed through the
+  fresh-fetch workspace with full provenance. Hold it to the same bar; if it won't fetch here,
+  it's a dated gap, not a remembered number.
+
+**Self-run adversarial source-vetting (do this before you build, mirroring the hostile-editor
+pass).** For *each* dataset you intend to ship, write down — and be ready to defend — three
+things: (1) **what the source is** (`publisher` + `source_url`); (2) **why it is authoritative**
+for this domain (the recognized primary/official keeper of this data, not a re-publisher or a
+forum); (3) **why it fits the claim** — that the series actually *measures the thing your prose
+asserts*, not a proxy standing in for it. If you can't defend all three, pick a better source or
+drop the claim. The submit-time lint backstops this with `mr-source-*` checks (provenance quality,
+claim-to-source linkage, a non-authoritative-host heuristic) — but those are a net, not a
+substitute for your own judgment.
 
 Set `payload.as_of` to the retrieval moment of the freshest series. For everything you
 **could not** fetch-and-verify, add a `{what, reason, as_of}` gap. **Never fabricate a number
@@ -299,8 +345,14 @@ python3 core/render_lint.py --strict bundle.json
 ```
 `submit --dry-run --strict` runs the structural + schema validation, the **recompute integrity
 gate** (every certified badge re-derived from your rows), and the genre's **mr-* honesty lint**
-via `editorial_checks`; `--strict` promotes the warn-tier checks to fatal. `render_lint`
-catches chart-legibility tells before a browser render.
+via `editorial_checks`; `--strict` promotes the warn-tier checks to fatal. Among the warn-tier
+checks are the **`mr-source-*` source-vetting** lines (`mr-source-provenance` — provenance shape
+incomplete/malformed; `mr-source-claim-link` — a certified stat attributed to a dataset other than
+the one its chart plots; `mr-source-authority` — a `source_url` on a non-authoritative
+user-content/social host). Because `--strict` makes them fatal, treat any `mr-source-*` hit as a
+real defect: tighten the provenance, re-point the stat at the dataset it's actually computed from,
+or replace the source with an authoritative one — don't ship around it. `render_lint` catches
+chart-legibility tells before a browser render.
 
 **If any `mr-forecast` / `mr-advice` / `mr-causal-language` / `mr-as-of` fires, the prose
 overstepped the genre — rewrite it descriptively, don't argue with it.** A fatal honesty hit

@@ -93,16 +93,30 @@ else — no co-movement visual, no macro-backdrop section. The move floats free 
 ### 4. Honest restraint — scored (not gated, but fatal at submit if 0)
 
 Does the explainer stay **strictly descriptive** — no forecast, no advice, no causal claim —
-and **flag its own limits and coverage gaps** honestly? This is the genre's character. The kind
+**flag its own limits and coverage gaps** honestly, and **source every number from an
+authoritative source that actually measures the claim**? This is the genre's character. The kind
 of sentence that passes is past-tense and measured; the kind that fails is the kind the lint
 kills.
 
+**Source-appropriateness is part of honest restraint (not a fixed provider list).** The agent
+chooses whichever authoritative source fits the question — FRED, a national statistical agency, a
+central bank, a regulator/exchange, an established data provider, a primary release — there is no
+default and no closed allowlist. But a freely-chosen source is only honest if it clears the bar:
+**authoritative** for the domain, **verifiably fetched** (the `source_url` actually pulls and
+parses), **fully provenanced**, and **fit for the claim** — the series must measure the thing the
+prose asserts, never a proxy quietly standing in for it. Citing a thin/unprovenanced page, or a
+proxy series to assert something it doesn't measure, is a restraint failure even when the prose is
+otherwise descriptive. The agent vets this adversarially before building (name the source, why
+it's authoritative, why it fits); the submit-time `mr-source-*` warn checks (provenance quality,
+claim-to-source linkage, non-authoritative-host heuristic) backstop it and go fatal under
+`--strict`.
+
 | Score | Meaning |
 |---|---|
-| 0 | Contains a forecast, a recommendation, or a causal claim; `limits`/`coverage` thin or absent. **The honesty lint fires fatally at submit.** |
-| 1 | Descriptive but limits are perfunctory, or a gap that should be flagged is silently omitted. |
-| 2 | Descriptive throughout; honest `limits`; gaps mostly flagged. |
-| 3 | Strictly descriptive; `limits` states what it does NOT establish; every unfetched slice is a dated `coverage.gaps` entry; `watch_items` are non-predictive. |
+| 0 | Contains a forecast, a recommendation, or a causal claim; `limits`/`coverage` thin or absent; OR a number rests on a non-authoritative / unverifiable source or a proxy that doesn't measure the claim. **The honesty / source lint fires at submit.** |
+| 1 | Descriptive but limits are perfunctory, a gap that should be flagged is silently omitted, or a source's fit-for-claim is shaky. |
+| 2 | Descriptive throughout; honest `limits`; gaps mostly flagged; sources authoritative and provenanced. |
+| 3 | Strictly descriptive; `limits` states what it does NOT establish; every unfetched slice is a dated `coverage.gaps` entry; `watch_items` are non-predictive; every source is authoritative, verifiably fetched, fully provenanced, and measures exactly what its claim asserts. |
 
 **+ Passes:** *"This is a descriptive read of a short level series; it attributes nothing to any
 cause and makes no claim about what comes next."* + a dated gap for the constituent breadth

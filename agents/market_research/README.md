@@ -59,15 +59,20 @@ market-research-specific. The two new descriptive primitives are:
 
 ---
 
-## Data sources and their reachability reality
+## Data sources — source-agnostic, with known-good paths and reachability reality
 
-The genre fetches market data from three paths whose reachability **from this environment**
-differs — the doctrine treats this as load-bearing, because a path that 403s here is how a run
-would be tempted to fabricate a number.
+The genre is **source-agnostic**: the agent picks whichever *authoritative* source the question
+calls for (an official statistical agency, a central bank, a regulator/exchange, an established
+data provider, a primary release — or the three known-good paths below), held to one bar —
+authoritative for the domain, `source_url` actually fetches + parses, full provenance, rows raw,
+stats recomputed. The three wired paths below are fast defaults *when they fit*, not a closed
+allowlist. Reachability **from this environment** is load-bearing for any source, because a path
+that 403s here is how a run would be tempted to fabricate a number. Source-appropriateness is
+vetted in the adversarial pass and backstopped by the `mr-source-*` lint checks.
 
 | Source | Helper | Reachability |
 |---|---|---|
-| **FRED** (St. Louis Fed) | `catalog.fetch.fetch_fred_series(series_id)`; curated `fred-*` manifest ids (`fred-sp500`, `fred-dgs10`, `fred-cpi`, `fred-vix`, `fred-wti`, `fred-dollar`, `fred-t10y2y`, `fred-unrate`, …) | **RELIABLE, keyless.** The macro + price + co-movement workhorse. |
+| **FRED** (St. Louis Fed) | `catalog.fetch.fetch_fred_series(series_id)`; curated `fred-*` manifest ids (`fred-sp500`, `fred-dgs10`, `fred-cpi`, `fred-vix`, `fred-wti`, `fred-dollar`, `fred-t10y2y`, `fred-unrate`, …) | **RELIABLE, keyless.** A heavy-lifter for US macro/price/co-movement — one option, chosen when it measures the subject, not by default. |
 | **SEC EDGAR** | `catalog.providers_market.fetch_edgar_companyfacts(cik)` | **WORKS** (sends a descriptive User-Agent; SEC 403s the generic one). Agent-fresh single-name fundamentals. |
 | **Stooq** | `catalog.fetch.fetch_stooq(ticker)`; curated `stooq-*` ETF ids (`stooq-spy`, `stooq-qqq`, `stooq-xlk`, …) | **BEST-EFFORT, residential-only.** Blocked by a JS anti-bot from datacenter IPs; US symbols need a `.us` suffix. If it fails, record a dated `payload.coverage.gaps` entry and re-anchor on a FRED equivalent — **never fabricate**. |
 
