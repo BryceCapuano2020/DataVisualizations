@@ -28,7 +28,7 @@ raised stay byte-for-byte identical to the prior in-integrity policy table.
 Stdlib only (runs in the scheduled agent env, no pip).
 """
 
-import re
+from core import editorial_common
 
 
 # Severity per check — the one place the journalism-editorial policy lives (moved here from
@@ -50,50 +50,30 @@ SEVERITY = {
 # NOTE — this is the BROAD genre ban. It is distinct from the badge-scoped
 # mediation-language / categorical-causal-language bans (claim_lint.py), which police
 # whether prose overclaims a CERTIFIED decomposition statistic and are genre-neutral.
+#
+# The phrase list and the scanner itself live in the genre-blind core/editorial_common.py
+# (single source of truth), so a different genre can reuse the identical scan with its own
+# finding code. This module delegates here, supplying the journalist's "causation-language"
+# check name and the caller-supplied severity, so the emitted finding is byte-for-byte the same.
 # ===========================================================================
-CAUSAL_PHRASES = [
-    "because",
-    "due to",
-    "driven by",
-    "leads to",
-    "leading to",
-    "causes",
-    "caused by",
-    "results in",
-    "suggesting",
-    "as a result of",
-    "thanks to",
-]
-
-# Precompiled word-boundary patterns for each banned phrase (case-insensitive).
-_CAUSAL_PATTERNS = [
-    (phrase, re.compile(r"\b" + re.escape(phrase) + r"\b", re.IGNORECASE))
-    for phrase in CAUSAL_PHRASES
-]
-
-
-def _scan_causal(text, where, findings, finding_factory, severity):
-    if not isinstance(text, str) or not text:
-        return
-    for phrase, pat in _CAUSAL_PATTERNS:
-        if pat.search(text):
-            findings.append(finding_factory(
-                "causation-language", severity,
-                f"banned causal phrase {phrase!r} found. A correlation is a fact; an "
-                "explanation is prose. State what the data shows, not why.",
-                where,
-            ))
+# Re-export the canonical phrase list so callers/tests importing it from this module keep working.
+CAUSAL_PHRASES = editorial_common.CAUSAL_PHRASES
 
 
 def check_causation(bundle, findings, finding_factory, severity):
-    """Broad causation lint over dek / finding / visual captions. FATAL by default."""
-    _scan_causal(bundle.get("dek"), "dek", findings, finding_factory, severity)
-    _scan_causal(bundle.get("finding"), "finding", findings, finding_factory, severity)
+    """Broad causation lint over dek / finding / visual captions. FATAL by default. Delegates the
+    per-phrase scan to core.editorial_common.scan_causal_phrases with the journalist's
+    "causation-language" check name, so the finding shape is unchanged."""
+    editorial_common.scan_causal_phrases(
+        bundle.get("dek"), "dek", findings, finding_factory, severity)
+    editorial_common.scan_causal_phrases(
+        bundle.get("finding"), "finding", findings, finding_factory, severity)
     visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
     for i, vis in enumerate(visuals):
         if isinstance(vis, dict):
-            _scan_causal(vis.get("caption"), f"visuals[{i}].caption",
-                         findings, finding_factory, severity)
+            editorial_common.scan_causal_phrases(
+                vis.get("caption"), f"visuals[{i}].caption",
+                findings, finding_factory, severity)
 
 
 # ===========================================================================
