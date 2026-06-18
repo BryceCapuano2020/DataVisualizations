@@ -54,7 +54,12 @@ from core import integrity
 # called directly) + the genre's editorial checks — composed in run_integrity_report below so no
 # finding is dropped, and byte-identical to the prior direct editorial_journalist call.
 from core import genre as genre_core
+# Register the known genres so resolve() finds them in the submit path. Each genre
+# package self-registers its Genre on import (journalist is the default; market-research
+# is a sibling genre whose payload_validator runs in structural_validate). Importing both
+# here keeps resolve("market-research") working locally — key-free, no POST needed.
 import agents.journalist.genre  # noqa: F401 — import for the self-registration side effect
+import agents.market_research.genre  # noqa: F401 — register the market-research genre too
 
 # Shared POST-size guard (single source of truth; genre-neutral, now under core/).
 from core import bundle_size
@@ -289,6 +294,15 @@ def structural_validate(bundle: dict) -> list[str]:
     for field in genre.required_top_level:
         if field not in bundle:
             errors.append(f"Missing top-level field: '{field}'")
+
+    # --- genre-specific structural payload checks (genre-driven) ---
+    # If the resolved genre declares a payload_validator (e.g. market-research's
+    # validate_market_research_payload), run it on the bundle and fold ITS error
+    # strings into the structural error list — this makes the genre's payload shape
+    # authoritative in the local (key-free) submit path. The journalist genre has no
+    # payload_validator (None => no-op), so journalist behavior is byte-identical.
+    if genre.payload_validator is not None:
+        errors.extend(genre.payload_validator(bundle))
 
     if errors:
         # Can't safely continue without the basics
@@ -754,8 +768,8 @@ def validate(bundle: dict, schema: dict) -> tuple[bool, list[str]]:
         print("  jsonschema library available — running full JSON Schema validation.")
         errors += jsonschema_validate(bundle, schema)
     else:
-        print("  jsonschema library not available — running structural checks only.")
-        print("  ⚠ SCHEMA NOT VALIDATED (jsonschema not installed) — structural checks only; exit 0 here does NOT mean schema-validated.")
+        print("  jsonschema library not available — running structural + genre payload checks only.")
+        print("  ⚠ SCHEMA NOT VALIDATED (jsonschema not installed) — structural + genre payload checks only; exit 0 here does NOT mean full-schema-validated.")
 
     print("  Running cross-field / structural checks.")
     errors += structural_validate(bundle)
