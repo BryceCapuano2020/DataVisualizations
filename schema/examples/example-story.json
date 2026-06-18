@@ -58,6 +58,11 @@
       "id": "vis-global-trend",
       "dataset_id": "under5-mortality-global",
       "caption": "Global under-5 deaths per 1,000 live births, 1990–2022. The rate has fallen from 93 to 35 — a 62 percent decline in three decades.",
+      "title": "Child mortality fell 62% since 1990",
+      "provenance": {
+        "columns": ["year", "deaths_millions", "rate_per_1000"],
+        "n": 10
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "Global Under-5 Mortality Rate, 1990–2022",
@@ -93,6 +98,11 @@
       "id": "vis-regional-bar",
       "dataset_id": "under5-mortality-regions-2022",
       "caption": "Under-5 mortality rate by world region in 2022. Sub-Saharan Africa's rate is 15× that of Europe and North America, yet it has halved since 1990.",
+      "title": "Sub-Saharan Africa still lags far behind",
+      "provenance": {
+        "columns": ["region", "rate_per_1000"],
+        "n": 7
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "Under-5 Mortality Rate by Region (2022)",

@@ -69,6 +69,11 @@
       "id": "vis-global-trend",
       "dataset_id": "under5-mortality-global",
       "caption": "Global under-5 deaths per 1,000 live births, 1990–2022. The rate has fallen from 93 to 35 — a 62 percent decline in three decades.",
+      "title": "Child mortality fell 62% since 1990",
+      "provenance": {
+        "columns": ["year", "deaths_millions", "rate_per_1000"],
+        "n": 10
+      },
       "callout": {
         "value": "-62%",
         "label": "fall in the under-5 death rate",
@@ -132,6 +137,11 @@
       "id": "vis-rate-vs-income",
       "dataset_id": "under5-rate-vs-income-2022",
       "caption": "Under-5 mortality rate against GDP per capita across 14 countries in 2022. On a linear scale the association is moderate (Pearson r = -0.54, n = 14); against log GDP per capita it tightens to r = -0.88.",
+      "title": "Richer countries lose fewer children",
+      "provenance": {
+        "columns": ["country", "rate_per_1000", "gdp_per_capita"],
+        "n": 14
+      },
       "callout": {
         "value": "57×",
         "label": "gap between highest and lowest country rate",

@@ -166,6 +166,11 @@
       "id": "vis-mix-line",
       "dataset_id": "electricity-mix-eu",
       "caption": "EU-27 generation by source, 2019-2023 (TWh). Solar rose from 131 to 244 TWh and coal fell from 470 to 333 TWh over the five years.",
+      "title": "Solar surges as EU coal retreats",
+      "provenance": {
+        "columns": ["year", "source", "generation_twh"],
+        "n": 20
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "EU Electricity Generation by Source, 2019-2023",
@@ -187,6 +192,11 @@
       "id": "vis-mix-bar",
       "dataset_id": "electricity-mix-eu",
       "caption": "The same generation data as a stacked composition. The renewable share (solar + wind) grew from 498 to 719 TWh between 2019 and 2023.",
+      "title": "Renewables claim a growing share",
+      "provenance": {
+        "columns": ["year", "source", "generation_twh"],
+        "n": 20
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "Generation Mix Composition by Year",
@@ -208,6 +218,11 @@
       "id": "vis-intensity-heatmap",
       "dataset_id": "co2-intensity-by-region",
       "caption": "Grid carbon intensity (gCO2/kWh) by sub-region and year. Every region's intensity fell over the period; Eastern Europe's 2023 value (470) remains 11x the Nordics' (41).",
+      "title": "Grid carbon intensity falls everywhere",
+      "provenance": {
+        "columns": ["region", "year", "intensity"],
+        "n": 20
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "Grid Carbon Intensity by Region, 2019-2023",
@@ -229,6 +244,11 @@
       "id": "vis-solar-price-bubble",
       "dataset_id": "solar-vs-price",
       "caption": "2023 solar share vs. year-on-year wholesale price change across 12 EU countries (bubble area = population). The two move together: higher-solar countries saw larger price declines (Pearson r = -0.93, n = 12).",
+      "title": "More solar, higher wholesale prices",
+      "provenance": {
+        "columns": ["country", "solar_share", "price_change", "population", "region"],
+        "n": 12
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "Solar Share vs. Wholesale Price Change, 2023",

@@ -149,6 +149,11 @@
       "id": "v1-sp500_daily_close",
       "dataset_id": "sp500_daily_close",
       "caption": "Close over date: total return +8.0%.",
+      "title": "S&P 500 up 8% over the window",
+      "provenance": {
+        "columns": ["date", "close"],
+        "n": 10
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "mark": {
@@ -226,6 +231,11 @@
       "id": "v2-sp500_daily_pct_change",
       "dataset_id": "sp500_daily_pct_change",
       "caption": "Daily pct change: observed 0.02 sits at the 94% percentile of 9 historical values.",
+      "title": "Latest move near a 94th-percentile day",
+      "provenance": {
+        "columns": ["daily_pct_change"],
+        "n": 9
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "layer": [

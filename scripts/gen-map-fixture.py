@@ -20,7 +20,19 @@ are honest about THIS data.
 import hashlib
 import json
 import math
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent.parent))
+from core.bundle_builder import _collect_encoding_fields  # noqa: E402
+
+# Per-visual takeaway titles (3-7 words, distinct from caption) for the arc beats.
+VISUAL_TITLES = {
+    "vis-heat-trend": "Hot days climb across every region",
+    "vis-heat-map": "The South and Southwest heat fastest",
+    "vis-heat-ac-scatter": "Hotter states cool with more AC",
+    "vis-energy-map": "Energy use per person varies widely",
+}
 
 # (FIPS, name, census region). Zero-padded FIPS matches the us-atlas states-10m `id`.
 STATES = [
@@ -362,6 +374,26 @@ story = {
         },
     ],
 }
+
+# Stamp title + provenance on every visual the SAME way core/bundle_builder does:
+# provenance.columns = encoded fields (transform refs skipped) ∩ the dataset's real
+# columns, in dataset column order; n = rows shipped in that visual's dataset. The
+# title field sits right after caption to mirror the builder's emitted key order.
+_ds_by_id = {d["id"]: d for d in story["datasets"]}
+for _vis in story["visuals"]:
+    _ds = _ds_by_id[_vis["dataset_id"]]
+    _cols = [c["name"] for c in _ds["columns"]]
+    _col_set = set(_cols)
+    _encoded = _collect_encoding_fields(_vis["vega_lite"])
+    _prov_columns = [c for c in _cols if c in _col_set and c in _encoded]
+    _stamped = {}
+    for _k, _v in _vis.items():
+        _stamped[_k] = _v
+        if _k == "caption":
+            _stamped["title"] = VISUAL_TITLES[_vis["id"]]
+            _stamped["provenance"] = {"columns": _prov_columns, "n": len(_ds["rows"])}
+    _vis.clear()
+    _vis.update(_stamped)
 
 out = Path(__file__).parent.parent / "schema" / "examples" / "map-comparison-story.json"
 out.write_text(json.dumps(story, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

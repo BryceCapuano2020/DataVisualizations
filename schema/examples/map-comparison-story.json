@@ -1533,6 +1533,15 @@
       "id": "vis-heat-trend",
       "dataset_id": "heat-trend-by-region",
       "caption": "Days per year at or above 90°F, averaged by census region, 1980-2024. The unweighted four-region mean rose 16 days over the period, with every region trending upward.",
+      "title": "Hot days climb across every region",
+      "provenance": {
+        "columns": [
+          "region",
+          "year",
+          "hot_days"
+        ],
+        "n": 40
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "90°F-plus Days by Region, 1980–2024",
@@ -1591,6 +1600,14 @@
       "id": "vis-heat-map",
       "dataset_id": "heat-days-by-state",
       "caption": "Added days per year at or above 90°F, by state (2024 vs 1979-2000 baseline). The largest increases concentrate across the South and Southwest.",
+      "title": "The South and Southwest heat fastest",
+      "provenance": {
+        "columns": [
+          "state",
+          "hot_days"
+        ],
+        "n": 51
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "Rise in 90°F-plus Days by State",
@@ -1651,6 +1668,16 @@
       "id": "vis-heat-ac-scatter",
       "dataset_id": "heat-vs-ac",
       "caption": "Added 90°F-plus days vs. share of homes with air conditioning across 51 states and D.C. (color = census region). The two track closely (Pearson r = 0.87, n = 51).",
+      "title": "Hotter states cool with more AC",
+      "provenance": {
+        "columns": [
+          "state",
+          "hot_days",
+          "ac_share",
+          "region"
+        ],
+        "n": 51
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "Rising Heat vs. Air-Conditioning Prevalence",
@@ -1709,6 +1736,14 @@
       "id": "vis-energy-map",
       "dataset_id": "energy-per-capita-by-state",
       "caption": "Residential energy use per capita, by state. It ranges from 46 MMBtu/person (Tennessee) to 73 MMBtu/person (North Dakota).",
+      "title": "Energy use per person varies widely",
+      "provenance": {
+        "columns": [
+          "state",
+          "energy_per_capita"
+        ],
+        "n": 51
+      },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "title": "Residential Energy Use per Capita by State",
