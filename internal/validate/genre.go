@@ -62,6 +62,11 @@ type genreRule struct {
 	// payloadRequired, when true, requires a non-empty top-level `payload`.
 	// Journalist: false (payload is optional). Reserved for future genres.
 	payloadRequired bool
+	// summaryPreview, when non-nil, extracts a small genre-specific teaser (e.g.
+	// an as-of + one-line headline) from the stored bundle for feed/review cards.
+	// nil (journalist/default) => no preview, card unchanged. Any future genre
+	// supplies its own.
+	summaryPreview func(bundle []byte) *json.RawMessage
 }
 
 // genreTable is the in-package registry of genre contracts, keyed by agent_type.
@@ -74,6 +79,8 @@ var genreTable = map[string]genreRule{
 		requiredTopLevel:  journalistRequiredTopLevel,
 		forbiddenTopLevel: nil,
 		payloadRequired:   false,
+		// Journalist supplies no feed/review preview (summaryPreview left nil),
+		// so journalist cards are byte-unchanged.
 	},
 	// market-research shares the genre-neutral base envelope (reusing
 	// baseRequiredTopLevel — the single source of truth for the shared shape,
@@ -86,6 +93,7 @@ var genreTable = map[string]genreRule{
 		requiredTopLevel:  baseRequiredTopLevel,
 		forbiddenTopLevel: nil,
 		payloadRequired:   true,
+		summaryPreview:    marketResearchSummaryPreview,
 	},
 }
 

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"dataviz/internal/validate"
+
 	_ "modernc.org/sqlite"
 )
 
@@ -39,64 +41,12 @@ type StorySummary struct {
 	TopicTags   []string  `json:"topic_tags"`
 	CreatedAt   time.Time `json:"created_at"`
 	// GenrePreview is a small, genre-specific teaser extracted from the stored
-	// bundle's payload at scan time — currently only for market-research rows (an
-	// as_of + one-line headline). It is nil (omitted from JSON) for journalist /
-	// default-genre rows, so their summaries are byte-unchanged.
+	// bundle at scan time via the resolved genre's preview hook
+	// (validate.GenreSummaryPreview). It is nil (omitted from JSON) for genres
+	// that supply no hook — journalist / default rows — so their summaries are
+	// byte-unchanged. The store holds no genre-specific knowledge; the content
+	// and which fields to read live entirely behind the genre hook in validate.
 	GenrePreview *json.RawMessage `json:"genre_preview,omitempty"`
-}
-
-// genrePreviewTrigger is the agent_type that gets a GenrePreview teaser. It must
-// equal validate.genreMarketResearch (the canonical source of truth, unexported
-// there); the const is mirrored here so the trigger reads from a named symbol
-// rather than a bare literal. TestGenrePreviewTriggerMatchesValidate could pin
-// this, but validate's const is unexported; keep this comment as the link.
-const genrePreviewTrigger = "market-research"
-
-// marketResearchPreview is the small, stable teaser we surface for a
-// market-research summary card: the explainer's as-of plus a one-line headline.
-type marketResearchPreview struct {
-	AsOf     string `json:"as_of"`
-	Headline string `json:"headline"`
-}
-
-// extractGenrePreview parses just enough of a stored market-research bundle to
-// build a tiny preview teaser. It is deliberately tolerant: a malformed bundle,
-// or a payload missing pieces, yields whatever can be assembled — and a wholly
-// empty result (no as_of and no headline) returns nil so the field is omitted.
-func extractGenrePreview(bundle string) *json.RawMessage {
-	var probe struct {
-		Payload struct {
-			AsOf    string `json:"as_of"`
-			Subject struct {
-				Name string `json:"name"`
-			} `json:"subject"`
-			Sections []struct {
-				Heading string `json:"heading"`
-			} `json:"sections"`
-		} `json:"payload"`
-	}
-	// A malformed bundle is the read path's concern, not ours; on a parse failure
-	// we simply produce no preview.
-	if err := json.Unmarshal([]byte(bundle), &probe); err != nil {
-		return nil
-	}
-	headline := probe.Payload.Subject.Name
-	if len(probe.Payload.Sections) > 0 && probe.Payload.Sections[0].Heading != "" {
-		if headline != "" {
-			headline += " — " + probe.Payload.Sections[0].Heading
-		} else {
-			headline = probe.Payload.Sections[0].Heading
-		}
-	}
-	if probe.Payload.AsOf == "" && headline == "" {
-		return nil
-	}
-	raw, err := json.Marshal(marketResearchPreview{AsOf: probe.Payload.AsOf, Headline: headline})
-	if err != nil {
-		return nil
-	}
-	msg := json.RawMessage(raw)
-	return &msg
 }
 
 // Store holds the database connection and prepared statements.
@@ -429,12 +379,11 @@ func scanSummaries(rows *sql.Rows) ([]StorySummary, error) {
 		if agentType.Valid {
 			s.AgentType = &agentType.String
 		}
-		// Only genre-preview-bearing rows pay the bundle-parse cost; journalist /
-		// default-genre summaries leave GenrePreview nil (field omitted), so their
-		// JSON is byte-unchanged.
-		if agentType.Valid && agentType.String == genrePreviewTrigger {
-			s.GenrePreview = extractGenrePreview(bundle)
-		}
+		// Dispatch to the resolved genre's preview hook generically — the store
+		// holds no genre-specific knowledge. A genre with no hook (journalist /
+		// default) yields nil, leaving GenrePreview omitted so its JSON is
+		// byte-unchanged. NULL agent_type passes "" and resolves to the default.
+		s.GenrePreview = validate.GenreSummaryPreview(agentType.String, []byte(bundle))
 		if err := json.Unmarshal([]byte(tagsJSON), &s.TopicTags); err != nil {
 			s.TopicTags = []string{}
 		}
