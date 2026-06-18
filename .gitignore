@@ -2,8 +2,9 @@
 *.db
 *.db-wal
 *.db-shm
-# DB backups (e.g. dataviz.db.backup-20260615-161552[-wal|-shm])
+# DB backups (e.g. dataviz.db.backup-20260615-161552[-wal|-shm], dataviz.db.bak-20260618T051655Z)
 *.db.backup*
+*.db.bak*
 
 # Go build artifacts
 /bin/
