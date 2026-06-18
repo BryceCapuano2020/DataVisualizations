@@ -3,6 +3,7 @@ import {
   JournalistStoryRenderer,
   type JournalistStoryRendererProps,
 } from './JournalistStoryRenderer';
+import { MarketResearchStoryRenderer } from './MarketResearchStoryRenderer';
 
 /**
  * Props every story-body renderer accepts. The journalist renderer's props are
@@ -17,11 +18,12 @@ export const DEFAULT_AGENT_TYPE = 'journalist';
 
 /**
  * Maps an agent_type to its story-body renderer. Absent agent_type ==
- * 'journalist'. Journalist is the only registered genre today; add a future genre
- * by registering its renderer here (e.g. `dataEngineer: DataEngineerRenderer`).
+ * 'journalist'. Add a future genre by registering its renderer here (the key is
+ * the genre's agent_type string, matching the schema enum + Go genre key).
  */
 const registry: Record<string, StoryRenderer> = {
   journalist: JournalistStoryRenderer,
+  'market-research': MarketResearchStoryRenderer,
 };
 
 /**

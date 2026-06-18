@@ -176,7 +176,7 @@ describe('StatsBadge', () => {
     // match on the SPAN's normalized textContent (digits + arrow).
     const spanHas = (substr: string) => (_c: string, el: Element | null) =>
       el?.tagName === 'SPAN' &&
-      ((el.textContent ?? '').replace(/ /g, ' ').includes(substr));
+      ((el.textContent ?? '').replace(/\u00a0/g, ' ').includes(substr));
     expect(screen.getByText(spanHas('2019 → 2023'))).toBeInTheDocument();
     expect(screen.getByText(/not a forecast/i)).toBeInTheDocument();
     // It must not present itself as another badge.

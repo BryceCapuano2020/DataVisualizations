@@ -262,6 +262,41 @@ export interface Article {
   published_at: string;
 }
 
+/**
+ * The market-research genre's `payload`: a focused, on-demand explainer (the
+ * report unit). Mirrors schema/story.schema.json#/$defs/MarketResearchPayload and
+ * agents/market_research/genre.py. Prose + structure live here; charts and stats
+ * reuse the shared top-level datasets/visuals, referenced by visual id. STRICTLY
+ * DESCRIPTIVE — no forecast, no advice.
+ */
+export interface MarketResearchPayload {
+  /** RFC3339 timestamp the explainer's data/claims are current as of. */
+  as_of: string;
+  /** What the explainer covers — name + kind + data provenance. */
+  subject: {
+    kind: string;
+    name: string;
+    ticker?: string;
+    source: string;
+  };
+  /** What was covered, plus honest dated gaps for what could not be. */
+  coverage: {
+    covered: string[];
+    gaps: Array<{ what: string; reason: string; as_of: string }>;
+  };
+  /** Ordered explainer sections; prose + structure here, charts by visual id. */
+  sections: Array<{
+    kind: string;
+    heading: string;
+    prose: string;
+    visual_ids?: string[];
+  }>;
+  /** OPTIONAL forward-looking-but-non-predictive things to watch (NOT forecasts). */
+  watch_items?: string[];
+  /** Honest limits prose — what this explainer does NOT establish. */
+  limits: string;
+}
+
 export interface Story {
   slug: string;
   title: string;
@@ -283,8 +318,12 @@ export interface Story {
    * stays valid and renders via the journalist renderer.
    */
   agent_type?: string;
-  /** Optional genre-specific payload carried by non-journalist agents. */
-  payload?: Record<string, unknown>;
+  /**
+   * Optional genre-specific payload carried by non-journalist agents. The
+   * market-research genre carries a `MarketResearchPayload`; other genres (and
+   * the loose journalist back-compat case) carry an unconstrained object.
+   */
+  payload?: MarketResearchPayload | Record<string, unknown>;
 }
 
 // Summary shape returned by GET /api/stories (list)
