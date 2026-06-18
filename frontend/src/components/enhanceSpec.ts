@@ -1416,6 +1416,90 @@ function humanizeTooltips(spec: AnyRec): AnyRec {
   return next;
 }
 
+// 1-D DISTRIBUTION HISTOGRAM. A `tick` (or bare 1-D point) strip with a single
+// quantitative axis and no companion axis is the classic "rug" smear: thousands
+// of overlapping ticks on a ~20px line, with no readable shape and no sense of
+// where a marked value sits. Convert such a strip into a binned histogram (count
+// per bin) so the distribution's shape — and any reference rule layered over it
+// (e.g. an observed value) — becomes legible. Only fires with enough rows to
+// warrant binning, so a deliberate small-N rug is left alone. Preserves the value
+// axis (title/format) and any layered reference rule, whose `datum` maps onto the
+// shared, now-binned x scale.
+const STRIP_HISTOGRAM_MIN_ROWS = 30;
+const STRIP_HISTOGRAM_HEIGHT = 220;
+
+// Returns the lone quantitative positional channel of a 1-D strip ('x' or 'y'),
+// or null if the spec isn't a single-axis tick/point distribution strip.
+function oneDStripChannel(spec: AnyRec): 'x' | 'y' | null {
+  const mt = markType(spec);
+  if (mt !== 'tick' && mt !== 'point' && mt !== 'circle' && mt !== 'square') return null;
+  const enc: AnyRec | undefined = spec.encoding;
+  if (!enc) return null;
+  // A series/size channel means it's a richer view (beeswarm, bubble) — leave it.
+  if (enc.color?.field || enc.detail?.field || enc.size?.field) return null;
+  const xQ = enc.x?.type === 'quantitative' && typeof enc.x?.field === 'string';
+  const yQ = enc.y?.type === 'quantitative' && typeof enc.y?.field === 'string';
+  // Exactly one quantitative positional field, the companion axis absent.
+  if (xQ && !enc.y) return 'x';
+  if (yQ && !enc.x) return 'y';
+  return null;
+}
+
+function histogramifyStrip(spec: AnyRec, ch: 'x' | 'y'): AnyRec {
+  const enc: AnyRec = spec.encoding ?? {};
+  const valueCh: AnyRec = enc[ch] ?? {};
+  const countCh: 'x' | 'y' = ch === 'x' ? 'y' : 'x';
+  const markBase = typeof spec.mark === 'object' ? spec.mark : {};
+  const binnedValue = { ...valueCh, bin: valueCh.bin ?? { maxbins: 40 } };
+  return {
+    ...spec,
+    params: [{ name: 'binhover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
+    mark: { ...markBase, type: 'bar', color: palette().accent, cornerRadiusEnd: 1 },
+    encoding: {
+      ...enc,
+      [ch]: binnedValue,
+      [countCh]: { aggregate: 'count', type: 'quantitative', title: 'Count' },
+      opacity: { condition: { param: 'binhover', value: 1, empty: true }, value: 0.6 },
+      tooltip: enc.tooltip ?? true,
+    },
+  };
+}
+
+// Walk a spec tree (top-level bare strip, or a layer/concat leaf) converting any
+// 1-D distribution strip into a histogram. Returns the same reference when nothing
+// changed, so callers can cheaply detect whether a conversion happened.
+function binDistributionStrips(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+  if (!spec || typeof spec !== 'object') return spec;
+  const enoughRows = !!rows && rows.length >= STRIP_HISTOGRAM_MIN_ROWS;
+  let next = spec;
+  if (enoughRows) {
+    const ch = oneDStripChannel(next);
+    if (ch) next = histogramifyStrip(next, ch);
+  }
+  for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
+    const arr = (next as AnyRec)[key];
+    if (Array.isArray(arr)) {
+      const mapped = arr.map(s => binDistributionStrips(s, rows));
+      if (mapped.some((s, i) => s !== arr[i])) next = { ...next, [key]: mapped };
+    }
+  }
+  if ((next as AnyRec).spec) {
+    const inner = binDistributionStrips((next as AnyRec).spec, rows);
+    if (inner !== (next as AnyRec).spec) next = { ...next, spec: inner };
+  }
+  return next;
+}
+
+// Convert distribution strips and, when any conversion happened, give the chart a
+// height (a tick strip has none, so the new histogram would otherwise collapse).
+function enhanceDistributionStrips(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+  const converted = binDistributionStrips(spec, rows);
+  if (converted !== spec && (converted as AnyRec).height === undefined) {
+    return { ...converted, height: STRIP_HISTOGRAM_HEIGHT };
+  }
+  return converted;
+}
+
 export function enhanceSpec(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
   return humanizeTooltips(enhanceSpecCore(spec, rows) as AnyRec) as VegaLiteSpec;
 }
@@ -1430,7 +1514,20 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
 
   // Axis hygiene first, so it reaches BOTH the simple views we enhance below and
   // the hand-authored layered/faceted specs that pass straight through.
-  const responsive = tidyAxesInView(makeResponsive(spec as AnyRec), rows);
+  let responsive = tidyAxesInView(makeResponsive(spec as AnyRec), rows);
+
+  // 1-D distribution strips (a `tick`/bare-point rug on a single quantitative
+  // axis) smear into an unreadable line; convert them to a binned histogram so
+  // the shape — and any reference rule layered over them — reads. Runs before the
+  // composite/simple split so it covers both a layered (tick + rule) spec and a
+  // bare strip. A bare strip becomes a finished histogram bar: return it directly
+  // rather than re-running the bar enhancer (which would relayout for value labels
+  // an aggregate-count bar can't place).
+  const binned = enhanceDistributionStrips(responsive, rows);
+  if (binned !== responsive) {
+    responsive = binned;
+    if (isSimpleView(responsive)) return makeResponsive(addLayerTooltips(responsive));
+  }
 
   // Composite (faceted/concat/repeat) views skip the per-mark enhancers, but a
   // redundant color legend on them is the most common clip — drop it here, and

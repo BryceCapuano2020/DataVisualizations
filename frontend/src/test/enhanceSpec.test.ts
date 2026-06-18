@@ -1105,3 +1105,57 @@ describe('enhanceSpec — level-line zero-baseline hygiene', () => {
     expect((y?.scale as AnyRec)?.zero).toBeUndefined();
   });
 });
+
+describe('enhanceSpec — 1-D distribution strip becomes a histogram', () => {
+  // A tick rug over a single quantitative axis, with a reference rule layered on
+  // top (the historical_percentile pattern the market-research genre emits).
+  const stripSpec = {
+    layer: [
+      { mark: { type: 'tick' }, encoding: { x: { field: 'daily_pct_change', type: 'quantitative', title: 'Daily pct change' } } },
+      { mark: { type: 'rule', color: 'firebrick', size: 2 }, encoding: { x: { datum: -0.0264, type: 'quantitative' } } },
+    ],
+  };
+  // Enough rows to warrant binning.
+  const manyRows = Array.from({ length: 200 }, (_, i) => ({ daily_pct_change: (i - 100) / 1000 }));
+
+  it('converts the tick layer to a binned count histogram and keeps the rule', () => {
+    const enhanced = enhanceSpec(stripSpec as VegaLiteSpec, manyRows) as AnyRec;
+    const layers = enhanced.layer as AnyRec[];
+    const bar = layers.find(l => (l.mark as AnyRec)?.type === 'bar') as AnyRec;
+    expect(bar).toBeTruthy();
+    const barX = (bar.encoding as AnyRec).x as AnyRec;
+    const barY = (bar.encoding as AnyRec).y as AnyRec;
+    expect(barX.bin).toBeTruthy();
+    expect(barX.field).toBe('daily_pct_change');
+    expect(barY.aggregate).toBe('count');
+    // The firebrick reference rule survives untouched.
+    const rule = layers.find(l => (l.mark as AnyRec)?.type === 'rule') as AnyRec;
+    expect(rule).toBeTruthy();
+    expect(((rule.encoding as AnyRec).x as AnyRec).datum).toBe(-0.0264);
+    // The histogram gets a height (a tick strip has none).
+    expect(typeof enhanced.height).toBe('number');
+  });
+
+  it('leaves a small-N rug alone (below the binning threshold)', () => {
+    const fewRows = Array.from({ length: 10 }, (_, i) => ({ daily_pct_change: i / 100 }));
+    const enhanced = enhanceSpec(stripSpec as VegaLiteSpec, fewRows) as AnyRec;
+    const layers = enhanced.layer as AnyRec[];
+    expect(layers.some(l => (l.mark as AnyRec)?.type === 'bar')).toBe(false);
+    expect(layers.some(l => (l.mark as AnyRec)?.type === 'tick')).toBe(true);
+  });
+
+  it('does not convert a beeswarm (categorical companion axis present)', () => {
+    const beeswarm = {
+      mark: { type: 'point' },
+      encoding: {
+        x: { field: 'region', type: 'nominal' },
+        y: { field: 'value', type: 'quantitative' },
+      },
+    };
+    const rows = Array.from({ length: 100 }, (_, i) => ({ region: 'A', value: i }));
+    const enhanced = enhanceSpec(beeswarm as VegaLiteSpec, rows) as AnyRec;
+    // Strip/beeswarm path keeps a point mark (jittered), never a binned bar.
+    const layers = (enhanced.layer as AnyRec[]) ?? [enhanced];
+    expect(layers.every(l => (l.mark as AnyRec)?.type !== 'bar')).toBe(true);
+  });
+});
