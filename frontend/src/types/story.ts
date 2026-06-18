@@ -241,8 +241,22 @@ export interface VisualStats {
 export interface Visual {
   id: string;
   dataset_id: string;
+  /**
+   * Short plain-language headline (the chart's takeaway), rendered as a heading
+   * ABOVE the chart — distinct from `caption` (the factual sentence below). The
+   * bundle contract makes this required; typed optional here so the frontend
+   * degrades gracefully on in-flight bundles (we fall back to `vega_lite.title`).
+   */
+  title?: string;
   caption: string;
   vega_lite: VegaLiteSpec;
+  /**
+   * Authoritative audit stamp from the builder: the dataset columns this chart
+   * encodes and the contributing row count. Optional until the backend stamps it;
+   * when absent the renderer derives the columns from the spec encoding and `n`
+   * from the shipped rows.
+   */
+  provenance?: { columns: string[]; n: number };
   /** Optional "big number" stat card shown with the chart. */
   callout?: VisualCallout;
   /** Optional literal annotations composed as extra Vega layers on the chart. */

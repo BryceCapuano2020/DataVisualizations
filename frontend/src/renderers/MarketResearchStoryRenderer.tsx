@@ -88,7 +88,7 @@ export const MarketResearchStoryRenderer: React.FC<StoryRendererProps> = ({
             if (!visual) return null;
             const dataset = datasetMap[visual.dataset_id];
             if (!dataset) return null;
-            return <VisualBlock key={vid} visual={visual} dataset={dataset} />;
+            return <VisualBlock key={vid} visual={visual} dataset={dataset} datasets={story.datasets} />;
           })}
         </section>
       ))}

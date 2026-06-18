@@ -46,7 +46,7 @@ export const JournalistStoryRenderer: React.FC<JournalistStoryRendererProps> = (
       {story.visuals.map(visual => {
         const dataset = datasetMap[visual.dataset_id];
         if (!dataset) return null;
-        return <VisualBlock key={visual.id} visual={visual} dataset={dataset} />;
+        return <VisualBlock key={visual.id} visual={visual} dataset={dataset} datasets={story.datasets} />;
       })}
       {renderSourceList ? renderSourceList(story.datasets) : <SourceList datasets={story.datasets} />}
       <RelatedArticles articles={story.articles} />
