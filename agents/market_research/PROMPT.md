@@ -271,6 +271,25 @@ Build the `market-research` bundle: the shared 8-field envelope
 Prefer `BundleBuilder` over hand-writing JSON — the builder fills provenance and certified
 badges so the gates pass on the first try.
 
+**Visual authoring — title and caption (required on every visual).** Every visual MUST have
+both fields; they serve different purposes:
+- **`title`** — a short 3–7 word **takeaway headline**: the one descriptive fact the reader
+  should carry away from this chart (the *"so what"*). Write human language, not raw field
+  names. No forecast, advice, or causal language — titles face the same honesty lines as
+  section prose and captions. `title` is a required field; the builder will auto-derive a
+  default if omitted, but always override it with a real takeaway.
+- **`caption`** — a factual, descriptive sentence stating what is plotted, the window or
+  period, and the source (the *"what"*). One sentence; past-tense; no forecast, advice, or
+  causal wording.
+- The title MUST NOT equal or merely restate the caption, and MUST NOT be raw field names.
+
+  **Good vs. bad:**
+  - Title `"Real yields turned positive in 2023"` / Caption `"10-year TIPS yield, monthly,
+    2015–2024 (source: FRED, DFII10)"` — title is the descriptive takeaway, caption is the
+    what-and-source.
+  - Title `"DFII10 vs date"` — bad: raw field name, no takeaway.
+  - Title `"10-year TIPS yield, monthly, 2015–2024"` — bad: restates the caption, no takeaway.
+
 ### Stage 9 — Self-validate
 
 Run the self-validate step and fix every fatal before submit:

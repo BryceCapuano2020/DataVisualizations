@@ -614,6 +614,24 @@ series + a cross-sectional series + their derived join.
 the array order is the reading order). Each `dataset_id` matches a `Dataset.id`; every encoding field name matches a
 column in that dataset (or is produced by a transform). Use the presentation fields to make
 the surprise land:
+- **`title` and `caption` — two required fields that do different jobs.** Every visual MUST
+  have both:
+  - **`title`** — a short 3–7 word **takeaway headline**: the one thing the reader should
+    conclude from this chart (the *"so what"*). Author a real takeaway; do NOT leave it as a
+    raw field name or a restatement of the caption. No causal language — titles face the same
+    causation ban as captions and `finding`. `title` is a required field; the builder will
+    auto-derive a default if omitted, but always override it with a genuine takeaway.
+  - **`caption`** — one factual, descriptive sentence about what is plotted and its sourcing
+    (the *"what"*). It is the connective tissue read top-to-bottom as a prose-free spine.
+  - The title MUST NOT equal or merely restate the caption. Write human language — e.g.
+    `"Quota adopters lead, Japan lags"` not `"quota_flag vs parliament_pct"`.
+  - **Good vs. bad:**
+    - Title `"Quota adopters lead, Japan lags"` / Caption `"Women's share of parliamentary
+      seats vs. year quota adopted, 179 countries, 2023 (source: IPU)"` — title is the
+      takeaway, caption is the what-and-source.
+    - Title `"parliament_pct vs quota_flag"` — bad: raw field names, no takeaway.
+    - Title `"Women's share of parliamentary seats vs. year quota adopted, 179 countries"` —
+      bad: restates the caption verbatim, no "so what".
 - **`callout`** `{ value, label, sublabel? }` — a big-number key stat shown with the chart.
   `value` is rendered **verbatim**, so format it yourself (`"-62%"`, `"3×"`, `"+1.4 °C"`).
   Put your single most striking computed number here.
@@ -1053,6 +1071,9 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 - [ ] No caption / `dek` / `finding` asserts causation or uses a banned word; relational
       charts carry a `stats` badge with a `robustness` note (a defiers/residual core carries
       the certified `model` badge; a typology core ships its `cluster` column and no badge).
+- [ ] Each visual has both a `title` (3–7 word takeaway, not a restatement of the caption or a
+      raw field name, no causal language) and a `caption` (one factual descriptive sentence +
+      sourcing). Together they land the surprise: title = "so what", caption = "what".
 - [ ] Each caption is one factual sentence; read top-to-bottom they form a prose-free spine.
 - [ ] No `narrative_md`, no prose paragraphs, no article blurbs.
 - [ ] `status` is `"draft"`, `published_at` is `null`, `slug` is new.
