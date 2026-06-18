@@ -92,9 +92,20 @@ type Visual struct {
 	DatasetID   string         `json:"dataset_id"`
 	Caption     string         `json:"caption"`
 	VegaLite    map[string]any `json:"vega_lite"`
+	Title       string         `json:"title,omitempty"`
+	Provenance  *Provenance    `json:"provenance,omitempty"`
 	Callout     *Callout       `json:"callout,omitempty"`
 	Annotations []Annotation   `json:"annotations,omitempty"`
 	Stats       *Stats         `json:"stats,omitempty"`
+}
+
+// Provenance is the optional per-chart reader-auditability record: the dataset
+// columns the visual encodes and the contributing row count. Columns must
+// resolve to real dataset columns or transform outputs; n must not exceed the
+// rows shipped in the visual's dataset. Validated only when present.
+type Provenance struct {
+	Columns []string `json:"columns"`
+	N       int      `json:"n"`
 }
 
 // Callout is the optional big-number key stat shown alongside a chart. JSON
@@ -254,6 +265,11 @@ func Bundle(raw json.RawMessage) (*Story, error) {
 		errs = append(errs, validateAnnotations(vis)...)
 		// 6. Stats honesty badge (optional): bound pearson_r, require n > 0.
 		errs = append(errs, validateStats(vis)...)
+		// 7b. Title + provenance (optional, per-chart auditability). Reuses the
+		// `allowed` set built above (dataset columns ∪ transform outputs) so a
+		// provenance column resolves by exactly the same rule (2) check, and
+		// caps provenance.n at the rows shipped in the visual's dataset.
+		errs = append(errs, validateTitleProvenance(vis, ds, allowed)...)
 	}
 
 	// 7. Genre-aware enforcement. Runs AFTER schema + cross-field passes. Resolve
@@ -345,6 +361,42 @@ func validateStats(vis Visual) []string {
 	if s.N != nil && *s.N < 1 {
 		errs = append(errs, fmt.Sprintf(
 			"visual %q stats.n %d must be a positive integer", vis.ID, *s.N,
+		))
+	}
+	return errs
+}
+
+// validateTitleProvenance runs the optional per-chart auditability checks. Both
+// fields are OPTIONAL: this is a no-op for a visual that carries neither.
+//   - title (when present) must be non-empty / non-whitespace.
+//   - provenance.columns (when present) — every entry must resolve via the SAME
+//     allowed set used by rule (2): a real column of the visual's dataset OR a
+//     vega_lite transform output. `allowed` is passed in from the caller so the
+//     resolution logic is shared, not reimplemented.
+//   - provenance.n must not exceed the rows shipped in the visual's dataset.
+func validateTitleProvenance(vis Visual, ds *Dataset, allowed map[string]struct{}) []string {
+	var errs []string
+	if vis.Title != "" && strings.TrimSpace(vis.Title) == "" {
+		errs = append(errs, fmt.Sprintf(
+			"visual %q title must be non-empty / non-whitespace when present", vis.ID,
+		))
+	}
+	if vis.Provenance == nil {
+		return errs
+	}
+	p := vis.Provenance
+	for _, col := range p.Columns {
+		if _, exists := allowed[col]; !exists {
+			errs = append(errs, fmt.Sprintf(
+				"visual %q provenance.columns references %q which is not a column in dataset %q nor produced by a transform (columns: %s)",
+				vis.ID, col, ds.ID, joinColumnNames(ds.Columns),
+			))
+		}
+	}
+	if shipped := len(ds.Rows); p.N > shipped {
+		errs = append(errs, fmt.Sprintf(
+			"visual %q provenance.n %d exceeds the %d row(s) shipped in dataset %q",
+			vis.ID, p.N, shipped, ds.ID,
 		))
 	}
 	return errs

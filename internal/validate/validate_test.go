@@ -497,6 +497,97 @@ func TestCalloutAndStatsValid(t *testing.T) {
 	}
 }
 
+// --- Title + provenance (optional per-chart auditability) ---
+
+// TestTitleAndProvenanceValid: a visual carrying a non-empty title and a
+// provenance whose columns all resolve and whose n is within the shipped rows
+// validates. Dataset "a" has columns {country, x} and ships 1 row.
+func TestTitleAndProvenanceValid(t *testing.T) {
+	m := baseStory()
+	v := m["visuals"].([]any)[0].(map[string]any)
+	v["title"] = "Country X leads"
+	v["provenance"] = map[string]any{
+		"columns": []any{"country", "x"},
+		"n":       1,
+	}
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected valid title+provenance, got: %v", err)
+	}
+}
+
+// TestEmptyTitleFails: a whitespace-only title (passes JSON Schema minLength but
+// is semantically empty) is rejected by the cross-field check.
+func TestEmptyTitleFails(t *testing.T) {
+	m := baseStory()
+	v := m["visuals"].([]any)[0].(map[string]any)
+	v["title"] = "   "
+	err := mustValidate(t, m)
+	if err == nil {
+		t.Fatal("expected error for whitespace-only title, got nil")
+	}
+	if !containsAny(err, "title") {
+		t.Errorf("error should mention title, got: %v", err)
+	}
+}
+
+// TestProvenanceUnknownColumnFails: a provenance column that is neither a dataset
+// column nor a transform output is rejected via the shared rule-(2) allowed set.
+func TestProvenanceUnknownColumnFails(t *testing.T) {
+	m := baseStory()
+	v := m["visuals"].([]any)[0].(map[string]any)
+	v["provenance"] = map[string]any{
+		"columns": []any{"country", "not_a_column"},
+		"n":       1,
+	}
+	err := mustValidate(t, m)
+	if err == nil {
+		t.Fatal("expected error for unknown provenance column, got nil")
+	}
+	if !containsAny(err, "not_a_column") {
+		t.Errorf("error should mention not_a_column, got: %v", err)
+	}
+}
+
+// TestProvenanceNExceedsRowsFails: provenance.n greater than the rows shipped in
+// the dataset is rejected. Dataset "a" ships 1 row.
+func TestProvenanceNExceedsRowsFails(t *testing.T) {
+	m := baseStory()
+	v := m["visuals"].([]any)[0].(map[string]any)
+	v["provenance"] = map[string]any{
+		"columns": []any{"country"},
+		"n":       5,
+	}
+	err := mustValidate(t, m)
+	if err == nil {
+		t.Fatal("expected error for provenance.n exceeding shipped rows, got nil")
+	}
+	if !containsAny(err, "exceeds") {
+		t.Errorf("error should mention exceeds, got: %v", err)
+	}
+}
+
+// TestWithoutTitleOrProvenanceStillValidates: back-compat — a visual carrying
+// NEITHER field validates exactly as before (both are optional).
+func TestWithoutTitleOrProvenanceStillValidates(t *testing.T) {
+	if err := mustValidate(t, baseStory()); err != nil {
+		t.Fatalf("expected base story (no title/provenance) to validate, got: %v", err)
+	}
+}
+
+// containsAny reports whether any message in a *ValidationError contains sub.
+func containsAny(err error, sub string) bool {
+	ve, ok := err.(*ValidationError)
+	if !ok {
+		return contains(err.Error(), sub)
+	}
+	for _, msg := range ve.Errors {
+		if contains(msg, sub) {
+			return true
+		}
+	}
+	return false
+}
+
 // TestBaselineExamplesStillValidate: the pre-existing examples (no new fields)
 // must validate unchanged — the additions are backward-compatible.
 func TestBaselineExamplesStillValidate(t *testing.T) {

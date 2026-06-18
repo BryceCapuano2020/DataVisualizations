@@ -317,6 +317,29 @@
           "description": "A valid Vega-Lite spec. Encoding field names must match column names in the referenced dataset, or be produced by a transform (enforced by API). Do not hardcode `data` for ordinary charts — the renderer injects the dataset rows (also available as the named dataset 'source'). For a 'geoshape' map, set top-level `data` to the topojson geometry and lookup your values from { \"name\": \"source\" }. See the top-level $comment for the full data-injection contract.",
           "additionalProperties": true
         },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "description": "OPTIONAL. A short takeaway headline for this chart — the one-line point the visual makes — distinct from the accessible `caption` (enforced non-empty by API when present)."
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["columns", "n"],
+          "description": "OPTIONAL. Per-chart reader auditability: the dataset columns this visual encodes and the contributing row count. The API checks every entry in `columns` resolves to a real column of the visual's dataset (or a transform output) and that `n` does not exceed the rows shipped in that dataset.",
+          "properties": {
+            "columns": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "The dataset column names (or transform-output field names) this visual encodes."
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The number of dataset rows contributing to this visual (must be <= rows shipped in the dataset)."
+            }
+          }
+        },
         "callout": {
           "$ref": "#/$defs/Callout",
           "description": "OPTIONAL. A big-number key stat displayed alongside this chart (e.g. the single figure the beat lands)."
