@@ -1,4 +1,5 @@
 **PRIMARY REQUEST**
+ONE SUBAGENT PER COMMIT
 Prioritize spawning out lightweight subagents (haiku, sonnet, or opus depending on task complexity) for routine work and codebase discovery whenever possible in order to keep orchestrator context lean.
 
 ## Version control (maintain it — don't let it lapse)
