@@ -151,7 +151,7 @@ describe('enhanceSpec — year/continuous axis hygiene', () => {
     expect(xAxes.every(ax => ax.format === 'd' && typeof ax.tickCount === 'number')).toBe(true);
   });
 
-  it('does NOT force integer format / tickCount on a non-year quantitative axis, but still adds overlap protection', () => {
+  it('does NOT apply year integer format to a non-year quantitative axis, but still bounds tick density', () => {
     const spec = {
       mark: 'point',
       encoding: {
@@ -164,8 +164,11 @@ describe('enhanceSpec — year/continuous axis hygiene', () => {
     const xAxes = collectAxes(enhanced, 'x');
     expect(xAxes.length).toBeGreaterThan(0);
     for (const ax of xAxes) {
-      expect(ax.format).not.toBe('d'); // not treated as a year
-      expect(ax.tickCount).toBeUndefined();
+      expect(ax.format).not.toBe('d'); // not treated as a year (no integer format)
+      // Generic crowd guard: a bounded tickCount on EVERY continuous axis, so a
+      // wide scatter domain can't overprint labels when labelOverlap mis-measures
+      // the container width.
+      expect(typeof ax.tickCount).toBe('number');
       expect(ax.labelOverlap).toBe('greedy'); // backstop still applied
     }
   });
@@ -890,11 +893,14 @@ describe('enhanceSpec — normalize axis tick density', () => {
     return x?.axis as AnyRec | undefined;
   }
 
-  it('sets tickCount:5 and a defined labelOverlap on the normalize-stacked axis', () => {
+  it('bounds tickCount and sets a defined labelOverlap on the normalize-stacked axis', () => {
     const enhanced = enhanceSpec(baseNormSpec as VegaLiteSpec, normRows);
     const xAxis = getXAxis(enhanced);
     expect(xAxis).toBeDefined();
-    expect(xAxis!.tickCount).toBe(5);
+    // The generic continuous-axis guard bounds the 0–100% axis so 90%/100% can't
+    // overprint; the exact count is a bounded default, not unbounded.
+    expect(typeof xAxis!.tickCount).toBe('number');
+    expect(xAxis!.tickCount).toBeLessThanOrEqual(8);
     // labelOverlap must be set (true or 'greedy' both prevent collision)
     expect(xAxis!.labelOverlap).toBeDefined();
   });
@@ -1270,5 +1276,81 @@ describe('enhanceSpec — histogram robustness (blank channel, ticks, rule, tool
     const label = layers.find(l => (l.mark as AnyRec)?.type === 'text') as AnyRec;
     expect(label).toBeTruthy();
     expect(((label.encoding as AnyRec).text as AnyRec).value).toBe('+45.2%');
+  });
+});
+
+describe('enhanceSpec — histogram rule label rounds a non-percent datum', () => {
+  // A distribution already expressed in PERCENT UNITS (yoy_pct in -19..45, |v|>1 so
+  // it is NOT a fraction): the rule datum must read as a rounded number that matches
+  // the StatsBadge ("45.24"), never the raw float "45.2384".
+  const pctUnitStrip = {
+    layer: [
+      {
+        mark: { type: 'tick' },
+        encoding: { x: { field: 'yoy_pct', type: 'quantitative' }, y: { title: '' } },
+      },
+      { mark: { type: 'rule', color: 'firebrick', size: 2 }, encoding: { x: { datum: 45.2384, type: 'quantitative' } } },
+    ],
+  };
+  const rows = Array.from({ length: 400 }, (_, i) => ({ yoy_pct: -19.08 + (i / 399) * (45.2384 + 19.08) }));
+
+  it('labels the rule "45.24", not the raw "45.2384"', () => {
+    const layers = (enhanceSpec(pctUnitStrip as VegaLiteSpec, rows) as AnyRec).layer as AnyRec[];
+    const label = layers.find(l => (l.mark as AnyRec)?.type === 'text') as AnyRec;
+    expect(label).toBeTruthy();
+    expect(((label.encoding as AnyRec).text as AnyRec).value).toBe('45.24');
+  });
+
+  it('rounds a sub-1 ratio datum to two decimals ("0.42", not "0.419")', () => {
+    const ratioStrip = {
+      layer: [
+        { mark: { type: 'tick' }, encoding: { x: { field: 'inv_sales_ratio', type: 'quantitative' }, y: { title: '' } } },
+        { mark: { type: 'rule', color: 'firebrick' }, encoding: { x: { datum: 0.419, type: 'quantitative' } } },
+      ],
+    };
+    const ratioRows = Array.from({ length: 400 }, (_, i) => ({ inv_sales_ratio: 0.419 + (i / 399) * 4.2 }));
+    const layers = (enhanceSpec(ratioStrip as VegaLiteSpec, ratioRows) as AnyRec).layer as AnyRec[];
+    const label = layers.find(l => (l.mark as AnyRec)?.type === 'text') as AnyRec;
+    expect(((label.encoding as AnyRec).text as AnyRec).value).toBe('0.42');
+  });
+});
+
+describe('enhanceSpec — continuous-axis crowd guard (temporal + wide quantitative)', () => {
+  it('bounds tickCount on a wide temporal (date) axis so a 50-year span cannot overprint', () => {
+    const spec = {
+      mark: { type: 'line' },
+      encoding: {
+        x: { field: 'date', type: 'temporal' },
+        y: { field: 'total_sales', type: 'quantitative' },
+      },
+    };
+    const rows = Array.from({ length: 600 }, (_, i) => ({
+      date: `${1976 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, '0')}-01`,
+      total_sales: 12 + Math.sin(i / 6),
+    }));
+    // The line enhancer layers the spec, so the x axis lives inside layer[].
+    const xAxes = collectAxes(enhanceSpec(spec as VegaLiteSpec, rows), 'x');
+    expect(xAxes.length).toBeGreaterThan(0);
+    for (const ax of xAxes) {
+      expect(typeof ax.tickCount).toBe('number');
+      expect(ax.tickCount as number).toBeLessThanOrEqual(8);
+    }
+  });
+
+  it('bounds tickCount on a wide non-year quantitative scatter axis', () => {
+    const spec = {
+      mark: { type: 'circle' },
+      encoding: {
+        x: { field: 'cpi_yoy', type: 'quantitative' },
+        y: { field: 'used_yoy', type: 'quantitative' },
+      },
+    };
+    const rows = Array.from({ length: 300 }, (_, i) => ({ cpi_yoy: -2.9 + (i / 299) * 12, used_yoy: i % 17 }));
+    const xAxes = collectAxes(enhanceSpec(spec as VegaLiteSpec, rows), 'x');
+    expect(xAxes.length).toBeGreaterThan(0);
+    for (const ax of xAxes) {
+      expect(typeof ax.tickCount).toBe('number');
+      expect(ax.tickCount as number).toBeLessThanOrEqual(8);
+    }
   });
 });

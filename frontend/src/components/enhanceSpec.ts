@@ -156,12 +156,18 @@ function tidyContinuousAxis(channel: AnyRec, rows?: AnyRec[]): AnyRec {
   if (axis.labelOverlap === undefined) axis.labelOverlap = 'greedy';
   if (isYearLikeChannel(channel, rows)) {
     if (axis.format === undefined) axis.format = 'd';
-    if (axis.tickCount === undefined && axis.values === undefined) axis.tickCount = 7;
   } else if (axis.format === undefined && isFractionalRatioField(channel.field, rows)) {
     // "~%" trims insignificant zeros (-0.12 → "-12%", not "-12.0%") so the labels
     // stay narrow and crowd less.
     axis.format = '~%';
   }
+  // Width-independent crowd guard for EVERY continuous axis — quantitative OR
+  // temporal. labelOverlap is supposed to thin labels, but under width:'container'
+  // it measures an unsettled width and silently fails, so a wide domain (a 50-year
+  // date axis, a scatter x Vega ticks every 0.5) overprints into a smear. A bounded
+  // tickCount is independent of the measured width, so the labels can't pile up.
+  // Agent-supplied tickCount/values always win.
+  if (axis.tickCount === undefined && axis.values === undefined) axis.tickCount = 7;
   return { ...channel, axis };
 }
 
@@ -993,9 +999,11 @@ function enhanceMultiSeriesBar(spec: AnyRec): AnyRec {
     }
   }
 
-  // For normalize-stacked bars, default the stacked axis to a tick density that
-  // prevents label collision at the high end (90%/100% overprint).  Merge into any
-  // existing axis object so author-supplied options (e.g. format:'%') are preserved.
+  // For normalize-stacked bars, keep the stacked (0–100%) axis from overprinting at
+  // the high end (90%/100%). The generic continuous-axis guard already bounds its
+  // tickCount (and respects an author-supplied one), so here we only add a
+  // belt-and-suspenders labelOverlap. Merge into any existing axis object so
+  // author-supplied options (e.g. format:'%', tickCount) are preserved.
   let finalEnc = enc;
   if (isNormalize) {
     const stackedChKey = xIsNorm ? 'x' : 'y';
@@ -1006,9 +1014,7 @@ function enhanceMultiSeriesBar(spec: AnyRec): AnyRec {
     const mergedAxis: AnyRec = {
       // belt-and-suspenders: Vega auto-hides residual collisions
       labelOverlap: true,
-      // 0/25/50/75/100% — five evenly-spaced, no crowding
-      tickCount: 5,
-      // author-supplied values always win
+      // author-supplied values (and the generic guard's bounded tickCount) win
       ...existingAxis,
     };
     finalEnc = {
@@ -1528,9 +1534,16 @@ function histogramifyStrip(spec: AnyRec, ch: 'x' | 'y', rows?: AnyRec[]): AnyRec
   const countCh: 'x' | 'y' = ch === 'x' ? 'y' : 'x';
   const markBase = typeof spec.mark === 'object' ? spec.mark : {};
   const valueAxis: AnyRec = { ...(valueCh.axis ?? {}) };
-  if (valueAxis.values === undefined && valueAxis.tickCount === undefined) {
+  // A binned axis labels every bin boundary and IGNORES tickCount, so explicit
+  // `values` are the only reliable label control. Pin them from the data extent and
+  // drop any tickCount the generic continuous-axis guard stamped upstream (it would
+  // otherwise be inert noise and, before this, suppressed the values entirely).
+  if (valueAxis.values === undefined) {
     const ticks = niceTickValues(rows, valueCh.field);
-    if (ticks) valueAxis.values = ticks;
+    if (ticks) {
+      valueAxis.values = ticks;
+      delete valueAxis.tickCount;
+    }
   }
   const binnedValue = { ...valueCh, bin: valueCh.bin ?? { maxbins: 40 }, axis: valueAxis };
   // A real tooltip array (the bin range + the count) so hovering a bar pops up the
@@ -1590,6 +1603,13 @@ function binDistributionStrips(spec: AnyRec, rows?: AnyRec[]): AnyRec {
 // Signed percent label for a fraction, e.g. 0.45238 → "+45.2%", -0.19 → "−19.1%".
 function signedPctLabel(v: number): string {
   return `${v < 0 ? '−' : '+'}${(Math.abs(v) * 100).toFixed(1)}%`;
+}
+
+// Plain numeric label, rounded to mirror the StatsBadge readout (two decimals,
+// trailing ".00" trimmed) so the in-chart "you are here" annotation never shows a
+// raw float like "45.2384" / "0.419" while the badge beside it reads "45.24" / "0.42".
+function roundedLabel(v: number): string {
+  return v.toFixed(2).replace(/\.00$/, '');
 }
 
 // A bare reference rule (mark:'rule', one axis is a datum, no field) layered over
@@ -1659,7 +1679,7 @@ function refineHistogramRules(spec: AnyRec, rows?: AnyRec[]): AnyRec {
       encoding: {
         [ch]: { datum, type: 'quantitative' },
         y: { value: 0 },
-        text: { value: isPct ? signedPctLabel(datum) : String(datum) },
+        text: { value: isPct ? signedPctLabel(datum) : roundedLabel(datum) },
       },
     });
     changed = true;
