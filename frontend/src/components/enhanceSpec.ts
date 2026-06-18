@@ -123,6 +123,29 @@ function isYearLikeChannel(ch: AnyRec | undefined, rows?: AnyRec[]): boolean {
   return false;
 }
 
+// PERCENT-AXIS HYGIENE. A quantitative field that is plainly a ratio/return — its
+// NAME says so (return/pct/percent/share/rate/ratio/growth/change) AND its VALUES
+// are all fractions in [-1, 1] — reads far better on a "%" axis than as raw
+// decimals (-0.03 → "-3%"), and the shorter labels crowd less. The value-range
+// guard is essential: it keeps a same-named field that carries real units (e.g.
+// "vix_daily_change" in index points, values > 1) on its plain numeric axis.
+const RATIO_FIELD_RE = /(^|[_\s])(return|returns|pct|percent|share|rate|ratio|growth|change|chg)([_\s]|$)/i;
+
+function isFractionalRatioField(field: unknown, rows?: AnyRec[]): boolean {
+  if (typeof field !== 'string' || !RATIO_FIELD_RE.test(field) || !rows || !rows.length) return false;
+  let n = 0;
+  let sub = 0; // values strictly inside (-1, 1) — i.e. genuine fractions
+  for (const r of rows) {
+    const v = r?.[field];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      n++;
+      if (Math.abs(v) > 1) return false; // a real-units field, not a fraction
+      if (Math.abs(v) < 1) sub++;
+    }
+  }
+  return n > 0 && sub > 0;
+}
+
 // CONTINUOUS-AXIS HYGIENE (non-log). Guarantee positional tick labels never crowd:
 // (a) a year-like numeric axis gets an integer format (kills "2,010" commas) and a
 //     BOUNDED tickCount — width-independent, so it's robust to the container-resize
@@ -134,6 +157,10 @@ function tidyContinuousAxis(channel: AnyRec, rows?: AnyRec[]): AnyRec {
   if (isYearLikeChannel(channel, rows)) {
     if (axis.format === undefined) axis.format = 'd';
     if (axis.tickCount === undefined && axis.values === undefined) axis.tickCount = 7;
+  } else if (axis.format === undefined && isFractionalRatioField(channel.field, rows)) {
+    // "~%" trims insignificant zeros (-0.12 → "-12%", not "-12.0%") so the labels
+    // stay narrow and crowd less.
+    axis.format = '~%';
   }
   return { ...channel, axis };
 }

@@ -1159,3 +1159,64 @@ describe('enhanceSpec — 1-D distribution strip becomes a histogram', () => {
     expect(layers.every(l => (l.mark as AnyRec)?.type !== 'bar')).toBe(true);
   });
 });
+
+describe('enhanceSpec — percent axis for fractional ratio fields', () => {
+  const scatter = {
+    mark: 'point',
+    encoding: {
+      x: { field: 'vix_daily_change', type: 'quantitative' },
+      y: { field: 'sp_daily_return', type: 'quantitative' },
+    },
+  };
+
+  // Pull a positional channel's axis out of the (now layered) scatter.
+  function axisOf(enhanced: AnyRec, ch: 'x' | 'y'): AnyRec | undefined {
+    const layers = enhanced.layer as AnyRec[];
+    const pointLayer = layers.find(l => {
+      const m = l.mark as AnyRec | undefined;
+      return m?.type === 'point';
+    });
+    const chEnc = (pointLayer?.encoding as AnyRec | undefined)?.[ch] as AnyRec | undefined;
+    return chEnc?.axis as AnyRec | undefined;
+  }
+
+  it('formats a fractional return field as percent', () => {
+    const rows = [
+      { vix_daily_change: -3.0, sp_daily_return: 0.017 },
+      { vix_daily_change: 6.0, sp_daily_return: -0.026 },
+      { vix_daily_change: 0.2, sp_daily_return: 0.004 },
+    ];
+    const enhanced = enhanceSpec(scatter as VegaLiteSpec, rows) as AnyRec;
+    expect(axisOf(enhanced, 'y')?.format).toBe('~%');
+  });
+
+  it('leaves a same-named field with real units (values > 1) on a plain axis', () => {
+    // vix_daily_change matches the name regex but is in index points (|v| > 1).
+    const rows = [
+      { vix_daily_change: -3.0, sp_daily_return: 0.017 },
+      { vix_daily_change: 6.0, sp_daily_return: -0.026 },
+    ];
+    const enhanced = enhanceSpec(scatter as VegaLiteSpec, rows) as AnyRec;
+    expect(axisOf(enhanced, 'x')?.format).toBeUndefined();
+  });
+
+  it('does not percent-format a non-ratio field', () => {
+    const priceLine = {
+      mark: 'line',
+      encoding: {
+        x: { field: 'date', type: 'temporal' },
+        y: { field: 'close', type: 'quantitative' },
+      },
+    };
+    const rows = [
+      { date: 'a', close: 0.4 },
+      { date: 'b', close: 0.6 },
+      { date: 'c', close: 0.5 },
+    ];
+    const enhanced = enhanceSpec(priceLine as VegaLiteSpec, rows) as AnyRec;
+    const layers = enhanced.layer as AnyRec[];
+    const line = layers.find(l => (l.mark as AnyRec)?.type === 'line') as AnyRec;
+    const yAxis = ((line.encoding as AnyRec).y as AnyRec)?.axis as AnyRec | undefined;
+    expect(yAxis?.format).not.toBe('~%');
+  });
+});
