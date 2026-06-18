@@ -146,7 +146,6 @@ export const HomeFeed: React.FC = () => {
 
         <div className="mb-7 flex items-baseline justify-between">
           <h2 className="kicker !text-ink">{site.feed.latest}</h2>
-          <span className="kicker">{site.feed.cadence}</span>
         </div>
 
         {loading ? (
@@ -200,7 +199,7 @@ export const HomeFeed: React.FC = () => {
         <div className="border-t border-surface-border">
           <div className={`${CONTAINER} flex flex-col gap-1.5 py-5 sm:flex-row sm:items-center sm:justify-between`}>
             <span className="kicker">{site.footer.copyright(new Date().getFullYear())}</span>
-            <span className="kicker">{site.footer.cadenceLine}</span>
+            <span className="kicker">{site.footer.promise}</span>
           </div>
         </div>
       </footer>

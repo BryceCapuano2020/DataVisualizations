@@ -27,7 +27,7 @@ export const site = {
     homeAriaLabel: 'Throughline — home',
   },
 
-  /** Top utility strip + cadence labels on the landing masthead. */
+  /** Top utility strip on the landing masthead. */
   masthead: {
     /** Left utility line — what the publication is. */
     utilityLeft: 'Data Journalism · Market Explainers',
@@ -40,12 +40,10 @@ export const site = {
     dek: 'The thread that runs through the numbers — every figure drawn from a sourced, traceable dataset.',
   },
 
-  /** The home feed: section label, cadence, empty + preview states. */
+  /** The home feed: section label, empty + preview states. */
   feed: {
     /** Eyebrow above the latest-stories grid. */
     latest: 'Latest',
-    /** Cadence note beside the "Latest" eyebrow. */
-    cadence: 'Twice weekly',
     /** Banner shown when the live API is unreachable and the example is shown. */
     previewBanner: 'Preview mode — showing the bundled example story (live API not reachable).',
     empty: {
@@ -66,7 +64,8 @@ export const site = {
     practiceLinks: ['Every number is traceable', 'Findings before forecasts', 'Limits stated plainly'],
     /** Bottom strip. `copyright` weaves in the current year. */
     copyright: (year: number): string => `© ${year} ${site.brand.name}`,
-    cadenceLine: 'Published twice weekly · Sourced · Traceable',
+    /** Credibility promise beside the copyright. */
+    promise: 'Sourced · Traceable',
   },
 
   /** Article-page chrome: brand bar, back links, preview + not-found states. */
