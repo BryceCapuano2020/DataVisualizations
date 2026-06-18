@@ -2,7 +2,7 @@
 
 ## What the scheduled routine does
 
-Twice a week, a Claude agent runs the pipeline defined in `agent/PROMPT.md`:
+Twice a week, a Claude agent runs the pipeline defined in `agents/journalist/PROMPT.md`:
 identifies a current news story, fetches real datasets from the approved source list
 that give the historical/data context behind it, builds a complete Story bundle,
 validates it against the JSON schema, and POSTs it to the DataViz API as a draft. A
@@ -19,13 +19,13 @@ Use Claude Code's `/schedule` skill to register a recurring cloud routine:
 ```
 
 When prompted, supply:
-- **Prompt file:** `agent/PROMPT.md` (or paste its contents as the routine's prompt).
+- **Prompt file:** `agents/journalist/PROMPT.md` (or paste its contents as the routine's prompt).
 - **Cadence:** twice weekly — suggested cron: `0 9 * * 1,4` (Monday and Thursday at
   09:00 UTC, or whichever days/times suit your review workflow).
 - **Working directory:** `/Users/brycecapuano/PersonalProjects/DataVisualizations`
 
 > Note: Do NOT actually register a schedule until the server is running and you have
-> verified the pipeline with a local dry run. See `agent/README.md` for the test
+> verified the pipeline with a local dry run. See `agents/journalist/README.md` for the test
 > procedure.
 
 ---

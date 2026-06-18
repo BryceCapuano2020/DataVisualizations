@@ -1,8 +1,8 @@
 # Taste memory — THIS owner's accumulating editorial calls
 
 This file is the pipeline agent's **long-term memory of the owner's specific taste**. The
-static rubric (`agent/scoring.md`) is the *general* value function and the critic
-(`agent/critique.py`) enforces it deterministically; this file is the *accumulating record of
+static rubric (`agents/journalist/scoring.md`) is the *general* value function and the critic
+(`agents/journalist/critique.py`) enforces it deterministically; this file is the *accumulating record of
 THIS owner's concrete corrections, rejections, and publishes* — the lessons that would
 otherwise evaporate between runs and force the owner to re-correct the agent every time.
 
@@ -11,7 +11,7 @@ below.** Stage 6.5 re-checks the chosen pick against these lessons ("have we bee
 this shape before?"). A pick that violates a recorded lesson is a failed run — reframe or
 pick another candidate.
 
-This is an **append-only** log. Entries are added by `agent/record_feedback.py` (run by the
+This is an **append-only** log. Entries are added by `agents/journalist/record_feedback.py` (run by the
 reviewer/owner on each publish/reject) or by hand. Do not rewrite history; add a new entry
 that supersedes an old one if your taste changes.
 
@@ -33,8 +33,8 @@ the surrounding Markdown is for humans. Fields per record:
   yet; the agent should treat such an entry as a raw signal, not a binding rule.
 
 `reason` and `lesson` values are single physical lines; a literal `\n` escapes a newline.
-`agent/taste.py` parses this file back into structured `Lesson` records and is the canonical
-reader (`python3 agent/taste.py` lists current lessons).
+`agents/journalist/taste.py` parses this file back into structured `Lesson` records and is the canonical
+reader (`python3 agents/journalist/taste.py` lists current lessons).
 
 ---
 

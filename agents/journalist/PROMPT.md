@@ -56,12 +56,12 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
    **Synthesis depth**. A textbook pattern (the ecological-fallacy "X tracks longevity because
    both track wealth" trap) or a true-by-construction tautology is **disqualified no matter how
    high its correlation** — a big `r` is never a substitute for novelty. The rubric, its bands,
-   the hard gates, and a worked negative example live in **`agent/scoring.md`**; Stage 2 scores
+   the hard gates, and a worked negative example live in **`agents/journalist/scoring.md`**; Stage 2 scores
    every candidate against it and Stage 3 selects by the composite.
 
 2. **Observe before you hypothesize — and never search to confirm an angle you already
    picked (anti-confirmation).** Start every run by *reading what is actually in the news*
-   (`agent/news.py`, Stage 1), and let the candidate themes emerge from those real
+   (`agents/journalist/news.py`, Stage 1), and let the candidate themes emerge from those real
    headlines. Every search or fetch you do in discovery must be to **find what is there**,
    never to **validate a conclusion you already want**. Motivated queries like "news this
    week confirming <my angle>" are banned: they retrieve only agreement and launder a guess
@@ -231,15 +231,15 @@ news right now — not by recalling a topic and then searching to back it up (Pr
 2). The news catalog is your front page:
 
 ```
-python3 agent/taste.py           # this owner's accumulated taste lessons — read FIRST
-python3 agent/news.py            # or --json for a machine-readable list
+python3 agents/journalist/taste.py           # this owner's accumulated taste lessons — read FIRST
+python3 agents/journalist/news.py            # or --json for a machine-readable list
 python3 core/dedupe.py
 ```
 
-**Read the owner's taste memory first (`agent/taste.py`).** `agent/TASTE.md` is the
+**Read the owner's taste memory first (`agents/journalist/taste.py`).** `agents/journalist/TASTE.md` is the
 durable, accumulating record of THIS owner's concrete editorial calls — the lessons distilled
 from past publishes, rejections, and corrections. It is the *compounding* layer on top of the
-*general* rubric in `agent/scoring.md`: the rubric says what makes any candidate good; taste
+*general* rubric in `agents/journalist/scoring.md`: the rubric says what makes any candidate good; taste
 memory says what THIS owner has specifically said yes and no to, so you do not re-learn it from
 scratch every run. **Every lesson there is binding** — carry it into Stage 2 scoring and Stage 3
 selection (e.g. the seeded lessons prefer a live news peg when one is honestly there — but a
@@ -356,7 +356,7 @@ sketch:
 
 **Then score every candidate on the rubric — and write the scores down.** The single fuzzy
 "surprise" criterion is replaced by an explicit, multi-axis value function defined in
-`agent/scoring.md` (read it). Surprise is not one number; it is four:
+`agents/journalist/scoring.md` (read it). Surprise is not one number; it is four:
 
 - **Novelty to an *informed* reader** (0–3, **gated**) — would someone who follows the topic
   still guess wrong? A **known/textbook pattern scores 0** and is disqualified — ecological-
@@ -386,10 +386,10 @@ Candidate: <name>  | Expectation: <…>  | Finding: <…>
 ```
 
 See the worked **negative example** (meat × life-expectancy, composite 3/12, gate-failed on
-Novelty) in `agent/scoring.md` — recognize that trap and do not pick it.
+Novelty) in `agents/journalist/scoring.md` — recognize that trap and do not pick it.
 
 **Honor taste memory while you score.** The rubric is the general value function; the lessons
-in `agent/TASTE.md` (read in Stage 1) are this owner's specific calls and override your default
+in `agents/journalist/TASTE.md` (read in Stage 1) are this owner's specific calls and override your default
 instinct where they apply. Concretely: a candidate that matches a recorded *reject* shape is
 discarded here, not scored up; a lesson that weights an axis for this owner (e.g. "Timeliness is
 a weighted bonus, not a gate", "prefer synthesis over display") tightens how you score that axis. If your top
@@ -465,7 +465,7 @@ joins on the entity key for that year alone, so `pearson_r`/`n` match the Stage-
 
 **Synthesis primitives (`catalog/derive.py`) — go beyond a single pairwise r.** `join.py`
 answers "do A and B move together?"; `derive.py` is the next analytic layer, and it is where
-real synthesis depth comes from (the Synthesis axis in `agent/scoring.md`). Each subcommand
+real synthesis depth comes from (the Synthesis axis in `agents/journalist/scoring.md`). Each subcommand
 prints copy-paste-ready numbers AND can emit the full derived dataset (`--json`) you ship as
 a `derived_from` Dataset. All reuse `join.py`'s Pearson and duplicate-key guard, so the
 integrity gate recomputes identical numbers.
@@ -884,7 +884,7 @@ question. Include `title`, `url`, `publisher`, `published_at` (RFC3339). No blur
 ### Stage 6 — Self-validate (schema + integrity)
 
 ```
-python3 agent/submit.py --dry-run --strict bundle.json
+python3 agents/journalist/submit.py --dry-run --strict bundle.json
 ```
 
 This runs schema/structural checks **and** the integrity gate. The gate will:
@@ -944,12 +944,12 @@ The integrity gate (Stage 6) proves the **numbers** are real. It does **not** pr
 editorially broken and a human had to catch by hand: an r=0.17 (statistically ~zero) framed
 as the link having "**vanished**"; a true-by-construction tautology ("the most oil-intensive
 economies are oil producers"); the textbook meat×longevity ecological-fallacy chestnut. So
-before you submit, attack your own finding on the exact `agent/scoring.md` axes.
+before you submit, attack your own finding on the exact `agents/journalist/scoring.md` axes.
 
 **(a) Run the deterministic critic.**
 
 ```
-python3 agent/critique.py --strict bundle.json
+python3 agents/journalist/critique.py --strict bundle.json
 ```
 
 This is the editorial sibling of `submit.py`'s integrity gate. It flags, with the field to
@@ -964,7 +964,7 @@ finding and **fix the named field** — do not rationalize past it.
 
 **(b) Then run the hostile-editor pass yourself (judgment the checker can't automate).**
 Role-play — or spawn — a skeptical editor whose only job is to **defeat your finding** on
-each `agent/scoring.md` axis. Make the attack concrete and try hard to win it:
+each `agents/journalist/scoring.md` axis. Make the attack concrete and try hard to win it:
 
 - **Novelty:** "An informed reader who follows this topic already knows this because ___."
   If you can finish that sentence, the finding is a 0/1 — kill or reframe it.
@@ -980,7 +980,7 @@ each `agent/scoring.md` axis. Make the attack concrete and try hard to win it:
   you controlled for?"
 
 **(c) Check the pick against taste memory — "have we been told no to this shape before?"**
-Re-read `agent/taste.py` (the Stage 1 lessons) with your *chosen* finding in hand and ask, for
+Re-read `agents/journalist/taste.py` (the Stage 1 lessons) with your *chosen* finding in hand and ask, for
 each recorded lesson: does this pick repeat a shape the owner already rejected, or violate a
 standing preference? A finding that matches a recorded *reject* (an evergreen textbook pattern
 with no peg, a search-to-confirm angle, a single famous series displayed, a weak-r overclaim, a
@@ -998,7 +998,7 @@ reader will defeat — fix it before a human ever sees it.
 ### Stage 7 — Submit
 
 ```
-python3 agent/submit.py bundle.json
+python3 agents/journalist/submit.py bundle.json
 ```
 
 POSTs to `${API_BASE:-http://localhost:8080}/api/stories` with
@@ -1015,7 +1015,7 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 
 ## Hard constraints (repeat these to yourself before submitting)
 
-- [ ] The run **started from observation**: `agent/news.py` was harvested in Stage 1 and the
+- [ ] The run **started from observation**: `agents/journalist/news.py` was harvested in Stage 1 and the
       chosen theme came from a real headline there — not from a topic recalled from memory and
       then searched-to-confirm (anti-confirmation, Prime directive 2). No discovery query was
       a leading "confirm <my angle>" search.
@@ -1023,7 +1023,7 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
       genuinely overturns it (or, for a structure-first story, a flat/structural prior the
       revealed structure — a typology or the model's defiers — overturns). It is NOT a news
       explainer of an obvious conclusion.
-- [ ] The pick was **scored on the `agent/scoring.md` rubric** (Novelty / Timeliness /
+- [ ] The pick was **scored on the `agents/journalist/scoring.md` rubric** (Novelty / Timeliness /
       Non-circularity / Synthesis depth, written down per candidate in Stage 2) and **won on
       composite** in Stage 3. It **passed both hard gates** — Novelty > 0 (not a textbook /
       ecological-fallacy / Simpson's chestnut) AND Non-circularity > 0 (not true-by-
@@ -1031,13 +1031,13 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
       it cleared the evergreen floor (composite ≥ 9, Novelty ≥ 2, Synthesis-depth ≥ 2) on depth
       alone — **no thin or fake peg was bolted on**, and a structure-first pick (defiers /
       typology) is exempt from needing a peg at all.
-- [ ] The finding **survived the Stage 6.5 red-team**: `python3 agent/critique.py --strict
+- [ ] The finding **survived the Stage 6.5 red-team**: `python3 agents/journalist/critique.py --strict
       bundle.json` exited 0 (no overclaim-on-a-weak-r, no textbook pattern), AND you ran the
       hostile-editor pass on every `scoring.md` axis and revised until the finding could not be
       defeated. The claim's wording matches the r magnitude — a weak r is reported as *no
       relationship*, never as a link that "vanished"/"collapsed"/"reversed".
-- [ ] The pick **does not violate a recorded taste-memory lesson** (`agent/TASTE.md`, read via
-      `agent/taste.py` in Stage 1 and re-checked in Stage 6.5): it doesn't repeat a shape this
+- [ ] The pick **does not violate a recorded taste-memory lesson** (`agents/journalist/TASTE.md`, read via
+      `agents/journalist/taste.py` in Stage 1 and re-checked in Stage 6.5): it doesn't repeat a shape this
       owner already rejected and it honors every standing preference there.
 - [ ] Every number in every row came from a fetch/catalog-materialisation in THIS run.
 - [ ] Every statistic (r, slope, ratio, extreme) was **computed in code from the shipped
@@ -1071,7 +1071,7 @@ human reviewer (who inspects via `GET /api/admin/drafts` and publishes or reject
 - [ ] Each caption is one factual sentence; read top-to-bottom they form a prose-free spine.
 - [ ] No `narrative_md`, no prose paragraphs, no article blurbs.
 - [ ] `status` is `"draft"`, `published_at` is `null`, `slug` is new.
-- [ ] `python3 agent/submit.py --dry-run --strict bundle.json` exited 0.
+- [ ] `python3 agents/journalist/submit.py --dry-run --strict bundle.json` exited 0.
 - [ ] `python3 core/render_lint.py --strict bundle.json` exited 0 (no point-label crowding,
       no >8-series legend, no out-of-range annotation).
 - [ ] `ANTHROPIC_API_KEY` is NOT set in the environment.

@@ -21,7 +21,7 @@ hypothesis — the agent never picks an angle from memory and then searches to c
 | `core/render_lint.py` | Helper script (the **render sibling** of the integrity gate): statically inspects each visual's `vega_lite` spec **together with its dataset rows** and flags chart-legibility tells BEFORE a browser render — **point-label crowding** (the 57-point connected-scatter case the frontend auto-labels into a mess), **too-many-series** (>8 nominal color/detail categories), **annotation-out-of-range** (a literal point/band/threshold coordinate outside the plotted data), plus advisories (scatter overplot, many-category bars). Mirrors `enhanceSpec.ts` so it predicts the rendered mark, not just the literal JSON. `--strict` promotes warnings to fatal; `--json` for a findings array. Used in Stage 6. Stdlib-only; clean exit codes. |
 | `core/dedupe.py` | Helper script: fetches `GET /api/stories` and prints existing published slugs + titles, so the agent knows what topics to avoid repeating. |
 | `TASTE.md` | **Taste memory** — the durable, repo-resident, append-only record of THIS owner's concrete editorial calls (publishes, rejections, corrections). The *compounding* layer ON TOP of `scoring.md` (the *general* value function) and `critique.py` (the deterministic critic): the rubric says what makes any candidate good; taste memory is the accumulating record of what this owner specifically said yes/no to, so the agent converges on the owner's taste over runs without re-guidance. Human-readable Markdown whose `### LESSON` + fenced `taste` blocks (`KEY: value`) are trivially machine-parsable. Read at the start of every run (Stage 1) and re-checked in Stage 6.5. Seeded with the five real owner corrections. |
-| `taste.py` | Canonical reader/writer for taste memory: `load_lessons()`/`append_lesson()` for other scripts, plus a CLI (`python3 agent/taste.py`, `--json`) that lists the current lessons. The agent runs it in Stage 1 right before `news.py`. Stdlib-only; clean exit codes. |
+| `taste.py` | Canonical reader/writer for taste memory: `load_lessons()`/`append_lesson()` for other scripts, plus a CLI (`python3 agents/journalist/taste.py`, `--json`) that lists the current lessons. The agent runs it in Stage 1 right before `news.py`. Stdlib-only; clean exit codes. |
 | `record_feedback.py` | The **reviewer feedback loop**: the owner/reviewer runs it on each publish/reject (or to record a standing preference) to append a structured lesson to `TASTE.md` — `--slug --decision {publish\|reject\|note} --reason "…" [--lesson "…"]`. Validates input (non-empty reason, known decision), is idempotent-ish (refuses exact-content duplicates), and prompts for or stores a `TODO` placeholder when `--lesson` is omitted. The durable mechanism that feeds reviewer decisions back into the agent's memory. Stdlib-only. |
 | `SCHEDULE.md` | Operator documentation: how to register the twice-weekly schedule, required env vars, billing/auth constraints, and the human review workflow. |
 | `README.md` | This file. |
@@ -64,7 +64,7 @@ Neither remembers what THIS owner specifically said about a past story. **Taste 
 that gap.** Without it the agent re-learns the owner's taste from scratch every run, and the
 owner has to repeat the same corrections.
 
-- **Read path (every run, Stage 1 + 6.5).** `python3 agent/taste.py` lists the lessons in
+- **Read path (every run, Stage 1 + 6.5).** `python3 agents/journalist/taste.py` lists the lessons in
   `TASTE.md`; the agent honors them while scoring (Stage 2/3) and re-checks the chosen pick
   against them in the red-team (Stage 6.5). A pick that repeats a recorded *reject* shape is a
   failed run even if `critique.py` passed.
@@ -74,22 +74,22 @@ owner has to repeat the same corrections.
 
 ```bash
 # Owner rejects a draft and records why, with the durable lesson it teaches:
-python3 agent/record_feedback.py --slug some-draft-slug --decision reject \
+python3 agents/journalist/record_feedback.py --slug some-draft-slug --decision reject \
   --reason "evergreen with no live peg" \
   --lesson "Evergreen picks need a live news peg; prefer a timelier candidate."
 
 # Owner publishes a draft they liked:
-python3 agent/record_feedback.py --slug another-slug --decision publish \
+python3 agents/journalist/record_feedback.py --slug another-slug --decision publish \
   --reason "normalization flip pegged to a fresh report" \
   --lesson "Per-capita re-rankings of a famous leaderboard, pegged to a live report, are a yes."
 
 # Record a standing preference unattached to a slug (omit --slug):
-python3 agent/record_feedback.py --decision note --reason "wants more maps and joins" \
+python3 agents/journalist/record_feedback.py --decision note --reason "wants more maps and joins" \
   --lesson "Favor multi-source joins and maps over single-series displays."
 
 # List what the agent will read next run:
-python3 agent/taste.py            # human-readable
-python3 agent/taste.py --json     # machine-readable
+python3 agents/journalist/taste.py            # human-readable
+python3 agents/journalist/taste.py --json     # machine-readable
 ```
 
 ### Wiring the API reject/publish into the loop (documented follow-up — NOT implemented)
@@ -118,26 +118,26 @@ fully usable in the meantime.
 ### 1. Check Python compiles
 
 ```bash
-python3 -m py_compile agent/submit.py core/dedupe.py agent/news.py \
-  agent/critique.py core/render_lint.py agent/taste.py agent/record_feedback.py
+python3 -m py_compile agents/journalist/submit.py core/dedupe.py agents/journalist/news.py \
+  agents/journalist/critique.py core/render_lint.py agents/journalist/taste.py agents/journalist/record_feedback.py
 echo "Compile: OK"
 ```
 
 ### 2. Read taste memory (Stage 1, read FIRST — no server needed)
 
 ```bash
-python3 agent/taste.py            # lists this owner's accumulated lessons
-python3 agent/taste.py --json     # machine-readable
+python3 agents/journalist/taste.py            # lists this owner's accumulated lessons
+python3 agents/journalist/taste.py --json     # machine-readable
 ```
 
 Expected: the five seeded owner lessons; exit 0. Append a new lesson with
-`agent/record_feedback.py` (see "Taste memory" above).
+`agents/journalist/record_feedback.py` (see "Taste memory" above).
 
 ### 3. Harvest live headlines (Stage 1 observe)
 
 ```bash
-python3 agent/news.py            # human-readable, grouped by source
-python3 agent/news.py --json     # machine-readable for the agent
+python3 agents/journalist/news.py            # human-readable, grouped by source
+python3 agents/journalist/news.py --json     # machine-readable for the agent
 ```
 
 Expected: current headlines from at least one feed; exit 0 (nonzero only if every
@@ -147,7 +147,7 @@ HTTP, so they run without network.
 ### 4. Validate the example story (no server needed)
 
 ```bash
-python3 agent/submit.py --dry-run schema/examples/example-story.json
+python3 agents/journalist/submit.py --dry-run schema/examples/example-story.json
 ```
 
 Expected: `VALIDATION PASSED`, exit 0.
@@ -155,7 +155,7 @@ Expected: `VALIDATION PASSED`, exit 0.
 ### 5. Red-team a bundle editorially (no server needed)
 
 ```bash
-python3 agent/critique.py --strict schema/examples/example-story-annotated.json
+python3 agents/journalist/critique.py --strict schema/examples/example-story-annotated.json
 ```
 
 Expected: `Clean — the finding survived the red-team pass`, exit 0. Run it on your own
@@ -196,14 +196,14 @@ python3 core/dedupe.py
 ```bash
 export API_BASE=http://localhost:8080
 export AUTH_TOKEN=<your-token>
-python3 agent/submit.py schema/examples/example-story.json
+python3 agents/journalist/submit.py schema/examples/example-story.json
 ```
 
 Expected: HTTP 201 with `{"id": "...", "slug": "global-child-mortality-decline"}`.
 
 ### 8. Run the full agent pipeline interactively
 
-Open Claude Code and paste the contents of `agent/PROMPT.md` as your prompt, with the
+Open Claude Code and paste the contents of `agents/journalist/PROMPT.md` as your prompt, with the
 working directory set to the project root. The agent will run all 8 stages and call
 `submit.py` at the end.
 

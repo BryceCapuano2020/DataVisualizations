@@ -73,7 +73,7 @@ catalog/
 
 ## Join-key conventions (read this — the two classic pitfalls)
 
-These are the exact failure classes called out in `agent/PROMPT.md`; the catalog
+These are the exact failure classes called out in `agents/journalist/PROMPT.md`; the catalog
 encodes them so the agent doesn't re-hit them.
 
 1. **US choropleth (`us-atlas`): join key is zero-padded STRING FIPS.**
@@ -179,7 +179,7 @@ python3 catalog/derive.py multi_regress --outcome <id> --predictors a,b,c [--yea
   residuals. It prints **`raw r` vs `partial r`**: a high raw r that collapses to ~0 is the
   confound (the link was the control all along); a raw r that survives is a genuinely novel
   finding. This is the honest "does the relationship survive the wealth confound?" test that
-  powers the Synthesis axis of `agent/scoring.md`. **For a right-skewed positive control (GDP,
+  powers the Synthesis axis of `agents/journalist/scoring.md`. **For a right-skewed positive control (GDP,
   population) it ALSO computes a LOG-control partial and reports `headline_partial_r` — the
   honest number.** When the linear and log partials disagree, trust the log one (the linear
   partial leaves wealth variance in the residuals). It also **warns when the panel is POOLED**
@@ -238,7 +238,7 @@ python3 catalog/derive.py multi_regress --outcome <id> --predictors a,b,c [--yea
 ## Screening for non-confound findings (`screen.py`)
 
 `screen.py` is the high-leverage "find a niche, non-obvious finding" move (Stage 2–3 of
-`agent/PROMPT.md`). Instead of hand-testing pairs one at a time, it sweeps **every** pair of
+`agents/journalist/PROMPT.md`). Instead of hand-testing pairs one at a time, it sweeps **every** pair of
 catalog series, holds a wealth/development control constant via `derive.py::residualize` (so
 it uses the same honest `headline_partial_r` math), and ranks the relationships that **survive**
 the control above the confounds that collapse.
