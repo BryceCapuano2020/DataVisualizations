@@ -125,6 +125,23 @@ SEVERITY = {
     # name. Reader sees "total", "country", "gdp_per_capita" on the axis label instead of
     # a human-readable title. Advisory (coaching), never promoted to warn/fatal.
     "axis-raw-field-title": "advisory",
+    # A visual has no `title` field, or it is empty/whitespace-only. The title is the
+    # short takeaway headline displayed above the chart; a missing one leaves the reader
+    # without the editorial punchline. Warn (strict-fatal) — same tier as
+    # percent-scale-mismatch / typology-bare-cluster-legend: a real reader-facing gap
+    # that the agent should fix before publishing, not just a coaching nudge.
+    "visual-missing-title": "warn",
+    # The visual's `title` equals its `caption` (case/whitespace-insensitive). The two
+    # fields serve different roles: title = short takeaway headline; caption = longer
+    # explanatory prose. Identical content means the title adds no new information.
+    "title-equals-caption": "warn",
+    # The visual's title is suspiciously long for a short headline — more sentence than
+    # takeaway. Advisory (coaching only, never promoted), like bar-too-many-categories /
+    # scatter-overplot.
+    "title-too-long": "advisory",
+    # The visual's title is composed only of raw snake_case / all-lowercase field tokens —
+    # the same tell as axis-raw-field-title. Mirrors that check's advisory severity.
+    "title-raw-field-names": "advisory",
 }
 
 
@@ -1458,6 +1475,103 @@ def _check_axis_raw_field_title(bundle, vis, where, findings):
 
 
 # ---------------------------------------------------------------------------
+# Title-legibility checks (visual.title field).
+# ---------------------------------------------------------------------------
+
+# A chart title is a short takeaway headline, NOT a sentence. Above this character
+# count it reads as a sentence fragment and is hard to scan. 70 chars is roughly
+# the width of a newspaper headline column (matches the axis-raw-field-title spirit
+# of "defensible limit documented in one place").
+TITLE_MAX_CHARS = 70
+
+# An alternative cap: > 12 words is almost certainly not a headline but a description.
+TITLE_MAX_WORDS = 12
+
+
+def _check_visual_title_lints(vis, where, findings):
+    """Four title-legibility checks on vis.title.
+
+    1. visual-missing-title  — no title or whitespace-only (warn).
+    2. title-equals-caption  — title == caption (case/space-insensitive) (warn).
+    3. title-too-long        — title > TITLE_MAX_CHARS chars or > TITLE_MAX_WORDS words (advisory).
+    4. title-raw-field-names — title looks like raw snake_case field tokens (advisory).
+    """
+    title = vis.get("title")
+
+    # --- 1. missing title ---------------------------------------------------
+    if not isinstance(title, str) or not title.strip():
+        findings.append(Finding(
+            "visual-missing-title", SEVERITY["visual-missing-title"],
+            f"visual has no title (got {title!r}). The title is the short takeaway "
+            f"headline displayed above the chart; readers rely on it for the editorial "
+            f"punchline. Add a concise (≤{TITLE_MAX_CHARS} chars / ≤{TITLE_MAX_WORDS} words) "
+            f"headline that states what the chart SHOWS (not just what it plots).",
+            where,
+        ))
+        return  # no further title checks if title is missing
+
+    t = title.strip()
+
+    # --- 2. title equals caption --------------------------------------------
+    caption = vis.get("caption")
+    if isinstance(caption, str):
+        if t.lower().split() == caption.strip().lower().split():
+            findings.append(Finding(
+                "title-equals-caption", SEVERITY["title-equals-caption"],
+                f"title equals caption (both are {t!r} after normalising case/whitespace). "
+                f"The title should be the short takeaway headline and the caption the "
+                f"longer explanatory prose — they should add different information. "
+                f"Either sharpen the title into a punchline or expand the caption.",
+                where,
+            ))
+
+    # --- 3. title too long --------------------------------------------------
+    words = t.split()
+    if len(t) > TITLE_MAX_CHARS or len(words) > TITLE_MAX_WORDS:
+        findings.append(Finding(
+            "title-too-long", SEVERITY["title-too-long"],
+            f"title is {len(t)} chars / {len(words)} words "
+            f"(cap: {TITLE_MAX_CHARS} chars / {TITLE_MAX_WORDS} words): {t!r}. "
+            f"A chart title is a short takeaway headline, not a sentence — keep it "
+            f"scannable. Trim to a punchy 6–10 word punchline.",
+            where,
+        ))
+
+    # --- 4. title raw field names -------------------------------------------
+    # Mirror the axis-raw-field-title heuristic, adapted for a visual title string.
+    # A raw-field title is one of:
+    #   a) A single token containing underscores and no spaces, all-lowercase —
+    #      the snake_case column-name pattern (e.g. "gdp_per_capita", "life_expectancy").
+    #   b) An all-lowercase string with no punctuation, digits, or capital letters —
+    #      a bare unformatted identifier dump (e.g. "mortality rate children").
+    # We do NOT flag titles that contain digits, punctuation, mixed-case letters, or
+    # prepositions/articles (which signal natural language prose, not field names).
+    _NATURAL_LANG_WORDS = {
+        "a", "an", "the", "and", "or", "but", "in", "on", "at", "to", "for",
+        "of", "from", "by", "with", "as", "is", "are", "was", "were",
+    }
+    is_raw = False
+    if " " not in t and "_" in t and t == t.lower():
+        # Single snake_case token — unmistakably a field name.
+        is_raw = True
+    elif t == t.lower() and not any(c.isdigit() or c in "!?.,;:()[]%–—" for c in t):
+        # All-lowercase, no digits, no punctuation — could be an unhuman label dump.
+        # Only flag when none of the words are natural-language connective words
+        # (those signal real prose, not a column-name list).
+        if not any(w in _NATURAL_LANG_WORDS for w in words):
+            is_raw = True
+    if is_raw:
+        findings.append(Finding(
+            "title-raw-field-names", SEVERITY["title-raw-field-names"],
+            f"title {t!r} looks like a raw column identifier or unformatted field-name "
+            f"dump (all-lowercase, no capitalisation or punctuation). The title should be "
+            f"a human-readable takeaway headline. Capitalise and rephrase it as a "
+            f"statement (e.g. 'Child mortality fell 62% since 1990').",
+            where,
+        ))
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -1483,6 +1597,7 @@ def run_render_checks(bundle):
         _check_percent_scale_mismatch(bundle, vis, where, findings)
         _check_typology_bare_cluster_legend(bundle, vis, where, findings)
         _check_axis_raw_field_title(bundle, vis, where, findings)
+        _check_visual_title_lints(vis, where, findings)
     return findings
 
 

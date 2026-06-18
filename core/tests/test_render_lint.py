@@ -412,6 +412,7 @@ class TestCleanChart(unittest.TestCase):
         ], rows)
         vis = {
             "id": "v1", "dataset_id": "scatter",
+            "title": "Wealthier countries live longer",
             "caption": "Life expectancy against GDP per capita across ten countries.",
             "annotations": [{"type": "point", "x": 5000, "y": 65, "text": "midpoint"}],
             "vega_lite": {"mark": "point",
@@ -731,7 +732,9 @@ class TestFilterTransformSimulation(unittest.TestCase):
             {"name": "v", "type": "number"}, {"name": "country", "type": "string"},
         ], rows)
         vis = {
-            "id": "v1", "dataset_id": "multi", "caption": "Behind an unknown filter.",
+            "id": "v1", "dataset_id": "multi",
+            "title": "Countries behind an unknown filter",
+            "caption": "Behind an unknown filter.",
             "vega_lite": {
                 "mark": "line",
                 "transform": [{"filter": "someUnknownFn(datum.country)"}],
@@ -1280,6 +1283,193 @@ class TestTypologyBareClusterLegend(unittest.TestCase):
         self.assertTrue(flagged)
         self.assertTrue(flagged[0].is_fatal(strict=True))
         self.assertFalse(flagged[0].is_fatal(strict=False))
+
+
+# ---------------------------------------------------------------------------
+# Title-legibility lints (visual-missing-title, title-equals-caption,
+# title-too-long, title-raw-field-names).
+# ---------------------------------------------------------------------------
+
+class TestVisualTitleLints(unittest.TestCase):
+    """Four title-legibility checks introduced to complement the existing axis /
+    chart-level lints.  Each check: fires on the bad case, is silent on a good
+    title; --strict fatality follows the severity policy (warn → fatal; advisory
+    → never fatal)."""
+
+    # ---- shared fixture helpers ------------------------------------------
+
+    def _vis(self, title=None, caption="A clear, human-readable caption."):
+        """Minimal visual dict — no vega_lite needed for title-only tests."""
+        v = {"id": "v1", "dataset_id": "d", "caption": caption}
+        if title is not None:
+            v["title"] = title
+        return v
+
+    def _bundle_with_vis(self, title=None, caption="A clear, human-readable caption."):
+        ds = _ds("d", [{"name": "x", "type": "number"}], [{"x": 1}])
+        vis = self._vis(title=title, caption=caption)
+        # No vega_lite key — title checks don't require a spec.
+        return _bundle([ds], [vis])
+
+    def _findings_for(self, title=None, caption="A clear, human-readable caption."):
+        return render_lint.run_render_checks(self._bundle_with_vis(title, caption))
+
+    # ---- 1. visual-missing-title -----------------------------------------
+
+    def test_missing_title_fires_warn(self):
+        """No title field at all → visual-missing-title warn."""
+        findings = self._findings_for(title=None)
+        flagged = _by_check(findings, "visual-missing-title")
+        self.assertEqual(len(flagged), 1, f"expected one finding; got {findings}")
+        self.assertEqual(flagged[0].severity, "warn")
+
+    def test_empty_string_title_fires_warn(self):
+        """Empty string title → visual-missing-title warn."""
+        findings = self._findings_for(title="")
+        self.assertIn("visual-missing-title", _checks(findings))
+
+    def test_whitespace_only_title_fires_warn(self):
+        """Whitespace-only title → visual-missing-title warn."""
+        findings = self._findings_for(title="   ")
+        self.assertIn("visual-missing-title", _checks(findings))
+
+    def test_good_title_does_not_fire_missing(self):
+        """A non-empty, human-readable title → no visual-missing-title."""
+        findings = self._findings_for(title="Child mortality fell 62% since 1990")
+        self.assertNotIn("visual-missing-title", _checks(findings))
+
+    def test_missing_title_is_fatal_under_strict(self):
+        """visual-missing-title is severity='warn' → fatal under --strict."""
+        findings = self._findings_for(title=None)
+        flagged = _by_check(findings, "visual-missing-title")
+        self.assertTrue(flagged)
+        self.assertTrue(flagged[0].is_fatal(strict=True))
+        self.assertFalse(flagged[0].is_fatal(strict=False))
+
+    # ---- 2. title-equals-caption ----------------------------------------
+
+    def test_title_equals_caption_fires_warn(self):
+        """title == caption (after case/whitespace normalisation) → title-equals-caption warn."""
+        shared = "Child mortality fell 62% since 1990"
+        findings = self._findings_for(title=shared, caption=shared)
+        flagged = _by_check(findings, "title-equals-caption")
+        self.assertEqual(len(flagged), 1, f"expected one finding; got {findings}")
+        self.assertEqual(flagged[0].severity, "warn")
+
+    def test_title_equals_caption_case_insensitive(self):
+        """Case-normalised match also fires."""
+        findings = self._findings_for(
+            title="SOLAR SURGES AS EU COAL RETREATS",
+            caption="solar surges as eu coal retreats",
+        )
+        self.assertIn("title-equals-caption", _checks(findings))
+
+    def test_title_differs_from_caption_silent(self):
+        """A distinct caption → no title-equals-caption."""
+        findings = self._findings_for(
+            title="Solar surges as EU coal retreats",
+            caption="Between 2015 and 2024, EU solar generation tripled while coal "
+                    "generation halved, reshaping the continent's power mix.",
+        )
+        self.assertNotIn("title-equals-caption", _checks(findings))
+
+    def test_title_equals_caption_fatal_under_strict(self):
+        """title-equals-caption is severity='warn' → fatal under --strict."""
+        shared = "Richer countries lose fewer children"
+        findings = self._findings_for(title=shared, caption=shared)
+        flagged = _by_check(findings, "title-equals-caption")
+        self.assertTrue(flagged)
+        self.assertTrue(flagged[0].is_fatal(strict=True))
+        self.assertFalse(flagged[0].is_fatal(strict=False))
+
+    # ---- 3. title-too-long ----------------------------------------------
+
+    def test_title_over_char_limit_fires_advisory(self):
+        """Title > 70 chars → title-too-long advisory."""
+        long_title = "A" * (render_lint.TITLE_MAX_CHARS + 1)
+        findings = self._findings_for(title=long_title)
+        flagged = _by_check(findings, "title-too-long")
+        self.assertEqual(len(flagged), 1, f"expected one finding; got {findings}")
+        self.assertEqual(flagged[0].severity, "advisory")
+
+    def test_title_over_word_limit_fires_advisory(self):
+        """Title > 12 words → title-too-long advisory."""
+        long_title = " ".join([f"Word{i}" for i in range(render_lint.TITLE_MAX_WORDS + 1)])
+        findings = self._findings_for(title=long_title)
+        self.assertIn("title-too-long", _checks(findings))
+
+    def test_short_title_silent(self):
+        """A concise headline (well under both caps) → no title-too-long."""
+        findings = self._findings_for(title="Solar surges as EU coal retreats")
+        self.assertNotIn("title-too-long", _checks(findings))
+
+    def test_title_too_long_never_fatal_under_strict(self):
+        """title-too-long is advisory — never promoted to fatal under --strict."""
+        long_title = "A" * (render_lint.TITLE_MAX_CHARS + 1)
+        findings = self._findings_for(title=long_title)
+        flagged = _by_check(findings, "title-too-long")
+        self.assertTrue(flagged)
+        self.assertFalse(any(f.is_fatal(strict=True) for f in flagged))
+
+    # ---- 4. title-raw-field-names ----------------------------------------
+
+    def test_snake_case_title_fires_advisory(self):
+        """A bare snake_case title → title-raw-field-names advisory."""
+        findings = self._findings_for(title="gdp_per_capita")
+        flagged = _by_check(findings, "title-raw-field-names")
+        self.assertEqual(len(flagged), 1, f"expected one finding; got {findings}")
+        self.assertEqual(flagged[0].severity, "advisory")
+
+    def test_multi_word_all_lowercase_no_connectives_fires_advisory(self):
+        """All-lowercase words, no digits/punctuation, no natural-language connectives
+        → title-raw-field-names advisory."""
+        findings = self._findings_for(title="mortality rate gdp")
+        self.assertIn("title-raw-field-names", _checks(findings))
+
+    def test_capitalised_title_silent(self):
+        """A properly capitalised headline → no title-raw-field-names."""
+        findings = self._findings_for(title="Child mortality fell 62% since 1990")
+        self.assertNotIn("title-raw-field-names", _checks(findings))
+
+    def test_title_with_digits_silent(self):
+        """A title containing digits (a year, a percentage) is clearly not a bare field
+        name — no title-raw-field-names."""
+        findings = self._findings_for(title="solar capacity tripled between 2010 and 2024")
+        self.assertNotIn("title-raw-field-names", _checks(findings))
+
+    def test_title_with_natural_lang_connective_silent(self):
+        """An all-lowercase title that contains a natural-language connective word
+        (e.g. 'and', 'in', 'for') should NOT fire — it reads as prose."""
+        findings = self._findings_for(title="inequality in richer countries")
+        self.assertNotIn("title-raw-field-names", _checks(findings))
+
+    def test_title_raw_field_names_never_fatal_under_strict(self):
+        """title-raw-field-names is advisory — never promoted to fatal under --strict."""
+        findings = self._findings_for(title="gdp_per_capita")
+        flagged = _by_check(findings, "title-raw-field-names")
+        self.assertTrue(flagged)
+        self.assertFalse(any(f.is_fatal(strict=True) for f in flagged))
+
+    # ---- cross-check: all example fixtures are still clean ---------------
+
+    def test_example_fixtures_no_new_warn_from_title_lints(self):
+        """The example fixtures already carry good titles — no title lints should fire
+        at warn/fatal severity on any of them (advisory-only pre-existing findings ok)."""
+        title_lint_checks = {
+            "visual-missing-title", "title-equals-caption",
+            "title-too-long", "title-raw-field-names",
+        }
+        for fn in EXAMPLE_FILES:
+            with open(os.path.join(EXAMPLES_DIR, fn), "r", encoding="utf-8") as f:
+                bundle = json.load(f)
+            findings = render_lint.run_render_checks(bundle)
+            bad = [f for f in findings
+                   if f.check in title_lint_checks and f.severity != "advisory"]
+            self.assertEqual(
+                bad, [],
+                f"{fn} raised non-advisory title-lint finding(s): "
+                f"{[repr(x) for x in bad]}",
+            )
 
 
 if __name__ == "__main__":
