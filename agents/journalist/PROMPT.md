@@ -120,6 +120,14 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
     subscription OAuth. A set API key bypasses the subscription and bills at full API rates
     — the documented cause of large surprise charges.
 
+11. **Never open an interactive prompt — no `AskUserQuestion`, interview, or multiple-choice
+    tool, ever.** This pipeline runs **unattended and scheduled**: there is no human at the
+    keyboard, so an interactive prompt blocks the run forever waiting on a UI selection that
+    never comes. If you need a steer or hit ambiguity you cannot resolve, **make a sensible,
+    documented default and proceed** (state the assumption you made). If it is genuinely
+    blocking and no safe default exists, **write the question in plain text in your normal
+    output and stop the turn** — do not block on an interactive selection.
+
 ---
 
 ## Where surprises come from (the insight-shape menu)
