@@ -326,9 +326,37 @@ const PeriodReturnBadge: React.FC<{ stats: VisualStats; ret: PeriodReturn }> = (
   );
 };
 
-/** Percentile rank from a fraction, e.g. 0.9 → "90th percentile". */
+/** English ordinal suffix: 1→1st, 2→2nd, 3→3rd, 11/12/13→th, 21→21st… */
+function ordinal(n: number): string {
+  const v = Math.abs(n) % 100;
+  if (v >= 11 && v <= 13) return `${n}th`;
+  switch (Math.abs(n) % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+/** Percentile rank from a fraction, e.g. 0.9 → "90th percentile", 0.02 → "2nd percentile". */
 function fmtPercentile(fraction: number): string {
-  return `${Math.round(fraction * 100)}th percentile`;
+  return `${ordinal(Math.round(fraction * 100))} percentile`;
+}
+
+// A move_field is a fraction/return when its NAME says so AND every value in hand
+// is a fraction in [-1, 1] — then the observed value and range read far better as
+// percents (-0.0264 → "−2.6%") than as raw decimals ("-0.03"). Same guard as the
+// axis percent-format, kept local so the badge needs no extra payload field.
+const RATIO_NAME_RE = /(return|pct|percent|share|rate|ratio|growth|change|chg)/i;
+function looksFractionalRatio(field: string | undefined, ...values: Array<number | undefined>): boolean {
+  if (!field || !RATIO_NAME_RE.test(field)) return false;
+  const nums = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  if (!nums.length) return false;
+  return nums.every((v) => Math.abs(v) <= 1) && nums.some((v) => Math.abs(v) < 1);
 }
 
 /**
@@ -342,6 +370,9 @@ const HistoricalPercentileBadge: React.FC<{
   hp: HistoricalPercentile;
 }> = ({ hp }) => {
   const hasRange = typeof hp.min === 'number' && typeof hp.max === 'number';
+  // Show a fractional-return move as a percent; otherwise a plain number.
+  const asPct = looksFractionalRatio(hp.move_field, hp.observed, hp.min, hp.max);
+  const fmtVal = (v: number): string => (asPct ? fmtSignedPct(v) : fmt(v));
   return (
     <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -353,7 +384,7 @@ const HistoricalPercentileBadge: React.FC<{
           <span className="font-semibold tabular-nums">{fmtPercentile(hp.percentile_rank)}</span>
         </span>
         <span className="font-serif text-[15px] text-ink-light">
-          observed&nbsp;=&nbsp;<span className="tabular-nums">{fmt(hp.observed)}</span>
+          observed&nbsp;=&nbsp;<span className="tabular-nums">{fmtVal(hp.observed)}</span>
         </span>
         {typeof hp.n === 'number' && (
           <span className="font-serif text-[15px] text-ink-light">
@@ -364,7 +395,7 @@ const HistoricalPercentileBadge: React.FC<{
           <span className="text-[12px] text-ink-muted">
             range{' '}
             <span className="tabular-nums">
-              [{fmt(hp.min as number)}, {fmt(hp.max as number)}]
+              [{fmtVal(hp.min as number)}, {fmtVal(hp.max as number)}]
             </span>
           </span>
         )}

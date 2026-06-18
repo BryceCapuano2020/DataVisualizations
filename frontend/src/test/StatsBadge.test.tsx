@@ -224,4 +224,41 @@ describe('StatsBadge', () => {
     expect(screen.getByText('Multivariate model')).toBeInTheDocument();
     expect(screen.getByText('x')).toBeInTheDocument();
   });
+
+  it('uses a correct ordinal suffix and percent move on a historical_percentile badge', () => {
+    const stats: VisualStats = {
+      relationship: 'historical_percentile',
+      historical_percentile: {
+        move_field: 'daily_pct_change',
+        observed: -0.0264,
+        percentile_rank: 0.0197,
+        n: 2512,
+        min: -0.12,
+        max: 0.1,
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    // 2nd, not "2th".
+    expect(screen.getByText('2nd percentile')).toBeInTheDocument();
+    expect(screen.queryByText('2th percentile')).not.toBeInTheDocument();
+    // A fractional return move reads as a signed percent, not a raw decimal.
+    expect(screen.getByText('−2.6%')).toBeInTheDocument();
+    expect(screen.queryByText('-0.03')).not.toBeInTheDocument();
+  });
+
+  it('keeps a non-fractional move on a plain number (no percent coercion)', () => {
+    const stats: VisualStats = {
+      relationship: 'historical_percentile',
+      historical_percentile: {
+        // A price level, not a ratio — must stay a plain number.
+        move_field: 'close',
+        observed: 7311,
+        percentile_rank: 0.11,
+        n: 2512,
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText('11th percentile')).toBeInTheDocument();
+    expect(screen.getByText('7311')).toBeInTheDocument();
+  });
 });
