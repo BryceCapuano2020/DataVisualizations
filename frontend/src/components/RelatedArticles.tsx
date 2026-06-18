@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Article } from '../types/story';
+import { site } from '../content/site';
 
 interface RelatedArticlesProps {
   articles?: Article[];
@@ -18,7 +19,7 @@ export const RelatedArticles: React.FC<RelatedArticlesProps> = ({ articles }) =>
       <div className="mb-6 flex items-center gap-3">
         <span className="h-3 w-[3px] rounded-full bg-ink-muted" />
         <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-ink">
-          Further Reading
+          {site.relatedArticles.heading}
         </h2>
       </div>
       <ul className="divide-y divide-surface-border border-y border-surface-border">

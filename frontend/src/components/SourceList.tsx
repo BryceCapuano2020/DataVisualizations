@@ -1,5 +1,6 @@
 import React from 'react';
 import type { Dataset } from '../types/story';
+import { site } from '../content/site';
 
 interface SourceListProps {
   datasets: Dataset[];
@@ -20,7 +21,7 @@ export const SourceList: React.FC<SourceListProps> = ({ datasets }) => {
       <div className="mb-6 flex items-center gap-3">
         <span className="h-3 w-[3px] rounded-full bg-accent" />
         <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-ink">
-          Data Sources
+          {site.provenance.dataSourcesHeading}
         </h2>
       </div>
       <ul className="space-y-5">
@@ -44,11 +45,11 @@ export const SourceList: React.FC<SourceListProps> = ({ datasets }) => {
                 </span>
                 {lineage.length > 0 && (
                   <span className="rounded bg-accent/10 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-accent">
-                    Derived · {lineage.join(' + ')}
+                    {site.provenance.derived} · {lineage.join(' + ')}
                   </span>
                 )}
                 <span className="text-xs text-ink-muted">
-                  Retrieved {formatDate(ds.retrieved_at)}
+                  {site.provenance.retrieved} {formatDate(ds.retrieved_at)}
                 </span>
               </div>
               {ds.methodology_note && (

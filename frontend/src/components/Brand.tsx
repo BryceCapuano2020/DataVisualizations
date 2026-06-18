@@ -1,5 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
+import { site } from '../content/site';
 
 /**
  * Brand primitives for "Throughline".
@@ -31,7 +32,7 @@ export const Wordmark: React.FC<{
 }> = ({ size = 'md', as = 'link', className = '' }) => {
   const inner = (
     <span className="relative inline-flex flex-col">
-      <span className={`wordmark ${SIZE[size]}`}>Throughline</span>
+      <span className={`wordmark ${SIZE[size]}`}>{site.brand.name}</span>
       {/* The wordmark's own through-line: a hairline drawn under the word, lit
           on the left where the thread "enters". */}
       <span
@@ -51,7 +52,7 @@ export const Wordmark: React.FC<{
   return (
     <Link
       to="/"
-      aria-label="Throughline — home"
+      aria-label={site.brand.homeAriaLabel}
       className={`group inline-block focus:outline-none focus-visible:ring-1 focus-visible:ring-accent ${className}`}
     >
       {inner}

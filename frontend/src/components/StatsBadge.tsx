@@ -8,6 +8,7 @@ import type {
   PeriodReturn,
   HistoricalPercentile,
 } from '../types/story';
+import { site } from '../content/site';
 
 interface StatsBadgeProps {
   stats: VisualStats;
@@ -48,7 +49,7 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-          {model.within ? 'Within-entity model' : 'Multivariate model'}
+          {model.within ? site.statsBadges.regression.withinLabel : site.statsBadges.regression.multivariateLabel}
         </span>
         {hasR2 && (
           <span className="font-serif text-[15px] text-ink">
@@ -138,8 +139,7 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
         </p>
       )}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        A model fit, not proof of cause — these predictors track the outcome together, but the
-        fit does not establish that any one of them drives it.
+        {site.statsBadges.regression.disclaimer}
       </p>
     </div>
   );
@@ -168,7 +168,7 @@ const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-          Association decomposition
+          {site.statsBadges.decomposition.label}
         </span>
         <span className="font-serif text-[15px] text-ink">
           unadjusted&nbsp;r&nbsp;=&nbsp;
@@ -191,9 +191,7 @@ const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }
         {fmtR(decomp.total_r)} to r={fmtR(decomp.adjusted_r)} after adjusting for it).
       </p>
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        A descriptive decomposition of an observed association, not evidence of a causal
-        mechanism — adjusting for these covariates shows how much of the association is
-        statistically accounted for by them, not that they transmit an effect.
+        {site.statsBadges.decomposition.disclaimer}
       </p>
     </div>
   );
@@ -215,7 +213,7 @@ const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> 
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-          Concentration
+          {site.statsBadges.concentration.label}
         </span>
         <span className="font-serif text-[15px] text-ink">
           Gini&nbsp;=&nbsp;
@@ -236,8 +234,7 @@ const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> 
         )}
       </div>
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        A description of how unevenly {conc.value_column} is distributed — not a claim about
-        why.
+        {site.statsBadges.concentration.disclaimer(conc.value_column)}
       </p>
     </div>
   );
@@ -258,7 +255,7 @@ const CategoricalDecompositionBadge: React.FC<{
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-          Variance share
+          {site.statsBadges.categorical.label}
         </span>
         <span className="font-serif text-[15px] text-ink">
           η²&nbsp;=&nbsp;
@@ -274,8 +271,7 @@ const CategoricalDecompositionBadge: React.FC<{
         </span>
       </div>
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        The share of the variance in {cat.outcome} that {cat.group} accounts for — not a claim
-        that the grouping causes it.
+        {site.statsBadges.categorical.disclaimer(cat.outcome, cat.group)}
       </p>
     </div>
   );
@@ -301,7 +297,7 @@ const PeriodReturnBadge: React.FC<{ stats: VisualStats; ret: PeriodReturn }> = (
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-          Period return
+          {site.statsBadges.periodReturn.label}
         </span>
         <span className="font-serif text-[15px] text-ink">
           return&nbsp;=&nbsp;
@@ -320,7 +316,7 @@ const PeriodReturnBadge: React.FC<{ stats: VisualStats; ret: PeriodReturn }> = (
         )}
       </div>
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        A realized past move over a fixed window — descriptive, not a forecast.
+        {site.statsBadges.periodReturn.disclaimer}
       </p>
     </div>
   );
@@ -378,7 +374,7 @@ const HistoricalPercentileBadge: React.FC<{
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-          Historical percentile
+          {site.statsBadges.historicalPercentile.label}
         </span>
         <span className="font-serif text-[15px] text-ink">
           <span className="font-semibold tabular-nums">{fmtPercentile(hp.percentile_rank)}</span>
@@ -401,7 +397,7 @@ const HistoricalPercentileBadge: React.FC<{
         )}
       </div>
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        Where the observed value sits in its own history — descriptive, not a prediction.
+        {site.statsBadges.historicalPercentile.disclaimer}
       </p>
     </div>
   );
@@ -456,7 +452,7 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent">
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-          Correlation
+          {site.statsBadges.correlation.label}
         </span>
         {hasR && (
           <span className="font-serif text-[15px] text-ink">
@@ -484,8 +480,7 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
         </p>
       )}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        An association, not proof of cause — the two measures move together, but this chart
-        does not establish that one drives the other.
+        {site.statsBadges.correlation.disclaimer}
       </p>
     </div>
   );

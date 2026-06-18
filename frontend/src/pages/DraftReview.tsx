@@ -4,6 +4,7 @@ import { getDraft, publishStory, rejectStory } from '../api/client';
 import type { Story } from '../types/story';
 import { SourceList } from '../components/SourceList';
 import { getRenderer } from '../renderers/registry';
+import { site } from '../content/site';
 
 const TOKEN_KEY = 'dataviz_admin_token';
 
@@ -24,7 +25,7 @@ export const DraftReview: React.FC = () => {
   const load = useCallback(async () => {
     if (!id) return;
     if (!token) {
-      setError('No admin token set. Go back to the review queue and set a token.');
+      setError(site.admin.review.noToken);
       setLoading(false);
       return;
     }
@@ -36,9 +37,9 @@ export const DraftReview: React.FC = () => {
     } catch (err) {
       const e = err as Error & { status?: number };
       if (e.status === 401) {
-        setError('Token rejected (401). Go back and update the admin token.');
+        setError(site.admin.review.tokenRejected);
       } else {
-        setError('Draft not found or API unavailable.');
+        setError(site.admin.review.loadError);
       }
     } finally {
       setLoading(false);
@@ -56,7 +57,7 @@ export const DraftReview: React.FC = () => {
       setActionState('done');
       setTimeout(() => navigate('/review'), 1200);
     } catch {
-      setActionError('Publish failed. Please try again.');
+      setActionError(site.admin.review.publishFailed);
       setActionState('idle');
     }
   }
@@ -86,8 +87,8 @@ export const DraftReview: React.FC = () => {
       const e = err as Error & { status?: number };
       setActionError(
         e.status === 409
-          ? 'Only drafts can be rejected — this story is published.'
-          : 'Reject failed. Please try again.',
+          ? site.admin.review.rejectConflict
+          : site.admin.review.rejectFailed,
       );
       setActionState('idle');
     }
@@ -96,7 +97,7 @@ export const DraftReview: React.FC = () => {
   if (loading) {
     return (
       <div className="flex items-center justify-center min-h-[40vh]">
-        <div className="animate-pulse text-ink-muted">Loading draft…</div>
+        <div className="animate-pulse text-ink-muted">{site.admin.review.loading}</div>
       </div>
     );
   }
@@ -104,8 +105,8 @@ export const DraftReview: React.FC = () => {
   if (error || !story) {
     return (
       <div className="mx-auto max-w-3xl px-4 py-20 text-center">
-        <p className="mb-4 text-ink-light">{error ?? 'Draft not found.'}</p>
-        <Link to="/review" className="text-accent hover:text-accent-strong hover:underline">← Back to queue</Link>
+        <p className="mb-4 text-ink-light">{error ?? site.admin.review.notFound}</p>
+        <Link to="/review" className="text-accent hover:text-accent-strong hover:underline">{site.admin.review.backToQueue}</Link>
       </div>
     );
   }
@@ -119,20 +120,20 @@ export const DraftReview: React.FC = () => {
   const renderActions = () =>
     confirmingReject ? (
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-sm font-medium text-red-300">Permanently delete this draft?</span>
+        <span className="text-sm font-medium text-red-300">{site.admin.review.confirmDelete}</span>
         <button
           onClick={handleReject}
           disabled={busy}
           className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-red-500 disabled:opacity-50"
         >
-          {actionState === 'rejecting' ? 'Deleting…' : 'Yes, delete'}
+          {actionState === 'rejecting' ? site.admin.review.deleting : site.admin.review.yesDelete}
         </button>
         <button
           onClick={cancelReject}
           disabled={busy}
           className="rounded-lg border border-surface-border px-4 py-2 text-sm font-medium text-ink-muted transition-colors hover:bg-surface-border/30 disabled:opacity-50"
         >
-          Cancel
+          {site.admin.review.cancel}
         </button>
       </div>
     ) : (
@@ -143,14 +144,14 @@ export const DraftReview: React.FC = () => {
           disabled={busy}
           className="rounded-lg border border-red-500/40 px-4 py-2 text-sm font-medium text-red-400 transition-colors hover:bg-red-500/10 disabled:opacity-50"
         >
-          Reject
+          {site.admin.review.reject}
         </button>
         <button
           onClick={handlePublish}
           disabled={busy}
           className="rounded-lg bg-emerald-600 px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50"
         >
-          {actionState === 'publishing' ? 'Publishing…' : 'Publish'}
+          {actionState === 'publishing' ? site.admin.review.publishing : site.admin.review.publish}
         </button>
       </div>
     );
@@ -162,18 +163,18 @@ export const DraftReview: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <Link to="/review" className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted hover:text-accent">
-              ← Queue
+              {site.admin.review.backToQueueShort}
             </Link>
             <span className="text-sm text-surface-border-strong">|</span>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-3 py-0.5 text-xs font-semibold uppercase tracking-wide text-amber-300">
               <span className="inline-block h-1.5 w-1.5 rounded-full bg-amber-400" />
-              Draft
+              {site.admin.review.draftBadge}
             </span>
           </div>
 
           {done ? (
             <span className="text-sm font-medium text-emerald-400">
-              Done — redirecting…
+              {site.admin.review.done}
             </span>
           ) : (
             renderActions()
@@ -190,7 +191,7 @@ export const DraftReview: React.FC = () => {
           renderSourceList: datasets => (
             <div className="mb-2 mt-14">
               <p className="mb-3 text-[11px] font-semibold uppercase tracking-[0.18em] text-amber-300/90">
-                Review sourcing carefully before publishing
+                {site.admin.review.reviewSourcing}
               </p>
               <SourceList datasets={datasets} />
             </div>
@@ -201,7 +202,7 @@ export const DraftReview: React.FC = () => {
       {/* Secondary action bar at the bottom for long stories */}
       <div className="mt-14 flex flex-wrap items-center justify-between gap-4 border-t border-surface-border pt-6">
         <Link to="/review" className="text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-muted hover:text-accent">
-          ← Back to queue
+          {site.admin.review.backToQueue}
         </Link>
         {!done && renderActions()}
       </div>

@@ -5,6 +5,7 @@ import type { Story } from '../types/story';
 import { getRenderer } from '../renderers/registry';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
+import { site } from '../content/site';
 
 /** Residual columns that mark a "defiers" (residuals-as-subject) dataset. */
 const DEFIER_COLUMNS = ['predicted', 'residual', 'residual_z'];
@@ -37,7 +38,7 @@ const ArticleMasthead: React.FC = () => (
           to="/"
           className="kicker transition-colors hover:text-accent"
         >
-          ← All stories
+          {site.article.backToStories}
         </Link>
       </div>
     </div>
@@ -65,7 +66,7 @@ export const StoryPage: React.FC = () => {
           setStory(exampleStory as Story);
           setUsingMock(true);
         } else {
-          setError('Story not found or API unavailable.');
+          setError(site.article.loadError);
         }
         setLoading(false);
       });
@@ -91,15 +92,15 @@ export const StoryPage: React.FC = () => {
       <div className="min-h-screen">
         <ArticleMasthead />
         <div className="py-24 text-center">
-          <p className="font-display text-2xl font-semibold text-ink">Story not found</p>
+          <p className="font-display text-2xl font-semibold text-ink">{site.article.notFound.title}</p>
           <p className="mx-auto mt-3 max-w-sm font-serif text-[15px] leading-relaxed text-ink-muted">
-            {error ?? 'This story may have been unpublished or moved.'}
+            {error ?? site.article.notFound.body}
           </p>
           <Link
             to="/"
             className="mt-6 inline-block kicker text-accent hover:text-accent-strong"
           >
-            ← Back to Throughline
+            {site.article.backToBrand}
           </Link>
         </div>
       </div>
@@ -115,7 +116,7 @@ export const StoryPage: React.FC = () => {
       <article className={`${CONTAINER} py-12 sm:py-16`}>
         {usingMock && (
           <div className="mb-8 rounded-md border border-accent/25 bg-accent-tint px-4 py-2.5 text-sm text-ink-light">
-            Preview mode — rendering the bundled example story (live API not reachable).
+            {site.article.previewBanner}
           </div>
         )}
         {React.createElement(renderer, {
@@ -129,7 +130,7 @@ export const StoryPage: React.FC = () => {
               to="/"
               className="kicker text-ink-muted transition-colors hover:text-accent"
             >
-              ← All stories
+              {site.article.backToStories}
             </Link>
             <Wordmark as="link" size="sm" />
           </div>

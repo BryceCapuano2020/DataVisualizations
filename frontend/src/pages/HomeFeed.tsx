@@ -4,6 +4,7 @@ import { listStories } from '../api/client';
 import type { StorySummary } from '../types/story';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
+import { site } from '../content/site';
 
 function formatDate(iso: string | null): string {
   if (!iso) return '';
@@ -25,7 +26,7 @@ const GenrePreviewLine: React.FC<{ preview: StorySummary['genre_preview'] }> = (
   return (
     <div className="mb-3" data-testid="genre-preview">
       <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-tint px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
-        As of {formatDate(preview.as_of)}
+        {site.provenance.asOf} {formatDate(preview.as_of)}
       </span>
       {preview.headline && (
         <p className="mt-2.5 font-serif text-[15px] font-semibold leading-snug text-ink-light">
@@ -119,8 +120,8 @@ export const HomeFeed: React.FC = () => {
       <header>
         <div className="border-b border-surface-border">
           <div className={`${CONTAINER} flex items-center justify-between py-2.5`}>
-            <span className="kicker">Data Journalism · Market Explainers</span>
-            <span className="kicker hidden sm:inline">Sourced · Traceable</span>
+            <span className="kicker">{site.masthead.utilityLeft}</span>
+            <span className="kicker hidden sm:inline">{site.masthead.utilityRight}</span>
           </div>
         </div>
 
@@ -128,8 +129,7 @@ export const HomeFeed: React.FC = () => {
           <div className={`${CONTAINER} flex flex-col gap-7 py-10 sm:flex-row sm:items-end sm:justify-between sm:py-12`}>
             <Wordmark as="span" size="lg" />
             <p className="max-w-md font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-right">
-              The thread that runs through the numbers — every figure drawn from a
-              sourced, traceable dataset.
+              {site.hero.dek}
             </p>
           </div>
         </div>
@@ -140,13 +140,13 @@ export const HomeFeed: React.FC = () => {
       <main className={`${CONTAINER} py-12 sm:py-14`}>
         {usingMock && (
           <div className="mb-10 rounded-md border border-accent/25 bg-accent-tint px-4 py-2.5 text-sm text-ink-light">
-            Preview mode — showing the bundled example story (live API not reachable).
+            {site.feed.previewBanner}
           </div>
         )}
 
         <div className="mb-7 flex items-baseline justify-between">
-          <h2 className="kicker !text-ink">Latest</h2>
-          <span className="kicker">Twice weekly</span>
+          <h2 className="kicker !text-ink">{site.feed.latest}</h2>
+          <span className="kicker">{site.feed.cadence}</span>
         </div>
 
         {loading ? (
@@ -157,10 +157,9 @@ export const HomeFeed: React.FC = () => {
           </ul>
         ) : stories.length === 0 ? (
           <div className="rounded-lg border border-dashed border-surface-border-strong bg-surface-card/40 px-8 py-16 text-center">
-            <p className="font-display text-2xl font-semibold text-ink">No stories yet</p>
+            <p className="font-display text-2xl font-semibold text-ink">{site.feed.empty.title}</p>
             <p className="mx-auto mt-3 max-w-sm font-serif text-[15px] leading-relaxed text-ink-muted">
-              The next edition is in the works. Every piece ships only once its
-              numbers are traced to a committed, sourced dataset.
+              {site.feed.empty.body}
             </p>
           </div>
         ) : (
@@ -178,31 +177,30 @@ export const HomeFeed: React.FC = () => {
           <div>
             <Wordmark as="span" size="md" />
             <p className="mt-5 max-w-xs font-serif text-sm leading-relaxed text-ink-muted">
-              Data journalism and market explainers where every chart renders only
-              numbers that exist in a committed, sourced dataset.
+              {site.footer.about}
             </p>
           </div>
           <nav aria-label="About">
-            <h3 className="kicker mb-3.5">The publication</h3>
+            <h3 className="kicker mb-3.5">{site.footer.publicationHeading}</h3>
             <ul className="space-y-2.5 font-serif text-[15px] text-ink-light">
-              <li>The throughline standard</li>
-              <li>Methodology</li>
-              <li>Sources &amp; licensing</li>
+              {site.footer.publicationLinks.map(label => (
+                <li key={label}>{label}</li>
+              ))}
             </ul>
           </nav>
           <nav aria-label="Practice">
-            <h3 className="kicker mb-3.5">How we work</h3>
+            <h3 className="kicker mb-3.5">{site.footer.practiceHeading}</h3>
             <ul className="space-y-2.5 font-serif text-[15px] text-ink-light">
-              <li>Every number is traceable</li>
-              <li>Findings before forecasts</li>
-              <li>Limits stated plainly</li>
+              {site.footer.practiceLinks.map(label => (
+                <li key={label}>{label}</li>
+              ))}
             </ul>
           </nav>
         </div>
         <div className="border-t border-surface-border">
           <div className={`${CONTAINER} flex flex-col gap-1.5 py-5 sm:flex-row sm:items-center sm:justify-between`}>
-            <span className="kicker">© {new Date().getFullYear()} Throughline</span>
-            <span className="kicker">Published twice weekly · Sourced · Traceable</span>
+            <span className="kicker">{site.footer.copyright(new Date().getFullYear())}</span>
+            <span className="kicker">{site.footer.cadenceLine}</span>
           </div>
         </div>
       </footer>

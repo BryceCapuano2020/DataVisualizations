@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import type { Dataset, Visual } from '../types/story';
+import { site } from '../content/site';
 
 interface ChartSourceProps {
   visual: Visual;
@@ -100,7 +101,7 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
     <div className="mt-4 border-t border-surface-border pt-3 text-xs text-ink-muted">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
         <span className="font-semibold uppercase tracking-[0.16em] text-[10px] text-ink-muted/80">
-          Source
+          {site.provenance.source}
         </span>
         <a
           href={dataset.source_url}
@@ -115,10 +116,10 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
           {nRows.toLocaleString()} {nRows === 1 ? 'row' : 'rows'} · {columns.length}{' '}
           {columns.length === 1 ? 'column' : 'columns'}
         </span>
-        <span>Retrieved {formatDate(dataset.retrieved_at)}</span>
+        <span>{site.provenance.retrieved} {formatDate(dataset.retrieved_at)}</span>
         {isDerived && roots.length > 0 && (
           <Chip tone="accent">
-            Derived · {roots.map(r => r.publisher).filter((v, i, a) => a.indexOf(v) === i).join(' + ')}
+            {site.provenance.derived} · {roots.map(r => r.publisher).filter((v, i, a) => a.indexOf(v) === i).join(' + ')}
           </Chip>
         )}
         <button
@@ -127,7 +128,7 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
           aria-expanded={open}
           className="ml-auto rounded border border-surface-border px-2 py-0.5 font-medium text-ink-muted transition-colors hover:border-accent/50 hover:text-accent"
         >
-          {open ? 'Hide the numbers' : 'View the numbers'}
+          {open ? site.provenance.hideNumbers : site.provenance.viewNumbers}
         </button>
       </div>
 
@@ -195,8 +196,10 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
             </table>
           </div>
           <p className="text-[11px] text-ink-muted/70">
-            {nRows.toLocaleString()} {nRows === 1 ? 'row' : 'rows'} feeding this chart — every plotted
-            value is listed above and traceable to the source{roots.length > 0 ? 's' : ''} cited.
+            {site.provenance.auditNote(
+              `${nRows.toLocaleString()} ${nRows === 1 ? 'row' : 'rows'}`,
+              roots.length > 0,
+            )}
           </p>
         </div>
       )}

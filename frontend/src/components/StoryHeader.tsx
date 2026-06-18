@@ -1,12 +1,13 @@
 import React from 'react';
 import type { Story } from '../types/story';
+import { site } from '../content/site';
 
 interface StoryHeaderProps {
   story: Pick<Story, 'title' | 'dek' | 'published_at' | 'topic_tags'>;
 }
 
 function formatDate(iso: string | null): string {
-  if (!iso) return 'Unpublished';
+  if (!iso) return site.article.unpublished;
   return new Date(iso).toLocaleDateString('en-US', {
     year: 'numeric', month: 'long', day: 'numeric',
   });
@@ -35,7 +36,7 @@ export const StoryHeader: React.FC<StoryHeaderProps> = ({ story }) => (
       {story.dek}
     </p>
     <div className="mt-7 flex items-center gap-3 border-t border-surface-border pt-5">
-      <span className="kicker">Throughline</span>
+      <span className="kicker">{site.brand.name}</span>
       <span aria-hidden className="h-3 w-px bg-surface-border-strong" />
       <time className="kicker">{formatDate(story.published_at)}</time>
     </div>

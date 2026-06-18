@@ -1,4 +1,5 @@
 import React from 'react';
+import { site } from '../content/site';
 
 interface Props {
   visualId?: string;
@@ -41,9 +42,9 @@ export class ChartErrorBoundary extends React.Component<Props, State> {
           aria-label="Chart render error"
         >
           <div>
-            <p className="text-sm font-medium text-ink-muted">This chart couldn&apos;t be rendered.</p>
+            <p className="text-sm font-medium text-ink-muted">{site.chartError.message}</p>
             {this.props.visualId && (
-              <p className="mt-1 text-xs text-ink-muted/60">Visual ID: {this.props.visualId}</p>
+              <p className="mt-1 text-xs text-ink-muted/60">{site.chartError.visualIdLabel} {this.props.visualId}</p>
             )}
           </div>
         </div>

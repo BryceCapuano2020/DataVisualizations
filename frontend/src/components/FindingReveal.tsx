@@ -1,4 +1,5 @@
 import React from 'react';
+import { site } from '../content/site';
 
 interface FindingRevealProps {
   finding?: string;
@@ -39,8 +40,9 @@ export const FindingReveal: React.FC<FindingRevealProps> = ({
   }
 
   const isStructure = variant === 'structure';
-  const expectationLabel = isStructure ? "You'd expect" : 'What most people assume';
-  const findingLabel = isStructure ? 'The shape in the data' : 'Actually';
+  const labels = isStructure ? site.findingReveal.structure : site.findingReveal.flip;
+  const expectationLabel = labels.expectation;
+  const findingLabel = labels.finding;
 
   return (
     <aside className="mb-12 rounded-xl border border-surface-border bg-surface-raised px-6 py-7 sm:px-8 sm:py-8">

@@ -1,0 +1,238 @@
+/**
+ * ───────────────────────────────────────────────────────────────────────────
+ *  Throughline — central site copy
+ * ───────────────────────────────────────────────────────────────────────────
+ *
+ * The SINGLE place to wordsmith every static, editable piece of publication
+ * chrome — brand voice, masthead, hero, footer, empty/error/loading states,
+ * section labels, the statistical-honesty disclaimers, and the operator-facing
+ * review tooling. Components import their strings from here instead of
+ * hardcoding them, so the whole site's voice can be reworded in one file.
+ *
+ * WHAT LIVES HERE: static UI prose that an editor would want to reword.
+ * WHAT DOES NOT: dynamic per-story content from the bundle/payload (titles,
+ * deks, captions, prose, dataset names, stat values, provenance) — that is data,
+ * not site copy, and stays in the story bundle.
+ *
+ * Entries are plain strings; a few are small functions where a dynamic value
+ * (a year, a column name) must be woven into otherwise-fixed copy.
+ */
+
+export const site = {
+  /** Brand identity — the wordmark and how the name reads in chrome. */
+  brand: {
+    /** The publication name / wordmark. */
+    name: 'Throughline',
+    /** Accessible label on the home-linking wordmark. */
+    homeAriaLabel: 'Throughline — home',
+  },
+
+  /** Top utility strip + cadence labels on the landing masthead. */
+  masthead: {
+    /** Left utility line — what the publication is. */
+    utilityLeft: 'Data Journalism · Market Explainers',
+    /** Right utility line — the credibility promise (hidden on mobile). */
+    utilityRight: 'Sourced · Traceable',
+  },
+
+  /** The landing hero — value proposition / dek beneath the wordmark. */
+  hero: {
+    dek: 'The thread that runs through the numbers — every figure drawn from a sourced, traceable dataset.',
+  },
+
+  /** The home feed: section label, cadence, empty + preview states. */
+  feed: {
+    /** Eyebrow above the latest-stories grid. */
+    latest: 'Latest',
+    /** Cadence note beside the "Latest" eyebrow. */
+    cadence: 'Twice weekly',
+    /** Banner shown when the live API is unreachable and the example is shown. */
+    previewBanner: 'Preview mode — showing the bundled example story (live API not reachable).',
+    empty: {
+      title: 'No stories yet',
+      body: 'The next edition is in the works. Every piece ships only once its numbers are traced to a committed, sourced dataset.',
+    },
+  },
+
+  /** The footer band — the "how we work" / methodology blurbs. */
+  footer: {
+    /** Mission blurb beneath the footer wordmark. */
+    about: 'Data journalism and market explainers where every chart renders only numbers that exist in a committed, sourced dataset.',
+    /** "The publication" nav column. */
+    publicationHeading: 'The publication',
+    publicationLinks: ['The throughline standard', 'Methodology', 'Sources & licensing'],
+    /** "How we work" nav column. */
+    practiceHeading: 'How we work',
+    practiceLinks: ['Every number is traceable', 'Findings before forecasts', 'Limits stated plainly'],
+    /** Bottom strip. `copyright` weaves in the current year. */
+    copyright: (year: number): string => `© ${year} ${site.brand.name}`,
+    cadenceLine: 'Published twice weekly · Sourced · Traceable',
+  },
+
+  /** Article-page chrome: brand bar, back links, preview + not-found states. */
+  article: {
+    /** Back link in the article masthead and footer. */
+    backToStories: '← All stories',
+    /** Back link on the not-found state. */
+    backToBrand: '← Back to Throughline',
+    /** Date fallback in the story header when a story is unpublished. */
+    unpublished: 'Unpublished',
+    /** Banner shown when the live API is unreachable and the example is shown. */
+    previewBanner: 'Preview mode — rendering the bundled example story (live API not reachable).',
+    /** Error set when a non-example slug fails to load and the API is down. */
+    loadError: 'Story not found or API unavailable.',
+    notFound: {
+      title: 'Story not found',
+      body: 'This story may have been unpublished or moved.',
+    },
+  },
+
+  /**
+   * Expectation → reveal labels. `flip` strikes a wrong prior; `structure`
+   * frames a flat prior the finding adds texture to (see FindingReveal).
+   */
+  findingReveal: {
+    flip: { expectation: 'What most people assume', finding: 'Actually' },
+    structure: { expectation: "You'd expect", finding: 'The shape in the data' },
+  },
+
+  /**
+   * Provenance / sourcing vocabulary, shared across the source list, the
+   * per-chart transparency footer, and the market-research header.
+   */
+  provenance: {
+    /** Eyebrow on the per-chart source strip and the market-research source line. */
+    source: 'Source',
+    /** Prefix before a retrieval date, e.g. "Retrieved June 1, 2026". */
+    retrieved: 'Retrieved',
+    /** Chip prefix for a derived-dataset lineage, e.g. "Derived · FRED + EDGAR". */
+    derived: 'Derived',
+    /** Prefix before an as-of date on genre/market-research previews. */
+    asOf: 'As of',
+    /** Section heading on the full data-source list. */
+    dataSourcesHeading: 'Data Sources',
+    /** Toggle labels on the per-chart "the numbers" table. */
+    viewNumbers: 'View the numbers',
+    hideNumbers: 'Hide the numbers',
+    /**
+     * Auditability footer under the numbers table. `rowsLabel` is the
+     * pre-pluralized count (e.g. "1 row" / "123 rows"); `sourcesPlural` adds the
+     * trailing "s" when the chart traces to more than one root source.
+     */
+    auditNote: (rowsLabel: string, sourcesPlural: boolean): string =>
+      `${rowsLabel} feeding this chart — every plotted value is listed above and traceable to the source${sourcesPlural ? 's' : ''} cited.`,
+  },
+
+  /** "Further reading" section heading. */
+  relatedArticles: {
+    heading: 'Further Reading',
+  },
+
+  /** Per-chart render-failure fallback (ChartErrorBoundary). */
+  chartError: {
+    message: "This chart couldn't be rendered.",
+    visualIdLabel: 'Visual ID:',
+  },
+
+  /**
+   * Statistical-honesty badges: the pill label for each relationship type and
+   * its STATIC disclaimer line. The disclaimers are the publication's "honesty"
+   * voice — descriptive, never causal — and are pure UI copy (the numbers inside
+   * the badge come from the bundle). A few weave in a column/outcome name.
+   */
+  statsBadges: {
+    correlation: {
+      label: 'Correlation',
+      disclaimer:
+        'An association, not proof of cause — the two measures move together, but this chart does not establish that one drives the other.',
+    },
+    regression: {
+      multivariateLabel: 'Multivariate model',
+      withinLabel: 'Within-entity model',
+      disclaimer:
+        'A model fit, not proof of cause — these predictors track the outcome together, but the fit does not establish that any one of them drives it.',
+    },
+    decomposition: {
+      label: 'Association decomposition',
+      disclaimer:
+        'A descriptive decomposition of an observed association, not evidence of a causal mechanism — adjusting for these covariates shows how much of the association is statistically accounted for by them, not that they transmit an effect.',
+    },
+    concentration: {
+      label: 'Concentration',
+      disclaimer: (column: string): string =>
+        `A description of how unevenly ${column} is distributed — not a claim about why.`,
+    },
+    categorical: {
+      label: 'Variance share',
+      disclaimer: (outcome: string, group: string): string =>
+        `The share of the variance in ${outcome} that ${group} accounts for — not a claim that the grouping causes it.`,
+    },
+    periodReturn: {
+      label: 'Period return',
+      disclaimer: 'A realized past move over a fixed window — descriptive, not a forecast.',
+    },
+    historicalPercentile: {
+      label: 'Historical percentile',
+      disclaimer: 'Where the observed value sits in its own history — descriptive, not a prediction.',
+    },
+  },
+
+  /** Section labels in the market-research (explainer) renderer. */
+  marketResearch: {
+    covers: 'Covers',
+    coverageGaps: 'Coverage gaps',
+    whatToWatch: 'What to watch',
+    /** Disclaimer beneath the watch-items list. */
+    watchNote: 'Things to keep an eye on — descriptive markers, not predictions.',
+    honestLimits: 'Honest limits',
+  },
+
+  /**
+   * Operator-facing review tooling (NOT public publication chrome, but still
+   * static editable UI prose — kept here so there is one place for all copy).
+   */
+  admin: {
+    queue: {
+      backHome: '← Home',
+      title: 'Review Queue',
+      subtitle: 'Agent submissions awaiting human approval.',
+      tokenPlaceholder: 'Admin token',
+      setToken: 'Set token',
+      tokenSet: 'Token set',
+      tokenRejected: 'Token rejected — please enter a valid admin token.',
+      loadError: 'Could not load drafts. Is the API running?',
+      enterToken: 'Enter an admin token above to load the review queue.',
+      loading: 'Loading drafts…',
+      emptyTitle: 'No drafts in the queue.',
+      emptyBody: "The agent hasn't submitted anything yet.",
+      /** Prefix before a submission date, e.g. "Submitted June 1, 2026". */
+      submitted: 'Submitted',
+      review: 'Review',
+    },
+    review: {
+      noToken: 'No admin token set. Go back to the review queue and set a token.',
+      tokenRejected: 'Token rejected (401). Go back and update the admin token.',
+      loadError: 'Draft not found or API unavailable.',
+      publishFailed: 'Publish failed. Please try again.',
+      rejectConflict: 'Only drafts can be rejected — this story is published.',
+      rejectFailed: 'Reject failed. Please try again.',
+      loading: 'Loading draft…',
+      notFound: 'Draft not found.',
+      backToQueueShort: '← Queue',
+      backToQueue: '← Back to queue',
+      draftBadge: 'Draft',
+      done: 'Done — redirecting…',
+      confirmDelete: 'Permanently delete this draft?',
+      deleting: 'Deleting…',
+      yesDelete: 'Yes, delete',
+      cancel: 'Cancel',
+      reject: 'Reject',
+      publishing: 'Publishing…',
+      publish: 'Publish',
+      reviewSourcing: 'Review sourcing carefully before publishing',
+    },
+  },
+};
+
+/** The shape of the central copy module, for typed consumers if needed. */
+export type SiteContent = typeof site;

@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import { listDrafts } from '../api/client';
 import type { DraftSummary } from '../types/story';
+import { site } from '../content/site';
 
 const TOKEN_KEY = 'dataviz_admin_token';
 
@@ -32,9 +33,9 @@ export const ReviewQueue: React.FC = () => {
         setNeedsToken(true);
         localStorage.removeItem(TOKEN_KEY);
         setToken('');
-        setError('Token rejected — please enter a valid admin token.');
+        setError(site.admin.queue.tokenRejected);
       } else {
-        setError('Could not load drafts. Is the API running?');
+        setError(site.admin.queue.loadError);
       }
     } finally {
       setLoading(false);
@@ -59,37 +60,37 @@ export const ReviewQueue: React.FC = () => {
       <header className="mb-10 flex flex-wrap items-start justify-between gap-4 border-b border-surface-border pb-8">
         <div>
           <Link to="/" className="mb-3 inline-block text-[11px] font-semibold uppercase tracking-[0.16em] text-ink-muted hover:text-accent">
-            ← Home
+            {site.admin.queue.backHome}
           </Link>
-          <h1 className="mb-2 font-display text-4xl font-bold tracking-[-0.01em] text-ink">Review Queue</h1>
-          <p className="font-serif text-ink-light">Agent submissions awaiting human approval.</p>
+          <h1 className="mb-2 font-display text-4xl font-bold tracking-[-0.01em] text-ink">{site.admin.queue.title}</h1>
+          <p className="font-serif text-ink-light">{site.admin.queue.subtitle}</p>
         </div>
 
         {/* Token control — always visible so it can be changed */}
         <form onSubmit={handleSetToken} className="flex flex-wrap items-center gap-2">
           <input
             type="password"
-            placeholder="Admin token"
+            placeholder={site.admin.queue.tokenPlaceholder}
             value={tokenInput}
             onChange={e => setTokenInput(e.target.value)}
             className="w-44 rounded-lg border border-surface-border bg-surface-card px-3 py-1.5 text-sm text-ink placeholder:text-ink-muted focus:border-accent focus:outline-none focus:ring-1 focus:ring-accent"
-            aria-label="Admin token"
+            aria-label={site.admin.queue.tokenPlaceholder}
           />
           <button
             type="submit"
             className="rounded-lg bg-accent px-4 py-1.5 text-sm font-semibold text-on-accent hover:bg-accent-strong"
           >
-            Set token
+            {site.admin.queue.setToken}
           </button>
           {token && (
-            <span className="text-xs font-medium text-emerald-400">Token set</span>
+            <span className="text-xs font-medium text-emerald-400">{site.admin.queue.tokenSet}</span>
           )}
         </form>
       </header>
 
       {needsToken && !loading && (
         <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-5 py-4 text-sm text-amber-300">
-          {error ?? 'Enter an admin token above to load the review queue.'}
+          {error ?? site.admin.queue.enterToken}
         </div>
       )}
 
@@ -100,13 +101,13 @@ export const ReviewQueue: React.FC = () => {
       )}
 
       {loading && (
-        <div className="animate-pulse py-12 text-center text-ink-muted">Loading drafts…</div>
+        <div className="animate-pulse py-12 text-center text-ink-muted">{site.admin.queue.loading}</div>
       )}
 
       {!loading && !needsToken && drafts.length === 0 && !error && (
         <div className="py-20 text-center">
-          <p className="text-lg text-ink-light">No drafts in the queue.</p>
-          <p className="mt-2 text-sm text-ink-muted">The agent hasn't submitted anything yet.</p>
+          <p className="text-lg text-ink-light">{site.admin.queue.emptyTitle}</p>
+          <p className="mt-2 text-sm text-ink-muted">{site.admin.queue.emptyBody}</p>
         </div>
       )}
 
@@ -135,7 +136,7 @@ export const ReviewQueue: React.FC = () => {
                     {draft.genre_preview ? (
                       <div className="mb-2" data-testid="genre-preview">
                         <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
-                          As of {formatDate(draft.genre_preview.as_of)}
+                          {site.provenance.asOf} {formatDate(draft.genre_preview.as_of)}
                         </span>
                         {draft.genre_preview.headline && (
                           <p className="mt-1.5 font-serif text-sm font-semibold leading-snug text-ink-light">
@@ -147,14 +148,14 @@ export const ReviewQueue: React.FC = () => {
                       <p className="mb-2 font-serif text-sm leading-relaxed text-ink-light">{draft.dek}</p>
                     )}
                     <time className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
-                      Submitted {formatDate(draft.created_at)}
+                      {site.admin.queue.submitted} {formatDate(draft.created_at)}
                     </time>
                   </div>
                   <Link
                     to={`/review/${draft.id}`}
                     className="shrink-0 rounded-lg border border-accent px-4 py-2 text-sm font-semibold text-accent transition-colors hover:bg-accent hover:text-on-accent"
                   >
-                    Review
+                    {site.admin.queue.review}
                   </Link>
                 </div>
               </div>

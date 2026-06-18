@@ -4,6 +4,7 @@ import { StoryHeader } from '../components/StoryHeader';
 import { VisualBlock } from '../components/VisualBlock';
 import { SourceList } from '../components/SourceList';
 import { ThroughDivider } from '../components/Brand';
+import { site } from '../content/site';
 import type { StoryRendererProps } from './registry';
 
 function formatAsOf(iso: string): string {
@@ -53,15 +54,15 @@ export const MarketResearchStoryRenderer: React.FC<StoryRendererProps> = ({
               {subject.ticker}
             </span>
           )}
-          <span className="text-xs text-ink-muted">Source · {subject.source}</span>
+          <span className="text-xs text-ink-muted">{site.provenance.source} · {subject.source}</span>
         </div>
         <time className="block text-xs font-semibold uppercase tracking-[0.14em] text-ink-muted">
-          As of {formatAsOf(payload.as_of)}
+          {site.provenance.asOf} {formatAsOf(payload.as_of)}
         </time>
         {coverage.covered.length > 0 && (
           <div className="mt-5 border-t border-surface-border pt-5">
             <h2 className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-ink">
-              Covers
+              {site.marketResearch.covers}
             </h2>
             <ul className="list-disc space-y-1.5 pl-5 font-serif text-sm leading-relaxed text-ink-light">
               {coverage.covered.map((item, i) => (
@@ -103,7 +104,7 @@ export const MarketResearchStoryRenderer: React.FC<StoryRendererProps> = ({
           <div className="mb-5 flex items-center gap-3">
             <span className="h-3 w-[3px] rounded-full bg-amber-400" />
             <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-amber-300">
-              Coverage gaps
+              {site.marketResearch.coverageGaps}
             </h2>
           </div>
           <ul className="space-y-4">
@@ -126,11 +127,11 @@ export const MarketResearchStoryRenderer: React.FC<StoryRendererProps> = ({
           <div className="mb-3 flex items-center gap-3">
             <span className="h-3 w-[3px] rounded-full bg-accent" />
             <h2 className="text-xs font-bold uppercase tracking-[0.2em] text-ink">
-              What to watch
+              {site.marketResearch.whatToWatch}
             </h2>
           </div>
           <p className="mb-4 font-serif text-sm italic leading-relaxed text-ink-muted">
-            Things to keep an eye on — descriptive markers, not predictions.
+            {site.marketResearch.watchNote}
           </p>
           <ul className="list-disc space-y-1.5 pl-5 font-serif text-sm leading-relaxed text-ink-light">
             {watchItems.map((item, i) => (
@@ -143,7 +144,7 @@ export const MarketResearchStoryRenderer: React.FC<StoryRendererProps> = ({
       {/* Honest limits — what this explainer does NOT establish. */}
       <section className="my-12 border-t border-surface-border pt-7">
         <h2 className="mb-3 text-xs font-bold uppercase tracking-[0.2em] text-ink-muted">
-          Honest limits
+          {site.marketResearch.honestLimits}
         </h2>
         <p className="font-serif text-sm leading-relaxed text-ink-muted max-w-2xl">
           {limits}
