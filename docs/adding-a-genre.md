@@ -7,12 +7,15 @@ the **journalist** default at every seam, so existing bundles keep validating an
 unchanged.
 
 This guide walks the four seams in order, with the exact file paths and the minimal change
-each needs. **Journalist is the only registered genre today** — there is no second genre
-in the tree yet, so the examples below use a hypothetical `data-engineer` genre (with a
-structured `DataEngineerPayload`) as the running placeholder for "the genre you are adding."
-For live code to mirror, look at the journalist seam (`agents/journalist/genre.py`,
-`frontend/src/renderers/JournalistStoryRenderer.tsx`) and the schema scaffold comments
-(`$comment-allOf` and `$comment-genre-payload-slot` in `schema/story.schema.json`).
+each needs. **Two genres are registered today** — `journalist` (no payload) and
+`market-research` (with a structured `MarketResearchPayload`). The examples below use a
+hypothetical `data-engineer` genre (with a structured `DataEngineerPayload`) as the running
+placeholder for "the genre you are adding." For live code to mirror, look at the journalist
+seam (`agents/journalist/genre.py`, `frontend/src/renderers/JournalistStoryRenderer.tsx`) for
+a payload-free genre, and the market-research seam (`agents/market_research/genre.py`, its
+`MarketResearchPayload` `$def`, `frontend/src/renderers/MarketResearchStoryRenderer.tsx`) for
+a payload-carrying one — plus the schema scaffold comments (`$comment-allOf` and
+`$comment-genre-payload-slot` in `schema/story.schema.json`).
 
 ## Key invariant (read first)
 
@@ -78,7 +81,8 @@ table.
 import-clean of `agents/*` — dependencies flow downward only, never the reverse.
 
 Create `agents/<genre>/genre.py` that **self-registers** at import time (mirror
-`agents/journalist/genre.py`, the only live genre package):
+`agents/journalist/genre.py` for a payload-free genre, or `agents/market_research/genre.py`
+for one whose `payload_validator` mirrors a schema payload `$def`):
 
 1. `from core import genre as genre_core`.
 2. Define the genre's `required_top_level` envelope (the journalist base is the
