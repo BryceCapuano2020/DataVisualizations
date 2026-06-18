@@ -295,7 +295,7 @@
       "description": "A Vega-Lite visualisation that renders data from a referenced dataset.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "dataset_id", "caption", "vega_lite"],
+      "required": ["id", "dataset_id", "caption", "vega_lite", "title", "provenance"],
       "properties": {
         "id": {
           "type": "string",
@@ -320,13 +320,13 @@
         "title": {
           "type": "string",
           "minLength": 1,
-          "description": "OPTIONAL. A short takeaway headline for this chart — the one-line point the visual makes — distinct from the accessible `caption` (enforced non-empty by API when present)."
+          "description": "REQUIRED. A short takeaway headline for this chart — the one-line point the visual makes — distinct from the accessible `caption` (enforced non-empty by API)."
         },
         "provenance": {
           "type": "object",
           "additionalProperties": false,
           "required": ["columns", "n"],
-          "description": "OPTIONAL. Per-chart reader auditability: the dataset columns this visual encodes and the contributing row count. The API checks every entry in `columns` resolves to a real column of the visual's dataset (or a transform output) and that `n` does not exceed the rows shipped in that dataset.",
+          "description": "REQUIRED. Per-chart reader auditability: the dataset columns this visual encodes and the contributing row count. The API checks every entry in `columns` resolves to a real column of the visual's dataset (or a transform output) and that `n` does not exceed the rows shipped in that dataset.",
           "properties": {
             "columns": {
               "type": "array",

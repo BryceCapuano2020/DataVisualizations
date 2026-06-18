@@ -128,6 +128,8 @@ class TestMainSizeGate(unittest.TestCase):
             }],
             "visuals": [{
                 "id": "v1", "dataset_id": "ds-0", "caption": "a descriptive caption here",
+                "title": "Value at a glance",
+                "provenance": {"columns": ["value"], "n": 1},
                 "vega_lite": {"mark": "circle",
                               "encoding": {"x": {"field": "value", "type": "quantitative"}}},
             }],
@@ -200,6 +202,8 @@ class TestSingleSourceOfTruth(unittest.TestCase):
             bundle = _bundle_with_datasets(1)
             bundle["visuals"] = [{
                 "id": "v1", "dataset_id": "ds-0", "caption": "a descriptive caption here",
+                "title": "Value at a glance",
+                "provenance": {"columns": ["value"], "n": 1},
                 "vega_lite": {"mark": "circle",
                               "encoding": {"x": {"field": "value", "type": "quantitative"}}},
             }]

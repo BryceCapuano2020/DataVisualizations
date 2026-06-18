@@ -56,6 +56,8 @@ def _base_bundle():
                 "id": "v1",
                 "dataset_id": "a",
                 "caption": "A caption stating the fact.",
+                "title": "Country x at a glance",
+                "provenance": {"columns": ["country", "x"], "n": 1},
                 "vega_lite": {
                     "mark": "bar",
                     "encoding": {

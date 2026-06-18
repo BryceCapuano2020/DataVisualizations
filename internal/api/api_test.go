@@ -90,7 +90,7 @@ func (f *fakeStore) PingContext(ctx context.Context) error {
 
 func (f *fakeStore) Close() error { return nil }
 
-const validBundle = `{"slug":"test-story","title":"Test Title","dek":"A test story","topic_tags":["test"],"status":"draft","published_at":null,"datasets":[{"id":"ds1","columns":[{"name":"x","type":"number"}],"rows":[{"x":1}],"source_url":"https://example.com","publisher":"Test Publisher","license":"CC BY 4.0","retrieved_at":"2024-01-01T00:00:00Z"}],"visuals":[{"id":"v1","dataset_id":"ds1","caption":"cap","vega_lite":{"mark":"point","encoding":{"x":{"field":"x","type":"quantitative"}}}}],"articles":[]}`
+const validBundle = `{"slug":"test-story","title":"Test Title","dek":"A test story","topic_tags":["test"],"status":"draft","published_at":null,"datasets":[{"id":"ds1","columns":[{"name":"x","type":"number"}],"rows":[{"x":1}],"source_url":"https://example.com","publisher":"Test Publisher","license":"CC BY 4.0","retrieved_at":"2024-01-01T00:00:00Z"}],"visuals":[{"id":"v1","dataset_id":"ds1","caption":"cap","title":"x at a glance","provenance":{"columns":["x"],"n":1},"vega_lite":{"mark":"point","encoding":{"x":{"field":"x","type":"quantitative"}}}}],"articles":[]}`
 
 func newHandler(fs *fakeStore) http.Handler {
 	return Handler(fs, "testtoken")

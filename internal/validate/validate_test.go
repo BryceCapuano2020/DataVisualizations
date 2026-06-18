@@ -174,6 +174,8 @@ func baseStory() map[string]any {
 		"visuals": []any{
 			map[string]any{
 				"id": "v1", "dataset_id": "a", "caption": "cap",
+				"title":      "Country x at a glance",
+				"provenance": map[string]any{"columns": []any{"country", "x"}, "n": 1},
 				"vega_lite": map[string]any{
 					"mark":     "bar",
 					"encoding": map[string]any{"x": map[string]any{"field": "country"}, "y": map[string]any{"field": "x"}},
@@ -226,6 +228,8 @@ func TestDerivedDatasetValid(t *testing.T) {
 	// A bubble scatter over the joined dataset.
 	m["visuals"] = append(m["visuals"].([]any), map[string]any{
 		"id": "v2", "dataset_id": "joined", "caption": "cap",
+		"title":      "x versus y",
+		"provenance": map[string]any{"columns": []any{"x", "y"}, "n": 1},
 		"vega_lite": map[string]any{
 			"mark": "point",
 			"encoding": map[string]any{
@@ -566,11 +570,36 @@ func TestProvenanceNExceedsRowsFails(t *testing.T) {
 	}
 }
 
-// TestWithoutTitleOrProvenanceStillValidates: back-compat — a visual carrying
-// NEITHER field validates exactly as before (both are optional).
-func TestWithoutTitleOrProvenanceStillValidates(t *testing.T) {
-	if err := mustValidate(t, baseStory()); err != nil {
-		t.Fatalf("expected base story (no title/provenance) to validate, got: %v", err)
+// TestMissingTitleOrProvenanceRejected: title and provenance are now REQUIRED on
+// every visual. A visual carrying NEITHER (or either one missing) is rejected by
+// the JSON Schema `required` set — the capstone guarantee that every published
+// chart has a takeaway title and a reader-auditable provenance stamp.
+func TestMissingTitleOrProvenanceRejected(t *testing.T) {
+	// Both missing.
+	m := baseStory()
+	v := m["visuals"].([]any)[0].(map[string]any)
+	delete(v, "title")
+	delete(v, "provenance")
+	err := mustValidate(t, m)
+	if err == nil {
+		t.Fatal("expected a visual missing both title and provenance to be rejected, got nil")
+	}
+	if !containsAny(err, "title") || !containsAny(err, "provenance") {
+		t.Errorf("error should mention both title and provenance, got: %v", err)
+	}
+
+	// Only title missing.
+	m = baseStory()
+	delete(m["visuals"].([]any)[0].(map[string]any), "title")
+	if err := mustValidate(t, m); err == nil || !containsAny(err, "title") {
+		t.Fatalf("expected a visual missing title to be rejected mentioning title, got: %v", err)
+	}
+
+	// Only provenance missing.
+	m = baseStory()
+	delete(m["visuals"].([]any)[0].(map[string]any), "provenance")
+	if err := mustValidate(t, m); err == nil || !containsAny(err, "provenance") {
+		t.Fatalf("expected a visual missing provenance to be rejected mentioning provenance, got: %v", err)
 	}
 }
 

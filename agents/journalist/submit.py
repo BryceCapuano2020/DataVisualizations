@@ -110,7 +110,7 @@ REQUIRED_TOP_LEVEL = list(genre_core.resolve(genre_core.DEFAULT_AGENT_TYPE).requ
 
 REQUIRED_DATASET_FIELDS = ["id", "columns", "rows", "source_url", "publisher", "license", "retrieved_at"]
 REQUIRED_COLUMN_FIELDS  = ["name", "type"]
-REQUIRED_VISUAL_FIELDS  = ["id", "dataset_id", "caption", "vega_lite"]
+REQUIRED_VISUAL_FIELDS  = ["id", "dataset_id", "caption", "vega_lite", "title", "provenance"]
 REQUIRED_ARTICLE_FIELDS = ["title", "url", "publisher", "published_at"]
 
 VALID_COLUMN_TYPES = {"number", "string", "date"}
