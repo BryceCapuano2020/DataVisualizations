@@ -407,6 +407,101 @@ func TestAgentTypeForwardCompatible(t *testing.T) {
 	}
 }
 
+// TestGenrePreviewMarketResearch confirms a market-research summary carries a
+// non-nil GenrePreview with the payload's as_of and a name + heading headline,
+// while a default-genre (journalist) summary leaves GenrePreview nil so its JSON
+// omits the field entirely.
+func TestGenrePreviewMarketResearch(t *testing.T) {
+	st := tempStore(t)
+	ctx := context.Background()
+
+	mr := bundleWithMarketResearchPayload("mr-slug", "2026-06-12T21:00:00Z", "S&P 500", "The level series over the window")
+	if err := st.Create(ctx, "mr1", "mr-slug", "T", "D", nil, mr); err != nil {
+		t.Fatalf("Create mr: %v", err)
+	}
+	// A journalist row (no agent_type) for the negative case.
+	if err := st.Create(ctx, "jo1", "jo-slug", "T", "D", nil, makeBundle("jo-slug", nil)); err != nil {
+		t.Fatalf("Create journalist: %v", err)
+	}
+	if err := st.Publish(ctx, "mr1"); err != nil {
+		t.Fatalf("Publish mr: %v", err)
+	}
+	if err := st.Publish(ctx, "jo1"); err != nil {
+		t.Fatalf("Publish journalist: %v", err)
+	}
+
+	summaries, err := st.ListPublished(ctx, "", 0)
+	if err != nil {
+		t.Fatalf("ListPublished: %v", err)
+	}
+	byID := map[string]StorySummary{}
+	for _, s := range summaries {
+		byID[s.ID] = s
+	}
+
+	// Market-research: non-nil preview with as_of + headline.
+	mrSum, ok := byID["mr1"]
+	if !ok {
+		t.Fatal("market-research summary missing from list")
+	}
+	if mrSum.GenrePreview == nil {
+		t.Fatal("expected non-nil GenrePreview for market-research summary")
+	}
+	var prev struct {
+		AsOf     string `json:"as_of"`
+		Headline string `json:"headline"`
+	}
+	if err := json.Unmarshal(*mrSum.GenrePreview, &prev); err != nil {
+		t.Fatalf("unmarshal preview: %v", err)
+	}
+	if prev.AsOf != "2026-06-12T21:00:00Z" {
+		t.Errorf("preview as_of = %q, want 2026-06-12T21:00:00Z", prev.AsOf)
+	}
+	if prev.Headline != "S&P 500 — The level series over the window" {
+		t.Errorf("preview headline = %q, want 'S&P 500 — The level series over the window'", prev.Headline)
+	}
+
+	// Journalist: nil preview, and crucially the marshaled JSON omits the field.
+	joSum, ok := byID["jo1"]
+	if !ok {
+		t.Fatal("journalist summary missing from list")
+	}
+	if joSum.GenrePreview != nil {
+		t.Errorf("expected nil GenrePreview for journalist summary, got %s", *joSum.GenrePreview)
+	}
+	raw, err := json.Marshal(joSum)
+	if err != nil {
+		t.Fatalf("marshal journalist summary: %v", err)
+	}
+	if string(raw) == "" || contains(string(raw), "genre_preview") {
+		t.Errorf("journalist summary JSON must omit genre_preview, got %s", raw)
+	}
+}
+
+func contains(haystack, needle string) bool {
+	return len(haystack) >= len(needle) && (func() bool {
+		for i := 0; i+len(needle) <= len(haystack); i++ {
+			if haystack[i:i+len(needle)] == needle {
+				return true
+			}
+		}
+		return false
+	})()
+}
+
+// bundleWithMarketResearchPayload builds a minimal bundle carrying the
+// market-research agent_type plus a payload with the fields the preview reads.
+func bundleWithMarketResearchPayload(slug, asOf, name, heading string) json.RawMessage {
+	base := string(makeBundle(slug, nil))
+	asOfJSON, _ := json.Marshal(asOf)
+	nameJSON, _ := json.Marshal(name)
+	headingJSON, _ := json.Marshal(heading)
+	payload := `,"agent_type":"market-research","payload":{"as_of":` + string(asOfJSON) +
+		`,"subject":{"name":` + string(nameJSON) + `},"sections":[{"heading":` + string(headingJSON) + `}]}`
+	// Splice the agent_type + payload before the closing brace.
+	return json.RawMessage(base[:len(base)-1] + payload + `}`)
+}
+
 // bundleWithAgentType builds a minimal valid bundle shape with an agent_type
 // field set to the given value (omit by passing "" — but note "" here is
 // emitted explicitly as agent_type:"" to exercise empty-string handling).

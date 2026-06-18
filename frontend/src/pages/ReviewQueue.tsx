@@ -132,7 +132,20 @@ export const ReviewQueue: React.FC = () => {
                     <h2 className="mb-1.5 font-display text-xl font-bold leading-snug text-ink">
                       {draft.title}
                     </h2>
-                    <p className="mb-2 font-serif text-sm leading-relaxed text-ink-light">{draft.dek}</p>
+                    {draft.genre_preview ? (
+                      <div className="mb-2" data-testid="genre-preview">
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
+                          As of {formatDate(draft.genre_preview.as_of)}
+                        </span>
+                        {draft.genre_preview.headline && (
+                          <p className="mt-1.5 font-serif text-sm font-semibold leading-snug text-ink-light">
+                            {draft.genre_preview.headline}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <p className="mb-2 font-serif text-sm leading-relaxed text-ink-light">{draft.dek}</p>
+                    )}
                     <time className="text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
                       Submitted {formatDate(draft.created_at)}
                     </time>

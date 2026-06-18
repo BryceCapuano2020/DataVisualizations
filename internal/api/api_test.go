@@ -304,6 +304,54 @@ func TestListPublishedSerializesAgentType(t *testing.T) {
 	}
 }
 
+// TestListPublishedSerializesGenrePreview confirms StorySummary emits the
+// genre_preview teaser when present (market-research) and omits the field
+// entirely when nil (journalist / default genre), keeping journalist summaries
+// byte-unchanged.
+func TestListPublishedSerializesGenrePreview(t *testing.T) {
+	mr := "market-research"
+	preview := json.RawMessage(`{"as_of":"2026-06-12T21:00:00Z","headline":"S&P 500 — The level series"}`)
+	fs := newFakeStore()
+	fs.published = []store.StorySummary{
+		{ID: "a", Slug: "mr", Title: "T", Dek: "D", Status: "published", AgentType: &mr, GenrePreview: &preview},
+		{ID: "b", Slug: "journo", Title: "T", Dek: "D", Status: "published", AgentType: nil},
+	}
+	h := newHandler(fs)
+
+	r := httptest.NewRequest("GET", "/api/stories", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	var got []map[string]json.RawMessage
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshal list: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("expected 2 summaries, got %d", len(got))
+	}
+	// Market-research summary carries the preview with as_of + headline.
+	gp, ok := got[0]["genre_preview"]
+	if !ok {
+		t.Fatal("market-research summary missing genre_preview")
+	}
+	var prev struct {
+		AsOf     string `json:"as_of"`
+		Headline string `json:"headline"`
+	}
+	if err := json.Unmarshal(gp, &prev); err != nil {
+		t.Fatalf("unmarshal genre_preview: %v", err)
+	}
+	if prev.AsOf == "" || prev.Headline == "" {
+		t.Errorf("expected as_of + headline in genre_preview, got %+v", prev)
+	}
+	// Journalist summary omits the field entirely (omitempty on a nil pointer).
+	if _, present := got[1]["genre_preview"]; present {
+		t.Errorf("journalist summary must omit genre_preview, got %s", got[1]["genre_preview"])
+	}
+}
+
 func TestCORSPreflight(t *testing.T) {
 	h := newHandler(newFakeStore())
 	r := httptest.NewRequest("OPTIONS", "/api/stories", nil)

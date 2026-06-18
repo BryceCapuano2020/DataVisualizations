@@ -11,6 +11,27 @@ function formatDate(iso: string | null): string {
   });
 }
 
+/**
+ * A genre-aware preview strip for non-journalist (market-research) cards: a small
+ * "AS OF <date>" badge plus the one-line headline. Renders nothing for
+ * journalist cards (no genre_preview), so they look exactly as before.
+ */
+const GenrePreviewLine: React.FC<{ preview: StorySummary['genre_preview'] }> = ({ preview }) => {
+  if (!preview) return null;
+  return (
+    <div className="mb-3" data-testid="genre-preview">
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.14em] text-accent">
+        As of {formatDate(preview.as_of)}
+      </span>
+      {preview.headline && (
+        <p className="mt-2 font-serif text-[15px] font-semibold leading-snug text-ink-light">
+          {preview.headline}
+        </p>
+      )}
+    </div>
+  );
+};
+
 export const HomeFeed: React.FC = () => {
   const [stories, setStories] = useState<StorySummary[]>([]);
   const [loading, setLoading] = useState(true);
@@ -102,9 +123,13 @@ export const HomeFeed: React.FC = () => {
                   <h3 className="mb-2.5 font-display text-2xl font-bold leading-[1.12] tracking-[-0.01em] text-ink decoration-2 underline-offset-4 group-hover:underline">
                     {story.title}
                   </h3>
-                  <p className="mb-5 font-serif text-[15px] leading-relaxed text-ink-light">
-                    {story.dek}
-                  </p>
+                  {story.genre_preview ? (
+                    <GenrePreviewLine preview={story.genre_preview} />
+                  ) : (
+                    <p className="mb-5 font-serif text-[15px] leading-relaxed text-ink-light">
+                      {story.dek}
+                    </p>
+                  )}
                   {story.published_at && (
                     <time className="mt-auto text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted">
                       {formatDate(story.published_at)}

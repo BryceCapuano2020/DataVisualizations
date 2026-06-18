@@ -326,6 +326,17 @@ export interface Story {
   payload?: MarketResearchPayload | Record<string, unknown>;
 }
 
+/**
+ * A small, genre-specific teaser surfaced on list/feed cards for non-journalist
+ * genres. Present only for market-research summaries (an as-of + one-line
+ * headline); ABSENT for journalist / default-genre summaries, which render
+ * exactly as before.
+ */
+export interface GenrePreview {
+  as_of: string;
+  headline: string;
+}
+
 // Summary shape returned by GET /api/stories (list)
 export interface StorySummary {
   slug: string;
@@ -333,6 +344,8 @@ export interface StorySummary {
   dek: string;
   topic_tags: string[];
   published_at: string | null;
+  /** Genre teaser for non-journalist cards; absent for journalist summaries. */
+  genre_preview?: GenrePreview;
 }
 
 // Summary shape returned by GET /api/admin/drafts
@@ -345,4 +358,6 @@ export interface DraftSummary {
   published_at: string | null;
   topic_tags: string[];
   created_at: string;
+  /** Genre teaser for non-journalist drafts; absent for journalist drafts. */
+  genre_preview?: GenrePreview;
 }
