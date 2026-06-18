@@ -1455,6 +1455,16 @@ function humanizeTooltips(spec: AnyRec): AnyRec {
 const STRIP_HISTOGRAM_MIN_ROWS = 30;
 const STRIP_HISTOGRAM_HEIGHT = 220;
 
+// A channel is "blank" — i.e. carries no data — when it has no field, datum, or
+// aggregate. Agents sometimes add one to a 1-D strip purely to suppress an axis
+// title (`y: {title: ""}`); it positions nothing, so the strip is still 1-D (and
+// a tick with such an empty quantitative companion renders NOTHING at all).
+function isBlankChannel(ch: AnyRec | undefined): boolean {
+  if (ch === undefined || ch === null) return true;
+  if (typeof ch !== 'object') return false;
+  return ch.field === undefined && ch.datum === undefined && ch.aggregate === undefined;
+}
+
 // Returns the lone quantitative positional channel of a 1-D strip ('x' or 'y'),
 // or null if the spec isn't a single-axis tick/point distribution strip.
 function oneDStripChannel(spec: AnyRec): 'x' | 'y' | null {
@@ -1466,18 +1476,78 @@ function oneDStripChannel(spec: AnyRec): 'x' | 'y' | null {
   if (enc.color?.field || enc.detail?.field || enc.size?.field) return null;
   const xQ = enc.x?.type === 'quantitative' && typeof enc.x?.field === 'string';
   const yQ = enc.y?.type === 'quantitative' && typeof enc.y?.field === 'string';
-  // Exactly one quantitative positional field, the companion axis absent.
-  if (xQ && !enc.y) return 'x';
-  if (yQ && !enc.x) return 'y';
+  // Exactly one quantitative positional field, the companion axis blank/absent.
+  if (xQ && isBlankChannel(enc.y)) return 'x';
+  if (yQ && isBlankChannel(enc.x)) return 'y';
   return null;
 }
 
-function histogramifyStrip(spec: AnyRec, ch: 'x' | 'y'): AnyRec {
+// A binned axis labels every bin boundary by default and IGNORES tickCount; over
+// a wide domain (e.g. -20%…+50% in ~2% bins) that's 35+ labels that overprint.
+// labelOverlap can't be relied on (it measures an unsettled container width), so
+// we pin explicit, evenly-spaced "nice" tick values computed from the data extent.
+const HISTOGRAM_TARGET_TICKS = 8;
+
+// A "nice" step (1/2/5 × 10ⁿ) close to raw, for round axis ticks.
+function niceStep(raw: number): number {
+  if (!(raw > 0)) return raw;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag; // in [1, 10)
+  const nice = norm < 1.5 ? 1 : norm < 3 ? 2 : norm < 7 ? 5 : 10;
+  return nice * mag;
+}
+
+// Evenly-spaced round tick values spanning the field's data extent (~8 of them).
+function niceTickValues(rows: AnyRec[] | undefined, field: unknown): number[] | undefined {
+  if (!rows || typeof field !== 'string') return undefined;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const r of rows) {
+    const v = r?.[field];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+  }
+  if (!(max > min)) return undefined;
+  const step = niceStep((max - min) / HISTOGRAM_TARGET_TICKS);
+  if (!(step > 0)) return undefined;
+  const out: number[] = [];
+  const start = Math.ceil(min / step) * step;
+  for (let i = 0; i < 60; i++) {
+    const t = start + i * step;
+    if (t > max + step * 1e-9) break;
+    out.push(Math.round(t / step) * step); // snap off float drift
+  }
+  return out.length >= 2 ? out : undefined;
+}
+
+function histogramifyStrip(spec: AnyRec, ch: 'x' | 'y', rows?: AnyRec[]): AnyRec {
   const enc: AnyRec = spec.encoding ?? {};
   const valueCh: AnyRec = enc[ch] ?? {};
   const countCh: 'x' | 'y' = ch === 'x' ? 'y' : 'x';
   const markBase = typeof spec.mark === 'object' ? spec.mark : {};
-  const binnedValue = { ...valueCh, bin: valueCh.bin ?? { maxbins: 40 } };
+  const valueAxis: AnyRec = { ...(valueCh.axis ?? {}) };
+  if (valueAxis.values === undefined && valueAxis.tickCount === undefined) {
+    const ticks = niceTickValues(rows, valueCh.field);
+    if (ticks) valueAxis.values = ticks;
+  }
+  const binnedValue = { ...valueCh, bin: valueCh.bin ?? { maxbins: 40 }, axis: valueAxis };
+  // A real tooltip array (the bin range + the count) so hovering a bar pops up the
+  // numbers. NB: `tooltip` must live on the mark or be a valid field def here — a
+  // bare `tooltip: true` in ENCODING is invalid and silently shows nothing.
+  const valueTitle =
+    valueCh.title ?? (typeof valueCh.field === 'string' ? humanizeField(valueCh.field) : undefined);
+  const autoTooltip: AnyRec[] = [
+    {
+      field: valueCh.field,
+      bin: binnedValue.bin,
+      type: 'quantitative',
+      title: valueTitle,
+      ...(valueAxis.format ? { format: valueAxis.format } : {}),
+    },
+    { aggregate: 'count', type: 'quantitative', title: 'Count' },
+  ];
   return {
     ...spec,
     params: [{ name: 'binhover', select: { type: 'point', on: 'pointerover', clear: 'pointerout' } }],
@@ -1487,7 +1557,7 @@ function histogramifyStrip(spec: AnyRec, ch: 'x' | 'y'): AnyRec {
       [ch]: binnedValue,
       [countCh]: { aggregate: 'count', type: 'quantitative', title: 'Count' },
       opacity: { condition: { param: 'binhover', value: 1, empty: true }, value: 0.6 },
-      tooltip: enc.tooltip ?? true,
+      tooltip: enc.tooltip ?? autoTooltip,
     },
   };
 }
@@ -1501,7 +1571,7 @@ function binDistributionStrips(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   let next = spec;
   if (enoughRows) {
     const ch = oneDStripChannel(next);
-    if (ch) next = histogramifyStrip(next, ch);
+    if (ch) next = histogramifyStrip(next, ch, rows);
   }
   for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
     const arr = (next as AnyRec)[key];
@@ -1517,14 +1587,96 @@ function binDistributionStrips(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   return next;
 }
 
+// Signed percent label for a fraction, e.g. 0.45238 → "+45.2%", -0.19 → "−19.1%".
+function signedPctLabel(v: number): string {
+  return `${v < 0 ? '−' : '+'}${(Math.abs(v) * 100).toFixed(1)}%`;
+}
+
+// A bare reference rule (mark:'rule', one axis is a datum, no field) layered over
+// the new histogram is the "you are here" marker for the observed value. As the
+// agent ships it — a bold, solid, full-height firebrick line — it reads like a
+// stray artifact, especially when the marked value is an extreme sitting alone
+// past the last bar. Refine it into a clear annotation: a thinner dashed line
+// plus a small value label at the top, positioned to stay inside the plot.
+function refineHistogramRules(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+  const layers: AnyRec[] = Array.isArray(spec.layer) ? spec.layer : [];
+  if (!layers.length) return spec;
+
+  // Learn the histogram's value channel (the binned one) and whether it's percent.
+  let axisCh: 'x' | 'y' | null = null;
+  let valueField: string | undefined;
+  let isPct = false;
+  for (const l of layers) {
+    if (markType(l) !== 'bar' || !l.encoding) continue;
+    for (const ch of ['x', 'y'] as const) {
+      const c = l.encoding[ch];
+      if (c && typeof c === 'object' && c.bin) {
+        axisCh = ch;
+        valueField = typeof c.field === 'string' ? c.field : undefined;
+        isPct = (c.axis && (c.axis as AnyRec).format) === '~%';
+      }
+    }
+  }
+  if (!axisCh) return spec;
+
+  // Data extent of the marked axis → place the label so it doesn't spill past the
+  // plot edge: anchor it inward when the rule sits near a boundary.
+  let min = Infinity;
+  let max = -Infinity;
+  if (valueField && rows) {
+    for (const r of rows) {
+      const v = r?.[valueField];
+      if (typeof v === 'number' && Number.isFinite(v)) {
+        if (v < min) min = v;
+        if (v > max) max = v;
+      }
+    }
+  }
+  const font = '"Libre Franklin", system-ui, sans-serif';
+  const ch = axisCh;
+  let changed = false;
+  const out: AnyRec[] = [];
+  for (const l of layers) {
+    const datumCh = markType(l) === 'rule' && l.encoding ? (l.encoding[ch] as AnyRec | undefined) : undefined;
+    const datum = datumCh?.datum;
+    if (typeof datum !== 'number') {
+      out.push(l);
+      continue;
+    }
+    const baseMark = typeof l.mark === 'object' ? l.mark : {};
+    const color = typeof baseMark.color === 'string' ? baseMark.color : '#e0524d';
+    // Softer dashed reference line (rule width is `size`).
+    out.push({ ...l, mark: { ...baseMark, type: 'rule', color, size: 1.5, strokeDash: [4, 3], opacity: 0.9 } });
+    // Label at the top, set BESIDE the rule (never centered on it, so the dashed
+    // line doesn't strike through the text); flip to the left side near the right
+    // edge so it never spills out of the plot.
+    const frac = max > min ? (datum - min) / (max - min) : 0.5;
+    const nearRight = frac > 0.82;
+    const align = nearRight ? 'right' : 'left';
+    const dx = nearRight ? -5 : 5;
+    out.push({
+      mark: { type: 'text', align, baseline: 'top', dx, dy: 1, fontSize: 11, fontWeight: 600, color, font },
+      encoding: {
+        [ch]: { datum, type: 'quantitative' },
+        y: { value: 0 },
+        text: { value: isPct ? signedPctLabel(datum) : String(datum) },
+      },
+    });
+    changed = true;
+  }
+  return changed ? { ...spec, layer: out } : spec;
+}
+
 // Convert distribution strips and, when any conversion happened, give the chart a
-// height (a tick strip has none, so the new histogram would otherwise collapse).
+// height (a tick strip has none, so the new histogram would otherwise collapse)
+// and refine any reference rule into a labeled annotation.
 function enhanceDistributionStrips(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   const converted = binDistributionStrips(spec, rows);
-  if (converted !== spec && (converted as AnyRec).height === undefined) {
-    return { ...converted, height: STRIP_HISTOGRAM_HEIGHT };
-  }
-  return converted;
+  if (converted === spec) return converted;
+  let out = converted;
+  if ((out as AnyRec).height === undefined) out = { ...out, height: STRIP_HISTOGRAM_HEIGHT };
+  out = refineHistogramRules(out, rows);
+  return out;
 }
 
 export function enhanceSpec(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {

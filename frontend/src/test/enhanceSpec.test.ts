@@ -1220,3 +1220,55 @@ describe('enhanceSpec — percent axis for fractional ratio fields', () => {
     expect(yAxis?.format).not.toBe('~%');
   });
 });
+
+describe('enhanceSpec — histogram robustness (blank channel, ticks, rule, tooltip)', () => {
+  // The market-research distribution pattern, but with a blank companion channel
+  // (y: {title:''}) the agent adds to suppress the axis title.
+  const stripWithBlankY = {
+    layer: [
+      {
+        mark: { type: 'tick' },
+        encoding: {
+          x: { field: 'yoy_pct_change', type: 'quantitative', title: '12-month change' },
+          y: { title: '' },
+        },
+      },
+      { mark: { type: 'rule', color: 'firebrick', size: 2 }, encoding: { x: { datum: 0.452, type: 'quantitative' } } },
+    ],
+  };
+  const rows = Array.from({ length: 400 }, (_, i) => ({ yoy_pct_change: -0.19 + (i / 400) * 0.64 }));
+
+  function layersOf(s: VegaLiteSpec) {
+    return (enhanceSpec(s, rows) as AnyRec).layer as AnyRec[];
+  }
+
+  it('converts a strip whose companion channel is blank (y: {title: ""})', () => {
+    const bar = layersOf(stripWithBlankY).find(l => (l.mark as AnyRec)?.type === 'bar') as AnyRec;
+    expect(bar).toBeTruthy();
+    expect(((bar.encoding as AnyRec).x as AnyRec).bin).toBeTruthy();
+  });
+
+  it('pins explicit nice tick values on the binned axis (no per-bin label crowding)', () => {
+    const bar = layersOf(stripWithBlankY).find(l => (l.mark as AnyRec)?.type === 'bar') as AnyRec;
+    const axis = ((bar.encoding as AnyRec).x as AnyRec).axis as AnyRec;
+    expect(Array.isArray(axis.values)).toBe(true);
+    expect((axis.values as number[]).length).toBeGreaterThan(2);
+  });
+
+  it('gives the bar a real tooltip array (bin range + count), not an invalid tooltip:true', () => {
+    const bar = layersOf(stripWithBlankY).find(l => (l.mark as AnyRec)?.type === 'bar') as AnyRec;
+    const tt = (bar.encoding as AnyRec).tooltip;
+    expect(Array.isArray(tt)).toBe(true);
+    expect((tt as AnyRec[]).some(t => t.aggregate === 'count')).toBe(true);
+  });
+
+  it('refines the reference rule into a dashed line plus a labeled annotation', () => {
+    const layers = layersOf(stripWithBlankY);
+    const rule = layers.find(l => (l.mark as AnyRec)?.type === 'rule') as AnyRec;
+    expect((rule.mark as AnyRec).strokeDash).toBeTruthy();
+    // A text label layer carrying the formatted datum was added.
+    const label = layers.find(l => (l.mark as AnyRec)?.type === 'text') as AnyRec;
+    expect(label).toBeTruthy();
+    expect(((label.encoding as AnyRec).text as AnyRec).value).toBe('+45.2%');
+  });
+});
