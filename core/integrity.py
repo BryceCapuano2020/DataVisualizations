@@ -111,6 +111,14 @@ SEVERITY = {
     "row-provenance": "fatal",
     # Catalog file simply not materialised on disk: we cannot verify, so warn.
     "row-provenance-unverifiable": "warn",
+    # A visual's per-chart audit stamp (visual.provenance, surfaced to READERS) must agree
+    # with the data actually shipped: every provenance.columns entry must be a declared
+    # column of the visual's dataset (a fabricated audit column — structural failure, mirrors
+    # stat-linkage), and provenance.n must equal that dataset's shipped row count (the SAME
+    # len(rows) the builder stamps and the recompute/n-consistency logic uses — a disagreement
+    # is a tamper/inconsistency signal, mirrors stat-verification). Both fatal so a reader can
+    # trust the audit numbers.
+    "provenance-consistency": "fatal",
     # A decomposition on a severely collinear adjustor set is an unstable artifact, and one
     # on a near-zero unadjusted association has nothing to decompose — both are fatal so the
     # agent cannot present an artifact as a finding.
@@ -394,6 +402,69 @@ def _find_matching_derived(bundle, n):
 # ---------------------------------------------------------------------------
 # Check 1 + 5: stat verification and n-consistency.
 # ---------------------------------------------------------------------------
+
+def _check_provenance_per_visual(bundle, vis, where, findings):
+    """Verify a visual's reader-facing audit stamp (visual.provenance) against the data the
+    bundle actually ships, the same recompute-by-construction discipline the stat verifiers
+    use. provenance = {columns: [...], n: int} is surfaced to READERS for per-chart
+    auditability, so its numbers must be trustworthy:
+
+      1. provenance.columns ⊆ the declared columns of the visual's dataset (every audit
+         column is a REAL column of that dataset). A column that isn't is a fabricated audit
+         entry — fatal, mirroring the stat-linkage / structural-failure severity.
+      2. provenance.n == the shipped row count of the visual's dataset — len(rows), the EXACT
+         quantity the builder stamps (provenance = {..., "n": len(ds["rows"])}) and the same
+         row count the n-consistency / recompute logic reads via _row_count. A disagreement is
+         a tamper/inconsistency signal (the audit number disagrees with the shipped data) —
+         fatal, mirroring stat-verification.
+
+    A visual WITHOUT a provenance object is a clean no-op (provenance is still optional).
+    """
+    prov = vis.get("provenance")
+    if not isinstance(prov, dict):
+        return  # no provenance stamp on this visual — nothing to verify (still optional).
+
+    ds_id = vis.get("dataset_id")
+    ds = _dataset_by_id(bundle, ds_id)
+    if ds is None:
+        findings.append(Finding(
+            "provenance-consistency", SEVERITY["provenance-consistency"],
+            f"visual carries a provenance audit stamp but its dataset_id={ds_id!r} does not "
+            "resolve to any dataset id in this story, so the per-chart audit numbers cannot "
+            "be verified against the shipped data.",
+            where,
+        ))
+        return
+
+    # --- Check (1): every provenance.columns entry is a declared column of the dataset. ---
+    declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    prov_columns = prov.get("columns")
+    if isinstance(prov_columns, list):
+        missing = [c for c in prov_columns if c not in declared]
+        if missing:
+            findings.append(Finding(
+                "provenance-consistency", SEVERITY["provenance-consistency"],
+                f"visual.provenance.columns {prov_columns!r} name column(s) {missing!r} that "
+                f"are NOT declared columns of the visual's dataset {ds_id!r}. The reader-facing "
+                "audit stamp must only list real columns of the dataset it encodes — fix "
+                "provenance.columns or the dataset.",
+                where,
+            ))
+
+    # --- Check (2): provenance.n equals the dataset's shipped row count (len(rows)). ---
+    prov_n = prov.get("n")
+    shipped = _row_count(ds)
+    if isinstance(prov_n, (int, float)) and not isinstance(prov_n, bool) and shipped is not None:
+        if int(prov_n) != shipped:
+            findings.append(Finding(
+                "provenance-consistency", SEVERITY["provenance-consistency"],
+                f"visual.provenance.n={int(prov_n)} does NOT equal the {shipped} rows shipped "
+                f"in the visual's dataset {ds_id!r}. The reader-facing audit count must equal "
+                "the rows actually shipped (len(rows)) — a disagreement means the audit number "
+                "was edited away from the data. Fix provenance.n or the shipped rows.",
+                where,
+            ))
+
 
 def _check_stats_per_visual(bundle, vis, where, findings):
     stats = vis.get("stats")
@@ -2655,6 +2726,8 @@ def run_integrity_checks(bundle):
     for i, vis in enumerate(visuals):
         if isinstance(vis, dict):
             _check_stats_per_visual(bundle, vis, f"visuals[{i}].stats", findings)
+            # Check 1h: per-visual provenance audit stamp — columns ⊆ declared, n == len(rows).
+            _check_provenance_per_visual(bundle, vis, f"visuals[{i}].provenance", findings)
 
     # Check 6: shipped non-derived rows must trace to the catalog CSV they cite.
     _check_row_provenance(bundle, findings)
