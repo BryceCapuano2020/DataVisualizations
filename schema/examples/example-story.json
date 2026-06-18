@@ -71,7 +71,7 @@
         "mark": {
           "type": "line",
           "point": true,
-          "color": "#2563eb",
+          "color": "#e8704f",
           "strokeWidth": 2.5
         },
         "encoding": {
@@ -110,7 +110,7 @@
         "height": 280,
         "mark": {
           "type": "bar",
-          "color": "#16a34a"
+          "color": "#5ad1a8"
         },
         "encoding": {
           "y": {

@@ -238,10 +238,14 @@
       },
       "vega_lite": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "height": 110,
         "layer": [
           {
             "mark": {
-              "type": "tick"
+              "type": "tick",
+              "color": "#cdc7b9",
+              "thickness": 1.5,
+              "height": 70
             },
             "encoding": {
               "x": {
@@ -254,7 +258,7 @@
           {
             "mark": {
               "type": "rule",
-              "color": "firebrick",
+              "color": "#e8704f",
               "size": 2
             },
             "encoding": {
