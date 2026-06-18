@@ -189,22 +189,62 @@ function seriesColor(spec: AnyRec, fallback: string): string {
   return fallback;
 }
 
+// LEVEL-LINE ZERO HYGIENE. A line of values that sit far above zero (an index
+// level, a price, a VIX) gets crushed into a flat band at the top of the panel
+// when Vega's default zero-anchored y is kept — the very movement the chart
+// exists to show (a few-percent drift, a sharp dip) becomes invisible. When the
+// y data is STRICTLY POSITIVE and occupies the top portion of a zero-based axis
+// (min/max above a threshold), drop the zero baseline so the variation fills the
+// panel. Conservative by construction: bail when the agent already set a scale
+// (their intent wins), when the data crosses zero (a meaningful crossing there,
+// e.g. returns), or when the band already spans most of the axis (zero is fine).
+// rows-driven, so it cannot misfire on a spec shape alone.
+const LEVEL_LINE_ZERO_RATIO = 0.5;
+
+function dropZeroForLevelLine(yCh: AnyRec | undefined, rows?: AnyRec[]): AnyRec | undefined {
+  if (!yCh || typeof yCh !== 'object' || yCh.type !== 'quantitative') return yCh;
+  if (yCh.scale !== undefined) return yCh; // author intent wins
+  const field = yCh.field;
+  if (typeof field !== 'string' || !rows || rows.length < 3) return yCh;
+  let min = Infinity;
+  let max = -Infinity;
+  let n = 0;
+  for (const r of rows) {
+    const v = r?.[field];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      n++;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+  }
+  if (n < 3 || min <= 0 || max <= min) return yCh; // need a strictly-positive spread
+  if (min / max < LEVEL_LINE_ZERO_RATIO) return yCh; // data reaches toward zero → keep baseline
+  return { ...yCh, scale: { zero: false } };
+}
+
 // Upgrade a single-series LINE into a layered gradient-area + smooth line +
 // interactive crosshair (vertical rule, emphasized nearest point, tooltip).
-function enhanceLine(spec: AnyRec): AnyRec {
+function enhanceLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   const enc: AnyRec = spec.encoding ?? {};
   const xField = enc.x?.field;
   if (!xField) return spec; // can't build a hover selection without an x field
   const color = seriesColor(spec, palette().accent);
-  const tooltip = enc.tooltip ?? [enc.x, enc.y].filter(Boolean);
+  // Drop the zero baseline for a far-from-zero level series so its movement is
+  // legible instead of crushed into a flat band at the top of the panel.
+  const yEnc = dropZeroForLevelLine(enc.y, rows);
+  const droppedZero = yEnc !== enc.y;
+  const tooltip = enc.tooltip ?? [enc.x, yEnc].filter(Boolean);
 
   // Area fills toward a zero baseline — meaningless (and ugly) on a log scale,
-  // so only add the gradient fill on linear y scales.
+  // so only add the gradient fill on linear y scales. AND skip it when we dropped
+  // the zero baseline: an area mark re-forces zero into the shared scale (undoing
+  // the fix), and a fill to a non-zero false baseline misreads as magnitude — a
+  // bare line is the honest, legible choice for a price/index/level series.
   const yScaleType = enc.y?.scale?.type;
-  const wantArea = yScaleType !== 'log';
+  const wantArea = yScaleType !== 'log' && !droppedZero;
 
   // Shared positional encoding for every layer.
-  const baseEnc = { x: enc.x, y: enc.y };
+  const baseEnc = { x: enc.x, y: yEnc };
 
   const layers: AnyRec[] = [];
 
@@ -1415,7 +1455,7 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
     if (series && isSlopeChart(responsive)) {
       return makeResponsive(enhanceSlopeChart(responsive));
     }
-    return makeResponsive(series ? enhanceMultiSeriesLine(responsive, rows) : enhanceLine(responsive));
+    return makeResponsive(series ? enhanceMultiSeriesLine(responsive, rows) : enhanceLine(responsive, rows));
   }
   if (mt === 'area') {
     // Single-series area: keep the agent's gradient, add crosshair + tooltip on

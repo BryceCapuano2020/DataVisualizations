@@ -1034,3 +1034,74 @@ describe('enhanceSpec — line end-label halo', () => {
     expect(t0).toBe(t1);
   });
 });
+
+describe('enhanceSpec — level-line zero-baseline hygiene', () => {
+  const levelSpec = {
+    mark: { type: 'line', point: true },
+    encoding: {
+      x: { field: 'date', type: 'temporal' },
+      y: { field: 'close', type: 'quantitative' },
+    },
+  };
+
+  // y on the line/area layers of the enhanced spec.
+  function lineY(enhanced: AnyRec): AnyRec | undefined {
+    const layers = enhanced.layer as AnyRec[];
+    const lineLayer = layers.find(l => {
+      const m = l.mark as AnyRec | undefined;
+      return m?.type === 'line';
+    });
+    return (lineLayer?.encoding as AnyRec | undefined)?.y as AnyRec | undefined;
+  }
+
+  it('drops the zero baseline for a far-from-zero level series (S&P close)', () => {
+    // 7400-band data: zero-anchoring would crush the ~1.5% move into a flat line.
+    const rows = [
+      { date: '2026-05-18', close: 7403 },
+      { date: '2026-05-19', close: 7450 },
+      { date: '2026-06-05', close: 7311 },
+      { date: '2026-06-16', close: 7511 },
+    ];
+    const y = lineY(enhanceSpec(levelSpec as VegaLiteSpec, rows) as AnyRec);
+    expect((y?.scale as AnyRec)?.zero).toBe(false);
+  });
+
+  it('keeps the zero baseline when the series reaches toward zero', () => {
+    // min/max well below the ratio threshold → zero is meaningful, keep it.
+    const rows = [
+      { date: '1980', close: 5 },
+      { date: '2000', close: 40 },
+      { date: '2024', close: 68 },
+    ];
+    const y = lineY(enhanceSpec(levelSpec as VegaLiteSpec, rows) as AnyRec);
+    expect(y?.scale).toBeUndefined();
+  });
+
+  it('keeps the zero baseline when the series crosses zero', () => {
+    const rows = [
+      { date: 'a', close: -0.02 },
+      { date: 'b', close: 0.01 },
+      { date: 'c', close: 0.03 },
+    ];
+    const y = lineY(enhanceSpec(levelSpec as VegaLiteSpec, rows) as AnyRec);
+    expect(y?.scale).toBeUndefined();
+  });
+
+  it('never overrides an author-supplied y scale', () => {
+    const authored = {
+      mark: 'line',
+      encoding: {
+        x: { field: 'date', type: 'temporal' },
+        y: { field: 'close', type: 'quantitative', scale: { type: 'log' } },
+      },
+    };
+    const rows = [
+      { date: 'a', close: 7403 },
+      { date: 'b', close: 7450 },
+      { date: 'c', close: 7511 },
+    ];
+    const y = lineY(enhanceSpec(authored as VegaLiteSpec, rows) as AnyRec);
+    expect((y?.scale as AnyRec)?.type).toBe('log');
+    expect((y?.scale as AnyRec)?.zero).toBeUndefined();
+  });
+});
