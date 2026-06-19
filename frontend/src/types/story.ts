@@ -235,7 +235,29 @@ export interface VisualStats {
   n?: number;
   ci_low?: number;
   ci_high?: number;
+  /**
+   * Integrity-certified confidence interval on the badge's headline statistic
+   * (percentile bootstrap). OPTIONAL — omitted for small-n/degenerate cases, in
+   * which case no interval renders. `level` is the fraction (0.95 → "95%").
+   */
+  ci?: ConfidenceInterval;
   robustness?: string;
+}
+
+/**
+ * A bootstrap confidence interval certified by the integrity gate. Rendered as a
+ * compact secondary range next to the badge's headline statistic.
+ */
+export interface ConfidenceInterval {
+  point: number;
+  low: number;
+  high: number;
+  /** Confidence level as a fraction, e.g. 0.95. */
+  level: number;
+  iterations?: number;
+  n_resamples_ok?: number;
+  n?: number;
+  method?: string;
 }
 
 export interface Visual {

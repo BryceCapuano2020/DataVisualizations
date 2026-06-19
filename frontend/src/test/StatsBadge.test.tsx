@@ -23,6 +23,52 @@ describe('StatsBadge', () => {
     ).toBeInTheDocument();
   });
 
+  it('renders a certified CI inline when stats.ci is present, at its own level', () => {
+    const stats: VisualStats = {
+      relationship: 'correlation',
+      pearson_r: 0.62,
+      n: 40,
+      ci: {
+        point: 0.62,
+        low: 0.41,
+        high: 0.78,
+        level: 0.95,
+        iterations: 2000,
+        n_resamples_ok: 2000,
+        n: 40,
+        method: 'percentile_bootstrap',
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    // Level computed from ci.level (0.95 → "95%"), not hardcoded.
+    const spanHas = (substr: string) => (_c: string, el: Element | null) =>
+      el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
+    expect(screen.getByText(spanHas('95% CI'))).toBeInTheDocument();
+    // Both bounds formatted via the badge's own (correlation) formatter.
+    expect(screen.getByText('[0.41–0.78]')).toBeInTheDocument();
+  });
+
+  it('computes the CI level from ci.level (0.9 → "90%")', () => {
+    const stats: VisualStats = {
+      relationship: 'correlation',
+      pearson_r: 0.3,
+      n: 25,
+      ci: { point: 0.3, low: 0.05, high: 0.52, level: 0.9, method: 'percentile_bootstrap' },
+    };
+    render(<StatsBadge stats={stats} />);
+    const spanHas = (substr: string) => (_c: string, el: Element | null) =>
+      el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
+    expect(screen.getByText(spanHas('90% CI'))).toBeInTheDocument();
+    expect(screen.queryByText(spanHas('95% CI'))).not.toBeInTheDocument();
+  });
+
+  it('renders NO CI node when stats.ci is absent (backward-compatible)', () => {
+    const stats: VisualStats = { relationship: 'correlation', pearson_r: 0.62, n: 40 };
+    const { container } = render(<StatsBadge stats={stats} />);
+    expect(screen.queryByText(/CI/)).not.toBeInTheDocument();
+    expect(container.querySelector('[aria-label*="confidence interval"]')).toBeNull();
+  });
+
   it('renders a regression model badge with R², n, predictors and a VIF flag', () => {
     const stats: VisualStats = {
       relationship: 'regression',

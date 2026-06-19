@@ -7,9 +7,28 @@ import type {
   CategoricalDecomposition,
   PeriodReturn,
   HistoricalPercentile,
+  ConfidenceInterval,
 } from '../types/story';
 import { site } from '../content/site';
-import { formatValue, formatFixed } from '../lib/format';
+import { formatValue, formatFixed, formatConfidenceLevel, formatRange } from '../lib/format';
+
+/**
+ * Integrity-certified confidence interval, rendered inline as understated,
+ * secondary copy next to the badge's headline statistic. `fmt` is the badge's
+ * OWN value formatter, so the interval reads in the same unit/magnitude as the
+ * headline (a correlation CI like a correlation, a percent CI like a percent).
+ * Renders nothing when `ci` is absent — badges without one are unchanged.
+ */
+const CiLine: React.FC<{ ci?: ConfidenceInterval; fmt: (n: number) => string }> = ({ ci, fmt }) => {
+  if (!ci || typeof ci.low !== 'number' || typeof ci.high !== 'number') return null;
+  const level = formatConfidenceLevel(ci.level);
+  const range = formatRange(ci.low, ci.high, fmt);
+  return (
+    <span className="text-[12px] text-ink-muted" aria-label={site.statsBadges.ci.ariaLabel(level, range)}>
+      {site.statsBadges.ci.prefix(level)} <span className="tabular-nums">{range}</span>
+    </span>
+  );
+};
 
 interface StatsBadgeProps {
   stats: VisualStats;
@@ -91,6 +110,7 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
         {model.pooled && !model.within && (
           <span className="text-[12px] text-ink-muted">pooled panel</span>
         )}
+        <CiLine ci={stats.ci} fmt={(n) => fmt(n)} />
       </div>
       {typeof model.outcome === 'string' && model.outcome && (
         <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-muted">
@@ -170,6 +190,7 @@ function fmtR(n: number): string {
  * a pathway, or a causal mechanism. The honesty line says so plainly.
  */
 const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }> = ({
+  stats,
   decomp,
 }) => {
   const adjustorNames = decomp.adjustors.map((a) => a.name).join(', ');
@@ -195,6 +216,7 @@ const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }
             n&nbsp;=&nbsp;<span className="tabular-nums">{n}</span>
           </span>
         )}
+        <CiLine ci={stats.ci} fmt={fmtR} />
       </div>
       <p className="mt-2.5 text-[13px] leading-relaxed text-ink-light">
         <span className="font-semibold tabular-nums text-ink">{sharePct}%</span> of the{' '}
@@ -216,6 +238,7 @@ const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }
  * never a claim about why. The honesty line says so plainly.
  */
 const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> = ({
+  stats,
   conc,
 }) => {
   const n = conc.n;
@@ -244,6 +267,7 @@ const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> 
             n&nbsp;=&nbsp;<span className="tabular-nums">{n}</span>
           </span>
         )}
+        <CiLine ci={stats.ci} fmt={(g) => g.toFixed(2)} />
       </div>
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.concentration.disclaimer(conc.value_column)}
@@ -261,7 +285,7 @@ const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> 
 const CategoricalDecompositionBadge: React.FC<{
   stats: VisualStats;
   cat: CategoricalDecomposition;
-}> = ({ cat }) => {
+}> = ({ stats, cat }) => {
   return (
     <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -281,6 +305,7 @@ const CategoricalDecompositionBadge: React.FC<{
         <span className="font-serif text-[15px] text-ink-light">
           n&nbsp;=&nbsp;<span className="tabular-nums">{cat.n}</span>
         </span>
+        <CiLine ci={stats.ci} fmt={fmtSharePct} />
       </div>
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.categorical.disclaimer(cat.outcome, cat.group)}
@@ -472,6 +497,7 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
             </span>
           </span>
         )}
+        <CiLine ci={stats.ci} fmt={fmt} />
       </div>
       {stats.robustness && (
         <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">

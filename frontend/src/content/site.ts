@@ -149,6 +149,16 @@ export const site = {
       disclaimer:
         'An association, not proof of cause — the two measures move together, but this chart does not establish that one drives the other.',
     },
+    /**
+     * The confidence-interval line shown next to a badge's headline statistic.
+     * `prefix(level)` yields "95% CI" (level computed from `ci.level`); the
+     * aria-label fills in the rendered range for screen readers.
+     */
+    ci: {
+      prefix: (level: string): string => `${level} CI`,
+      ariaLabel: (level: string, range: string): string =>
+        `${level} confidence interval ${range}`,
+    },
     regression: {
       multivariateLabel: 'Multivariate model',
       withinLabel: 'Within-entity model',

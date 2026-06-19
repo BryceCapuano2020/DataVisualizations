@@ -206,6 +206,34 @@ export function formatFixed(value: number, decimals: number, signed = false): st
   return `${sign(value, signed)}${body}`;
 }
 
+/**
+ * A confidence-level fraction (e.g. 0.95) as a clean percent label ("95%"), so a
+ * badge can say "95% CI" without hardcoding the level. Drops trailing zeros
+ * (0.9 → "90%", 0.975 → "97.5%").
+ */
+export function formatConfidenceLevel(level: number): string {
+  if (!Number.isFinite(level)) return '';
+  const pct = level * 100;
+  return `${magnitude(pct, 6)}%`;
+}
+
+/**
+ * A compact "[low–high]" interval, formatting each bound with the caller's own
+ * value formatter (so a correlation CI reads like a correlation, a percent CI
+ * like a percent). An en dash separates the bounds; the dash is spaced when a
+ * bound carries a sign char ("−0.31 – 0.49") so a "−"/"-" never reads as part of
+ * the separator.
+ */
+export function formatRange(low: number, high: number, fmt: (n: number) => string): string {
+  const lo = fmt(low);
+  const hi = fmt(high);
+  // Space the dash when either bound shows a sign char, so a "−"/"-" never reads
+  // as part of the separator ("−0.31 – 0.49", not "−0.31–0.49").
+  const signy = /^[-−+]/;
+  const sep = signy.test(lo) || signy.test(hi) ? ' – ' : '–';
+  return `[${lo}${sep}${hi}]`;
+}
+
 // ---------------------------------------------------------------------------
 // Vega axis d3-format string derived from the SAME unit spec, so an axis and a
 // badge of the same quantity never disagree.
