@@ -90,6 +90,7 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     period_return_from_rows,
     historical_percentile_from_rows,
     bootstrap_ci,
+    leave_one_out_influence,
     BOOTSTRAP_LEVEL,
     BOOTSTRAP_ITERATIONS,
     _ols_multi,
@@ -1245,6 +1246,7 @@ class BundleBuilder:
         if stats is not None:
             vis["stats"] = stats
             self._attach_bootstrap_ci(stats)
+            self._attach_robustness(stats)
         if beat_id is not None:
             vis["beat_id"] = beat_id
         self._visuals.append(vis)
@@ -1272,11 +1274,7 @@ class BundleBuilder:
         if not isinstance(stats, dict) or "ci" in stats:
             return
         try:
-            # Lazy import: integrity is heavyweight and core<->core only (no cycle — integrity
-            # does not import bundle_builder). Reusing its dispatch is the single source of truth.
-            from core.integrity import _ci_statistic_for_badge
-            rows, statistic, _headline = _ci_statistic_for_badge(
-                {"datasets": self._datasets}, stats)
+            rows, statistic, _headline = self._badge_statistic(stats)
             if statistic is None:
                 return
             ci = bootstrap_ci(
@@ -1285,6 +1283,50 @@ class BundleBuilder:
             return
         if isinstance(ci, dict):
             stats["ci"] = ci
+
+    def _badge_statistic(self, stats):
+        """Resolve the badge's `(rows, rows->scalar statistic, headline)` via the gate's OWN
+        badge->statistic dispatch — the single source of truth shared by _attach_bootstrap_ci and
+        _attach_robustness, so the CI and the jackknife certify the IDENTICAL statistic the gate
+        recomputes (Checks 1h/1i). statistic is None when the badge carries nothing recomputable.
+
+        Lazy import: integrity is heavyweight and core<->core only (no cycle — integrity does not
+        import bundle_builder). Resolved against a minimal bundle VIEW over the datasets added so
+        far — every add_* helper adds the source dataset before its visual, so stats.source_dataset_id
+        always resolves here."""
+        from core.integrity import _ci_statistic_for_badge
+        return _ci_statistic_for_badge({"datasets": self._datasets}, stats)
+
+    def _attach_robustness(self, stats):
+        """Stamp a DETERMINISTIC leave-one-out (jackknife) ROBUSTNESS record onto a visual's
+        certified badge — the sibling of _attach_bootstrap_ci.
+
+        Builds the `rows -> headline scalar` callable the SAME way (via _badge_statistic, the gate's
+        OWN dispatch) and resolves the leave-out ENTITY-KEY the SAME way the gate's Check 1i does
+        (core.integrity._robustness_entity_key_for_badge — per-entity for within/panel regression
+        badges, per-row otherwise). Leaving out the SAME grain the gate recomputes is the critical
+        correctness point: a per-row stamp against a per-entity recompute (or vice-versa) would FAIL
+        the bundle's own gate. It then recomputes the summary with catalog.derive.leave_one_out_influence
+        and attaches it as stats["robustness"].
+
+        GRACEFUL no-op: a badge with no recomputable statistic (statistic is None), or whose jackknife
+        degenerates (n<3 / too few leave-out units — leave_one_out_influence returns None), simply gets
+        NO robustness — absent robustness is valid and a gate no-op. Any unexpected failure is also
+        swallowed (a robustness record is enrichment, never load-bearing)."""
+        if not isinstance(stats, dict) or "robustness" in stats:
+            return
+        try:
+            rows, statistic, _headline = self._badge_statistic(stats)
+            if statistic is None:
+                return
+            from core.integrity import _robustness_entity_key_for_badge
+            entity_key = _robustness_entity_key_for_badge(
+                {"datasets": self._datasets}, stats)
+            rob = leave_one_out_influence(rows, statistic, entity_key=entity_key)
+        except Exception:
+            return
+        if isinstance(rob, dict):
+            stats["robustness"] = rob
 
     @staticmethod
     def _default_title_for(fields, caption):
