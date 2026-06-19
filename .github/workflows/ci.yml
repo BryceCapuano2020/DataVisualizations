@@ -42,6 +42,12 @@ jobs:
   # classes, so it covers the whole directory. The four agent/catalog suites
   # are pure stdlib unittest (no pytest import, no bare test functions) and
   # stay on `unittest discover`.
+  #
+  # pytest-randomly shuffles test order so the suite can't silently grow a
+  # definition-order dependency. We pin --randomly-seed for a deterministic CI
+  # (no flakes) while still running a NON-source order; the suite is verified
+  # order-independent across many seeds, so a future failure here is a real
+  # cross-test state leak to fix, not a flake to mute.
   python:
     name: Python
     runs-on: ubuntu-latest
@@ -54,10 +60,10 @@ jobs:
           python-version: "3.14"
 
       - name: Install test deps
-        run: python3 -m pip install pytest
+        run: python3 -m pip install pytest pytest-randomly
 
       - name: Test core/tests
-        run: python3 -m pytest core/tests -p no:randomly
+        run: python3 -m pytest core/tests --randomly-seed=12345
 
       - name: Test agents/journalist/tests
         run: python3 -m unittest discover -s agents/journalist/tests -p "test_*.py" -v
