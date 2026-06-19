@@ -812,6 +812,105 @@ class BundleBuilder:
             annotations=annotations, title=title, beat_id=beat_id,
         )
 
+    # Fresh-evidence visual whitelist: the from-dataset builders a beat contribution may
+    # invoke by name. Each takes `dataset_id` first and accepts `beat_id=`; restricting to
+    # these keeps a cross-process contribution from reaching arbitrary attributes.
+    _FRESH_VISUAL_METHODS = frozenset({
+        "add_scatter", "add_regression_from_dataset", "add_within_regression_from_dataset",
+        "add_decomposition_from_dataset", "add_categorical_decomposition_from_dataset",
+        "add_concentration", "add_change_point_from_dataset", "add_typology_from_dataset",
+        "add_period_return", "add_historical_percentile",
+    })
+
+    def add_beat_contribution(self, contribution):
+        """One-call ingest for the evidence a fanned-out researcher subagent returns, so the
+        lead-editor orchestrator integrates a beat in ONE call instead of hand-wiring
+        dataset + visual + beat_id. Adds NO math and NO rendering — it only ORCHESTRATES the
+        certified add_* helpers, so whatever passes integrity/coherence on the hand-wired
+        path passes here too.
+
+        `contribution` is a plain JSON-serializable dict (the cross-process handoff is the
+        whole point — no Python objects)::
+
+            {
+              "beat_id": str,        # REQUIRED; must match an existing spine beat id
+              "claim":   str|None,   # OPTIONAL; a non-empty str updates that beat's claim
+              "evidence": {          # REQUIRED; discriminated by "kind"
+                "kind": "join_sources" | "control_for" | "fresh",
+                ...kind-specific fields (below)...
+              },
+            }
+
+        evidence kinds (each routes to existing certified helpers):
+          * "join_sources": {"envelope": <catalog.derive.join_sources output>, "x", "y",
+            "caption", optional "stats_from","color","size","title"}. Ships the join via
+            add_joined_sources, then a scatter (or a bubble when "size" is given) on it.
+          * "control_for": {"envelope": <catalog.derive.control_for output>, "caption",
+            optional "title"}. Routes through add_control_for (which emits the decomposition
+            visual + badge itself).
+          * "fresh": {"dataset": {<add_fresh_dataset kwargs>},
+            "visual": {"method": <whitelisted from-dataset builder>, "args": {<kwargs>}}}.
+            Ships the dataset via add_fresh_dataset, then calls the named builder on it. The
+            method must be one of `_FRESH_VISUAL_METHODS`; any other name is rejected.
+
+        The produced visual carries `beat_id` (passed to the underlying add_*). Returns that
+        visual's id. Fails fast with clear ValueErrors: no spine set, an unknown/empty
+        beat_id, a non-dict / unknown-kind evidence, or a non-whitelisted fresh method.
+        """
+        if self.spine is None:
+            raise ValueError("add_beat_contribution needs a spine; call set_spine() first so "
+                             "the contribution's beat_id resolves to a beat.")
+        if not isinstance(contribution, dict):
+            raise ValueError("contribution must be a dict (a JSON-serializable envelope).")
+
+        beat_id = contribution.get("beat_id")
+        beats = self.spine["beats"]
+        beat = next((b for b in beats if b["id"] == beat_id), None)
+        if not isinstance(beat_id, str) or not beat_id or beat is None:
+            known = [b["id"] for b in beats]
+            raise ValueError(
+                f"contribution beat_id {beat_id!r} is not a non-empty id present in the spine "
+                f"(known beat ids: {known}).")
+
+        evidence = contribution.get("evidence")
+        if not isinstance(evidence, dict):
+            raise ValueError("contribution.evidence must be a dict with a 'kind'.")
+        kind = evidence.get("kind")
+
+        if kind == "join_sources":
+            ds_id = self.add_joined_sources(evidence["envelope"])
+            size = evidence.get("size")
+            common = dict(x=evidence["x"], y=evidence["y"], caption=evidence["caption"],
+                          color=evidence.get("color"), title=evidence.get("title"),
+                          beat_id=beat_id)
+            if size is not None:
+                vid = self.add_bubble(ds_id, size=size, stats_from=evidence.get("stats_from"),
+                                      **common)
+            else:
+                vid = self.add_scatter(ds_id, stats_from=evidence.get("stats_from")
+                                       or (evidence["x"], evidence["y"]), **common)
+        elif kind == "control_for":
+            vid = self.add_control_for(evidence["envelope"], caption=evidence.get("caption"),
+                                       title=evidence.get("title"), beat_id=beat_id)
+        elif kind == "fresh":
+            visual = evidence["visual"]
+            method = visual.get("method")
+            if method not in self._FRESH_VISUAL_METHODS:
+                raise ValueError(
+                    f"fresh evidence method {method!r} is not a whitelisted from-dataset "
+                    f"builder (allowed: {sorted(self._FRESH_VISUAL_METHODS)}).")
+            ds_id = self.add_fresh_dataset(**evidence["dataset"])
+            vid = getattr(self, method)(ds_id, **(visual.get("args") or {}), beat_id=beat_id)
+        else:
+            raise ValueError(
+                f"contribution.evidence kind {kind!r} is unknown (expected one of "
+                "'join_sources', 'control_for', 'fresh').")
+
+        claim = contribution.get("claim")
+        if isinstance(claim, str) and claim.strip():
+            beat["claim"] = claim
+        return vid
+
     @staticmethod
     def _robustness_sentence(jstats):
         """Build a robustness note from catalog.join's diagnostics (drop-extreme + log).
@@ -1956,6 +2055,18 @@ class BundleBuilder:
             annotations=annotations, title=title, beat_id=beat_id,
         )
 
+    def _unit_for(self, field, parent_ids):
+        """The `unit` declared on column `field` in any in-bundle parent dataset
+        (first match wins), else None — so derived datasets carry the parent's
+        unit forward for the frontend formatter."""
+        for pid in parent_ids:
+            ds = next((d for d in self._datasets if d["id"] == pid), None)
+            if ds:
+                for c in ds.get("columns", []):
+                    if c.get("name") == field and c.get("unit"):
+                        return c["unit"]
+        return None
+
     def _emit_within_regression(self, *, entity_field, outcome_field, pred_fields,
                                 stats_block, pred_stats, rows, columns, new_id, derived_from,
                                 provenance_meta, note, caption, x_title, y_title, tooltip,
@@ -1988,9 +2099,13 @@ class BundleBuilder:
         if has_year:
             out_columns.append({"name": "year", "type": "string"})
         out_columns.append({"name": "country", "type": "string"})
-        out_columns.append({"name": outcome_field, "type": "number"})
+        u = self._unit_for(outcome_field, derived_from)
+        out_columns.append({"name": outcome_field, "type": "number",
+                            **({"unit": u} if u else {})})
         for f in pred_fields:
-            out_columns.append({"name": f, "type": "number"})
+            u = self._unit_for(f, derived_from)
+            out_columns.append({"name": f, "type": "number",
+                                **({"unit": u} if u else {})})
 
         pooled_betas = stats_block.get("pooled_betas") or {}
         self._datasets.append({
@@ -2952,7 +3067,9 @@ class BundleBuilder:
             columns.append({"name": entity_key, "type": "string"})
         if has_year:
             columns.append({"name": "year", "type": "string"})
-        columns.append({"name": outcome_field, "type": "number"})
+        u = self._unit_for(outcome_field, derived_from)
+        columns.append({"name": outcome_field, "type": "number",
+                        **({"unit": u} if u else {})})
         columns.append({"name": group_field, "type": "string"})
 
         n = stats["n"]
