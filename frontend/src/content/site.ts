@@ -18,6 +18,13 @@
  * (a year, a column name) must be woven into otherwise-fixed copy.
  */
 
+/**
+ * The single standard tagline — the project's verification thesis in one line,
+ * publication-voiced. Reused as the masthead and footer credibility promise so
+ * there is exactly one place to reword it.
+ */
+const tagline = 'Recomputed, not trusted.';
+
 export const site = {
   /** Brand identity — the wordmark and how the name reads in chrome. */
   brand: {
@@ -27,17 +34,20 @@ export const site = {
     homeAriaLabel: 'Throughline — home',
   },
 
+  /** The standard tagline (the verification thesis in one line). */
+  tagline,
+
   /** Top utility strip on the landing masthead. */
   masthead: {
     /** Left utility line — what the publication is. */
     utilityLeft: 'Data Journalism · Market Explainers',
-    /** Right utility line — the credibility promise (hidden on mobile). */
-    utilityRight: 'Sourced · Traceable',
+    /** Right utility line — the credibility promise / tagline (hidden on mobile). */
+    utilityRight: tagline,
   },
 
   /** The landing hero — value proposition / dek beneath the wordmark. */
   hero: {
-    dek: 'The thread that runs through the numbers — every figure drawn from a sourced, traceable dataset.',
+    dek: "Don't trust the numbers — verify them. Every statistic here is recomputed from the raw rows behind it, and anything that can't be reproduced never ships.",
   },
 
   /** The home feed: section label, empty + preview states. */
@@ -55,7 +65,7 @@ export const site = {
   /** The footer band — the "how we work" / methodology blurbs. */
   footer: {
     /** Mission blurb beneath the footer wordmark. */
-    about: 'Data journalism and market explainers where every chart renders only numbers that exist in a committed, sourced dataset.',
+    about: 'A data-storytelling project built on one rule: every statistic is recomputed from the raw rows it ships before publishing, and anything that fails to reproduce is rejected.',
     /** "The publication" nav column. */
     publicationHeading: 'The publication',
     publicationLinks: ['The throughline standard', 'Methodology', 'Sources & licensing'],
@@ -64,8 +74,8 @@ export const site = {
     practiceLinks: ['Every number is traceable', 'Findings before forecasts', 'Limits stated plainly'],
     /** Bottom strip. `copyright` weaves in the current year. */
     copyright: (year: number): string => `© ${year} ${site.brand.name}`,
-    /** Credibility promise beside the copyright. */
-    promise: 'Sourced · Traceable',
+    /** Credibility promise beside the copyright (the standard tagline). */
+    promise: tagline,
   },
 
   /** Article-page chrome: brand bar, back links, preview + not-found states. */
