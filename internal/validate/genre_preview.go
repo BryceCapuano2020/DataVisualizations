@@ -58,6 +58,71 @@ func marketResearchSummaryPreview(bundle []byte) *json.RawMessage {
 	return &msg
 }
 
+// industryForecasterPreview is the small, stable teaser surfaced for an
+// industry-forecaster summary card: the forecast's as-of plus a one-line
+// headline assembled from the subject name and the forward thesis.
+type industryForecasterPreview struct {
+	AsOf     string `json:"as_of"`
+	Headline string `json:"headline"`
+}
+
+// industryForecasterThesisMax caps the thesis teaser length so a long
+// throughline doesn't blow out a feed/review card. The cap is applied on rune
+// boundaries so a multibyte character is never split.
+const industryForecasterThesisMax = 120
+
+// industryForecasterSummaryPreview parses just enough of a stored
+// industry-forecaster bundle to build a tiny preview teaser from
+// payload.as_of + payload.subject.name + payload.thesis (the forward
+// throughline, truncated to ~120 chars). It mirrors marketResearchSummaryPreview:
+// deliberately tolerant — a malformed bundle, or a payload missing pieces, yields
+// whatever can be assembled — and a wholly empty result (no as_of and no
+// headline) returns nil so the field is omitted.
+func industryForecasterSummaryPreview(bundle []byte) *json.RawMessage {
+	var probe struct {
+		Payload struct {
+			AsOf    string `json:"as_of"`
+			Subject struct {
+				Name string `json:"name"`
+			} `json:"subject"`
+			Thesis string `json:"thesis"`
+		} `json:"payload"`
+	}
+	// A malformed bundle is the read path's concern, not ours; on a parse failure
+	// we simply produce no preview.
+	if err := json.Unmarshal(bundle, &probe); err != nil {
+		return nil
+	}
+	headline := probe.Payload.Subject.Name
+	if thesis := truncateRunes(probe.Payload.Thesis, industryForecasterThesisMax); thesis != "" {
+		if headline != "" {
+			headline += " — " + thesis
+		} else {
+			headline = thesis
+		}
+	}
+	if probe.Payload.AsOf == "" && headline == "" {
+		return nil
+	}
+	raw, err := json.Marshal(industryForecasterPreview{AsOf: probe.Payload.AsOf, Headline: headline})
+	if err != nil {
+		return nil
+	}
+	msg := json.RawMessage(raw)
+	return &msg
+}
+
+// truncateRunes returns s clipped to at most max runes, appending an ellipsis
+// when it had to clip. It counts runes (not bytes) so multibyte characters are
+// never split.
+func truncateRunes(s string, max int) string {
+	r := []rune(s)
+	if len(r) <= max {
+		return s
+	}
+	return string(r[:max]) + "…"
+}
+
 // GenreSummaryPreview returns the resolved genre's feed/review teaser for the
 // stored bundle, or nil if the genre supplies none. The store/API call this
 // generically — no per-genre branching outside the genre table. Resolution is

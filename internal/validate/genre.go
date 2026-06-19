@@ -25,6 +25,14 @@ const genreJournalist = "journalist"
 // suspenders mirror of that schema requirement.
 const genreMarketResearch = "market-research"
 
+// genreIndustryForecaster is the agent_type value for the industry-forecaster
+// genre — a forward-looking, payload-bearing genre. Like market-research it
+// REQUIRES a non-empty top-level `payload` (validated against
+// #/$defs/IndustryForecasterPayload by the JSON Schema's allOf branch); the genre
+// table's payloadRequired flag is the structural mirror of that schema
+// requirement.
+const genreIndustryForecaster = "industry-forecaster"
+
 // defaultGenre is the genre assumed when a bundle carries no agent_type.
 const defaultGenre = genreJournalist
 
@@ -94,6 +102,18 @@ var genreTable = map[string]genreRule{
 		forbiddenTopLevel: nil,
 		payloadRequired:   true,
 		summaryPreview:    marketResearchSummaryPreview,
+	},
+	// industry-forecaster, like market-research, shares the genre-neutral base
+	// envelope and forbids nothing but REQUIRES a non-empty top-level payload.
+	// That payloadRequired flag is the structural mirror of the JSON Schema's
+	// industry-forecaster allOf branch, which validates the payload against
+	// #/$defs/IndustryForecasterPayload.
+	genreIndustryForecaster: {
+		name:              genreIndustryForecaster,
+		requiredTopLevel:  baseRequiredTopLevel,
+		forbiddenTopLevel: nil,
+		payloadRequired:   true,
+		summaryPreview:    industryForecasterSummaryPreview,
 	},
 }
 
