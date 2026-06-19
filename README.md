@@ -291,27 +291,30 @@ always run `mapcheck.py` first.
 
 CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs three jobs: Go, Python, and
 Frontend. The Python suites share the package name `tests`, so a single rootdir collection
-collides — each must be discovered **per-directory**. This repo uses `unittest`, **not** pytest.
+collides — each must be discovered **per-directory**. `core/tests` mixes `unittest.TestCase`
+classes with pure-pytest modules (bare `def test_*`, `import pytest`), so it runs under **pytest**;
+the four agent/catalog suites are pure stdlib **unittest**.
 
 ```bash
 # Go: build, vet, unit tests (schema + cross-field validation, store, handlers)
 go build ./... && go vet ./... && go test ./...
 
-# Python — run each suite SEPARATELY with unittest discover (package-name collision
-# if combined; this repo uses unittest, not pytest):
-python3 -m unittest discover -s core/tests                    -p "test_*.py"
-python3 -m unittest discover -s catalog/tests                 -p "test_*.py"
-python3 -m unittest discover -s agents/journalist/tests       -p "test_*.py"
-python3 -m unittest discover -s agents/market_research/tests   -p "test_*.py"
+# Python — run each suite SEPARATELY (package-name collision if combined). core/tests
+# needs pytest (it mixes unittest classes + pytest-style modules); the rest are unittest:
+python3 -m pytest core/tests -p no:randomly
+python3 -m unittest discover -s catalog/tests                    -p "test_*.py"
+python3 -m unittest discover -s agents/journalist/tests          -p "test_*.py"
+python3 -m unittest discover -s agents/market_research/tests      -p "test_*.py"
+python3 -m unittest discover -s agents/industry_forecaster/tests  -p "test_*.py"
 
 # Frontend: typecheck, lint, build, and vitest
 cd frontend && npx tsc --noEmit && npm run lint && npm run build && npm test
 ```
 
-> CI's Python job currently discovers `core/tests`, `catalog/tests`, and
-> `agents/journalist/tests`. The `agents/market_research/tests` suite (registration, payload
-> validator, honesty lint) runs locally but is **not yet wired into CI** — add a discover step
-> for it, per the checklist in [`docs/adding-a-genre.md`](docs/adding-a-genre.md).
+> CI's Python job runs all five suites: `core/tests` (under pytest), plus `catalog/tests`,
+> `agents/journalist/tests`, `agents/market_research/tests`, and `agents/industry_forecaster/tests`
+> (under unittest). When adding a genre, wire its test suite into CI the same way, per the
+> checklist in [`docs/adding-a-genre.md`](docs/adding-a-genre.md).
 
 ### Browser / UI verification
 

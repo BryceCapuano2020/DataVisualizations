@@ -37,6 +37,7 @@
     },
     "topic_tags": {
       "type": "array",
+      "minItems": 1,
       "items": { "type": "string", "minLength": 1 },
       "description": "Topic labels used for filtering and discovery."
     },
@@ -470,6 +471,7 @@
           "properties": {
             "columns": {
               "type": "array",
+              "minItems": 1,
               "items": { "type": "string" },
               "description": "The dataset column names (or transform-output field names) this visual encodes."
             },
@@ -723,7 +725,8 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["value_column", "gini", "n"],
-          "description": "OPTIONAL (additive, backward-compatible). A DESCRIPTIVE concentration/inequality badge: the Gini coefficient of one non-negative numeric column (and, optionally, the share of that column's total held by its top k rows). STRICTLY DESCRIPTIVE — it summarizes how unevenly the column is distributed across rows, NOT why, and asserts nothing about cause. When present (or relationship=='concentration') the integrity gate resolves source_dataset_id and recomputes, from the shipped value column via catalog.derive.gini_from_rows / topk_share_from_rows (drop-missing discipline): the Gini and (when top_k is set) the top-k share. It FAILS on a mismatch (> tolerance), on a degenerate column (fewer than 2 clean values, a non-positive total, or any negative value — the Gini is undefined), or on an n that does not equal the clean row count.",
+          "dependentRequired": { "top_k": ["top_k_share"], "top_k_share": ["top_k"] },
+          "description": "OPTIONAL (additive, backward-compatible). A DESCRIPTIVE concentration/inequality badge: the Gini coefficient of one non-negative numeric column (and, optionally, the share of that column's total held by its top k rows). STRICTLY DESCRIPTIVE — it summarizes how unevenly the column is distributed across rows, NOT why, and asserts nothing about cause. The top-k share fields are a co-present pair: top_k and top_k_share must both appear or both be absent (the builder always emits them together). When present (or relationship=='concentration') the integrity gate resolves source_dataset_id and recomputes, from the shipped value column via catalog.derive.gini_from_rows / topk_share_from_rows (drop-missing discipline): the Gini and (when top_k is set) the top-k share. It FAILS on a mismatch (> tolerance), on a degenerate column (fewer than 2 clean values, a non-positive total, or any negative value — the Gini is undefined), or on an n that does not equal the clean row count.",
           "properties": {
             "value_column": {
               "type": "string",
