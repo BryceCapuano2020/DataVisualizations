@@ -39,8 +39,10 @@ Stdlib only.
 """
 
 import csv
+import hashlib
 import json
 import math
+import random
 import sys
 from pathlib import Path
 
@@ -2534,6 +2536,140 @@ def control_for(id_outcome, id_predictor, confound_ids, year="auto", on=None,
         "rows": res["rows"],
         "n": res["n"],
         "stats": stats,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Deterministic bootstrap confidence interval (the "how sure are we of THAT number?"
+# primitive). A generic, gate-recomputable percentile-bootstrap wrapper around ANY of the
+# certified *_from_rows statistics: it resamples the shipped rows with replacement, re-runs
+# the statistic, and returns the percentile CI of its HEADLINE scalar. STRICTLY DESCRIPTIVE
+# — a sampling-variability fact about the statistic, not a significance test or causal claim.
+# ---------------------------------------------------------------------------
+
+# Fixed algorithm constants. They are CONSTANTS (defaults the gate uses verbatim), not knobs
+# the caller tunes per story, so the integrity gate recomputes the IDENTICAL interval from the
+# shipped rows + the statistic + (level, iterations) without needing a per-story seed — exactly
+# like change-point's fixed thresholds. Changing any of these changes every certified interval.
+BOOTSTRAP_ITERATIONS = 1000        # resamples (fixed default; exposed so the gate matches it)
+BOOTSTRAP_LEVEL = 0.95             # central confidence level -> 2.5/97.5 percentiles
+BOOTSTRAP_SEED_SALT = "derive.bootstrap.v1"  # fixed salt folded into the data-derived seed
+
+
+def _bootstrap_seed(rows, level, iterations):
+    """Derive a STABLE integer seed from the input — a SHA-256 of the canonically-serialized
+    rows plus the (level, iterations) knobs and a fixed salt. Identical inputs => identical
+    seed => byte-identical resamples => byte-identical interval, which is what lets the gate
+    reproduce it. json.dumps(sort_keys) canonicalizes dict order so row key order can't
+    perturb the seed. Pure stdlib (hashlib); never touches a nondeterministic source."""
+    payload = json.dumps(
+        {"rows": rows, "level": level, "iterations": iterations,
+         "salt": BOOTSTRAP_SEED_SALT},
+        sort_keys=True, separators=(",", ":"), default=str,
+    )
+    digest = hashlib.sha256(payload.encode("utf-8")).digest()
+    return int.from_bytes(digest[:8], "big")  # 64-bit seed for random.Random
+
+
+def _percentile(sorted_vals, q):
+    """The q-quantile (q in [0,1]) of an already-ASCENDING-sorted list by LINEAR interpolation
+    between order statistics (the type-7 / NumPy-default convention). Pure stdlib; the list
+    must be sorted and non-empty."""
+    n = len(sorted_vals)
+    if n == 1:
+        return sorted_vals[0]
+    pos = q * (n - 1)            # 0-based fractional rank
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return sorted_vals[lo]
+    frac = pos - lo
+    return sorted_vals[lo] * (1.0 - frac) + sorted_vals[hi] * frac
+
+
+def bootstrap_ci(rows, statistic, level=BOOTSTRAP_LEVEL, iterations=BOOTSTRAP_ITERATIONS):
+    """DETERMINISTIC percentile-bootstrap confidence interval recompute core (the integrity-
+    gate target): a generic wrapper that puts a CI around the HEADLINE scalar of ANY certified
+    statistic. `statistic` is a callable mapping a list of rows -> that scalar (or None when a
+    resample degenerates), e.g.::
+
+        bootstrap_ci(rows, lambda rs: (lambda c: c and c["eta_squared"])(
+            eta_squared_from_rows(rs, "y", "g")))
+
+    It resamples `rows` WITH REPLACEMENT n times (n = len(rows)) for `iterations` resamples,
+    re-runs `statistic` on each, collects the non-None scalars, and returns the central
+    `level` percentile interval of that bootstrap distribution.
+
+    DETERMINISM CONTRACT (the whole point — the gate recomputes THIS exact interval from the
+    shipped rows + the same statistic + (level, iterations), so a clean badge matches):
+      * the resampler is `random.Random(seed)` seeded SOLELY by `_bootstrap_seed(rows, level,
+        iterations)` — a SHA-256 of the canonically-serialized rows + knobs + a fixed salt;
+        NEVER the global `random` and NEVER a clock/OS source. Two calls on identical rows
+        return byte-identical intervals;
+      * each resample is `[rows[rnd.randrange(n)] for _ in range(n)]` — n draws with
+        replacement, in that exact order, so the draw sequence is fixed by the seed;
+      * the point estimate is `statistic(rows)` on the FULL sample (no resampling);
+      * the interval is the (1-level)/2 and (1+level)/2 percentiles of the sorted ok-scalar
+        list via `_percentile` (linear-interpolation / type-7), full float precision.
+
+    Returns a dict carrying the interval AND its provenance so a badge can render it
+    (None under the guards below)::
+
+        {
+          "point": float,                 # statistic(rows) on the full sample
+          "low": float, "high": float,    # the percentile interval (low <= high)
+          "level": float,                 # the confidence level used (e.g. 0.95)
+          "iterations": int,              # resamples requested
+          "n_resamples_ok": int,          # resamples whose statistic was non-None
+          "n": int,                       # sample size resampled (len(rows))
+          "method": "percentile_bootstrap",
+        }
+
+    Guards (return None — 'nothing to certify'): fewer than 3 rows (a bootstrap needs a
+    distribution to resample), a non-positive `iterations`, `level` not in (0, 1), a point
+    estimate that is None (the statistic is undefined on the full sample), or FEWER THAN HALF
+    the resamples yielding a finite scalar (the statistic degenerates too often for a stable
+    interval). A non-finite point/percentile (inf/nan) is also rejected."""
+    n = len(rows)
+    if n < 3 or iterations < 1 or not (0.0 < level < 1.0):
+        return None
+
+    point = statistic(rows)
+    if point is None or not math.isfinite(point):
+        return None
+
+    seed = _bootstrap_seed(rows, level, iterations)
+    rnd = random.Random(seed)
+
+    stats = []
+    for _ in range(iterations):
+        resample = [rows[rnd.randrange(n)] for _ in range(n)]
+        s = statistic(resample)
+        if s is not None and math.isfinite(s):
+            stats.append(s)
+
+    # Need a usable majority of finite resamples for a stable interval.
+    if len(stats) < (iterations + 1) // 2:
+        return None
+
+    stats.sort()
+    tail = (1.0 - level) / 2.0
+    low = _percentile(stats, tail)
+    high = _percentile(stats, 1.0 - tail)
+    if not (math.isfinite(low) and math.isfinite(high)):
+        return None
+    if low > high:  # numerical safety — keep the contract low <= high.
+        low, high = high, low
+
+    return {
+        "point": point,
+        "low": low,
+        "high": high,
+        "level": level,
+        "iterations": iterations,
+        "n_resamples_ok": len(stats),
+        "n": n,
+        "method": "percentile_bootstrap",
     }
 
 
