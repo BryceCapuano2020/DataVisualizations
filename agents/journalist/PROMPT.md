@@ -741,7 +741,11 @@ above), or hand-built the rows — ship it with:
   fresh dataset into the bundle. `columns` is a list of `{"name", "type"}` (type
   number/string/date); `rows` are ALREADY-TYPED dicts (key columns as strings, numeric columns
   as floats — it coerces nothing). Full provenance is required and shipped verbatim. It
-  registers the id so the fresh devices below can fit on its rows.
+  registers the id so the fresh devices below can fit on its rows. **Stamp a `unit` on each
+  numeric column that has one** — `{"name": "capacity", "type": "number", "unit": "GW"}` (e.g.
+  "USD", "deaths per 1000", "%"). The frontend formatter reads `column.unit` to format axes,
+  badges, and tooltips; an unstamped column renders as a bare number. Leave `unit` off a count,
+  index, or dimensionless ratio.
 - **The `add_*_from_dataset` siblings — `add_regression_from_dataset` /
   `add_residual_plot_from_dataset` / `add_within_regression_from_dataset` /
   `add_decomposition_from_dataset` / `add_typology_from_dataset` /

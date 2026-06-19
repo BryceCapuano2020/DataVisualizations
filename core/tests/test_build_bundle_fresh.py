@@ -370,3 +370,20 @@ def test_missing_column_name_raises():
     with pytest.raises(ValueError):
         b.add_regression_from_dataset("ca-counties", outcome="not_a_col",
                                       predictors=["land_area"])
+
+
+def test_fresh_column_unit_preserved():
+    """A `unit` on a fresh numeric column is shipped verbatim on the dataset's column
+    (the frontend formatter consumes column.unit); columns without a unit stay {name,type}."""
+    cols = [{"name": "id", "type": "string"},
+            {"name": "capacity", "type": "number", "unit": "GW"},
+            {"name": "count", "type": "number"}]
+    rows = [{"id": "a", "capacity": 1.0, "count": 2.0},
+            {"id": "b", "capacity": 3.0, "count": 4.0}]
+    b = BundleBuilder(slug="s", title="T", dek="D", topic_tags=["x"])
+    b.add_fresh_dataset("d", cols, rows, _SRC, _PUB, _LIC)
+    ds = next(d for d in b._datasets if d["id"] == "d")
+    shipped = {c["name"]: c for c in ds["columns"]}
+    assert shipped["capacity"].get("unit") == "GW"
+    assert "unit" not in shipped["count"]  # unstamped column carries no empty unit key
+    assert "unit" not in shipped["id"]

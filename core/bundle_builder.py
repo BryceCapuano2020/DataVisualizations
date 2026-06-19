@@ -677,7 +677,10 @@ class BundleBuilder:
         is not a catalog id.
 
         `columns` is a list of {"name", "type"} dicts (type one of number/string/date), and
-        every row is a dict over those names. Provenance (`source_url`/`publisher`/`license`)
+        every row is a dict over those names. A numeric column MAY carry an optional `unit`
+        label (e.g. "GW", "USD", "deaths per 1000") — it is preserved verbatim and the
+        frontend formatter consumes it for axis/badge/tooltip formatting. Provenance
+        (`source_url`/`publisher`/`license`)
         is required and copied straight onto the dataset; `retrieved_at` defaults to now
         (RFC3339). If `derived_from` is given it must resolve to ids already in this bundle
         (a fresh dataset derived from other shipped datasets) — otherwise a ValueError is
@@ -718,7 +721,11 @@ class BundleBuilder:
 
         ds = {
             "id": ds_id,
-            "columns": [{"name": c["name"], "type": c["type"]} for c in columns],
+            "columns": [
+                {"name": c["name"], "type": c["type"],
+                 **({"unit": c["unit"]} if c.get("unit") else {})}
+                for c in columns
+            ],
             "rows": [dict(r) for r in rows],
             "source_url": source_url,
             "publisher": publisher,
