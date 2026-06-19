@@ -82,3 +82,22 @@ ws = ReportWorkspace.create(slug="scratch-2026-06", title="Working title")  # id
 
 The pipeline authenticates via subscription OAuth. A set API key bypasses the subscription
 and bills at full API rates — the documented cause of large surprise charges.
+
+## 7. Fan out subagents only if your runtime provides the tool — otherwise do it sequentially
+
+A genre may direct you to author an ambitious piece as a **lead editor who fans out one researcher
+subagent per beat** (parallel evidence-gathering; integration stays yours alone). That fan-out
+depends on a capability your **runtime** must supply — a subagent- / task-spawning tool — which the
+prompt itself does **not** grant. Check what you actually have before relying on it:
+
+- **If your runtime exposes a subagent-spawning tool, use it** for Phase 1: one researcher per beat,
+  in parallel, each returning a certified JSON **beat-contribution** (evidence, never prose) that it
+  self-certifies (`submit.py --beat`) before handing back. Consolidate their workspaces with
+  `ReportWorkspace.merge` and integrate each via `BundleBuilder.add_beat_contribution`.
+- **If it does not, do NOT fake a fan-out and do NOT cut the work.** Run the **same protocol
+  sequentially, yourself** — commit the spine first, then take one beat at a time: gather, certify,
+  JOIN same-beat sources, attach `beat_id`, prune off-thesis. Every gate still binds.
+
+The doctrine is about the **separation of evidence-gathering from integration** and the spine-first
+contract — not parallelism for its own sake. A sequential run that honors the spine is fully
+correct; fanning out is only faster.
