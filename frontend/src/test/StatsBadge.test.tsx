@@ -69,6 +69,103 @@ describe('StatsBadge', () => {
     expect(container.querySelector('[aria-label*="confidence interval"]')).toBeNull();
   });
 
+  it('renders a leave-one-out robustness line when stats.robustness is present, in the badge formatter', () => {
+    const stats: VisualStats = {
+      relationship: 'correlation',
+      pearson_r: 0.62,
+      n: 40,
+      robustness: {
+        point: 0.62,
+        loo_min: 0.55,
+        loo_max: 0.68,
+        sign_stable: true,
+        sign_meaningful: true,
+        method: 'leave_one_out',
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    const spanHas = (substr: string) => (_c: string, el: Element | null) =>
+      el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
+    // Prefix from site.ts, both bounds via the correlation formatter (2dp).
+    expect(screen.getByText(spanHas('Leave-one-out'))).toBeInTheDocument();
+    expect(screen.getByText('[0.55–0.68]')).toBeInTheDocument();
+    // A sign-stable finding shows NO fragile marker.
+    expect(screen.queryByText(/sign flips/i)).not.toBeInTheDocument();
+  });
+
+  it('appends the sign-fragile marker only when sign_meaningful && !sign_stable', () => {
+    const stats: VisualStats = {
+      relationship: 'correlation',
+      pearson_r: 0.08,
+      n: 30,
+      robustness: {
+        point: 0.08,
+        loo_min: -0.04,
+        loo_max: 0.19,
+        sign_stable: false,
+        sign_meaningful: true,
+        method: 'leave_one_out',
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText(/sign flips if one point is dropped/i)).toBeInTheDocument();
+    // Range still spaces the dash because a bound carries a sign char. The
+    // correlation formatter uses toFixed, so the lower bound is an ASCII "-".
+    expect(screen.getByText('[-0.04 – 0.19]')).toBeInTheDocument();
+  });
+
+  it('omits the sign-fragile marker for a magnitude stat (sign_meaningful false) even if sign unstable', () => {
+    const stats: VisualStats = {
+      relationship: 'concentration',
+      concentration: { value_column: 'co2_emissions', gini: 0.61, n: 194 },
+      robustness: {
+        point: 0.61,
+        loo_min: 0.58,
+        loo_max: 0.64,
+        sign_stable: false,
+        sign_meaningful: false,
+        method: 'leave_one_out',
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    const spanHas = (substr: string) => (_c: string, el: Element | null) =>
+      el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
+    expect(screen.getByText(spanHas('Leave-one-out'))).toBeInTheDocument();
+    expect(screen.getByText('[0.58–0.64]')).toBeInTheDocument();
+    expect(screen.queryByText(/sign flips/i)).not.toBeInTheDocument();
+  });
+
+  it('renders NO robustness node when stats.robustness is absent (backward-compatible)', () => {
+    const stats: VisualStats = { relationship: 'correlation', pearson_r: 0.62, n: 40 };
+    const { container } = render(<StatsBadge stats={stats} />);
+    expect(screen.queryByText(/Leave-one-out/)).not.toBeInTheDocument();
+    expect(container.querySelector('[aria-label*="Leave-one-out range"]')).toBeNull();
+  });
+
+  it('renders the CI and robustness lines together cleanly on one badge', () => {
+    const stats: VisualStats = {
+      relationship: 'correlation',
+      pearson_r: 0.62,
+      n: 40,
+      ci: { point: 0.62, low: 0.41, high: 0.78, level: 0.95, method: 'percentile_bootstrap' },
+      robustness: {
+        point: 0.62,
+        loo_min: 0.55,
+        loo_max: 0.68,
+        sign_stable: true,
+        sign_meaningful: true,
+        method: 'leave_one_out',
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    const spanHas = (substr: string) => (_c: string, el: Element | null) =>
+      el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
+    expect(screen.getByText(spanHas('95% CI'))).toBeInTheDocument();
+    expect(screen.getByText('[0.41–0.78]')).toBeInTheDocument();
+    expect(screen.getByText(spanHas('Leave-one-out'))).toBeInTheDocument();
+    expect(screen.getByText('[0.55–0.68]')).toBeInTheDocument();
+  });
+
   it('renders a regression model badge with R², n, predictors and a VIF flag', () => {
     const stats: VisualStats = {
       relationship: 'regression',

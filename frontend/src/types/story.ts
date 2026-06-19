@@ -241,7 +241,45 @@ export interface VisualStats {
    * which case no interval renders. `level` is the fraction (0.95 → "95%").
    */
   ci?: ConfidenceInterval;
-  robustness?: string;
+  /**
+   * Integrity-certified leave-one-out robustness of the badge's headline
+   * statistic. OPTIONAL — omitted when not computed, in which case nothing
+   * renders. See the `Robustness` interface.
+   */
+  robustness?: Robustness;
+}
+
+/**
+ * A leave-one-out (LOO) robustness read certified by the integrity gate: the
+ * estimate is re-computed dropping each single observation/entity in turn, and
+ * the range it spans across those refits is reported. Rendered as a compact
+ * secondary line next to the badge's headline statistic. `sign_stable` is true
+ * when the estimate keeps its sign under every single leave-out;
+ * `sign_meaningful` is true only for SIGNED statistics (a magnitude stat like
+ * gini/eta²/r² reports it false, since its sign is not informative).
+ */
+export interface Robustness {
+  /** The full-sample point estimate the LOO range is measured against. */
+  point: number;
+  /** Smallest value the estimate takes across all single-point leave-outs. */
+  loo_min: number;
+  /** Largest value the estimate takes across all single-point leave-outs. */
+  loo_max: number;
+  /** True when the estimate keeps its sign under every single leave-out. */
+  sign_stable: boolean;
+  /** True only for signed stats (false for magnitude stats whose sign is uninformative). */
+  sign_meaningful: boolean;
+  /** Largest absolute shift from `point` across the leave-outs. */
+  max_abs_shift?: number;
+  /** Index of the observation/entity whose removal moves the estimate most. */
+  most_influential_index?: number;
+  /** Number of observations/entities the estimate was recomputed on. */
+  n?: number;
+  /** Number of distinct entities, when the leave-out unit is an entity. */
+  n_units?: number;
+  /** Number of leave-out refits that succeeded. */
+  n_loo_ok?: number;
+  method?: string;
 }
 
 /**

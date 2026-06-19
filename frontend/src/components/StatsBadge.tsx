@@ -8,6 +8,7 @@ import type {
   PeriodReturn,
   HistoricalPercentile,
   ConfidenceInterval,
+  Robustness,
 } from '../types/story';
 import { site } from '../content/site';
 import { formatValue, formatFixed, formatConfidenceLevel, formatRange } from '../lib/format';
@@ -26,6 +27,37 @@ const CiLine: React.FC<{ ci?: ConfidenceInterval; fmt: (n: number) => string }> 
   return (
     <span className="text-[12px] text-ink-muted" aria-label={site.statsBadges.ci.ariaLabel(level, range)}>
       {site.statsBadges.ci.prefix(level)} <span className="tabular-nums">{range}</span>
+    </span>
+  );
+};
+
+/**
+ * Integrity-certified leave-one-out robustness, rendered inline as understated,
+ * secondary copy next to the badge's headline statistic — consistent with
+ * `CiLine`. `fmt` is the badge's OWN value formatter, so the LOO range reads in
+ * the same unit/magnitude as the headline. Surfaces the compact, honest signal:
+ * the range the estimate spans across all single-point leave-outs, plus — only
+ * for a SIGNED stat whose sign reverses (`sign_meaningful && !sign_stable`) — a
+ * short factual "sign flips" marker. Renders nothing when `robustness` is absent.
+ */
+const RobustnessLine: React.FC<{ robustness?: Robustness; fmt: (n: number) => string }> = ({
+  robustness,
+  fmt,
+}) => {
+  if (
+    !robustness ||
+    typeof robustness.loo_min !== 'number' ||
+    typeof robustness.loo_max !== 'number'
+  )
+    return null;
+  const range = formatRange(robustness.loo_min, robustness.loo_max, fmt);
+  const fragile = robustness.sign_meaningful === true && robustness.sign_stable === false;
+  return (
+    <span className="text-[12px] text-ink-muted" aria-label={site.statsBadges.robustness.ariaLabel(range)}>
+      {site.statsBadges.robustness.prefix} <span className="tabular-nums">{range}</span>
+      {fragile && (
+        <span className="italic"> · {site.statsBadges.robustness.signFragile}</span>
+      )}
     </span>
   );
 };
@@ -111,6 +143,7 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
           <span className="text-[12px] text-ink-muted">pooled panel</span>
         )}
         <CiLine ci={stats.ci} fmt={(n) => fmt(n)} />
+        <RobustnessLine robustness={stats.robustness} fmt={(n) => fmt(n)} />
       </div>
       {typeof model.outcome === 'string' && model.outcome && (
         <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-muted">
@@ -165,11 +198,6 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
           entity differences are held out) — it can differ from the cross-entity pattern.
         </p>
       )}
-      {stats.robustness && (
-        <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">
-          <span className="font-semibold text-ink-light">Robustness:</span> {stats.robustness}
-        </p>
-      )}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.regression.disclaimer}
       </p>
@@ -217,6 +245,7 @@ const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }
           </span>
         )}
         <CiLine ci={stats.ci} fmt={fmtR} />
+        <RobustnessLine robustness={stats.robustness} fmt={fmtR} />
       </div>
       <p className="mt-2.5 text-[13px] leading-relaxed text-ink-light">
         <span className="font-semibold tabular-nums text-ink">{sharePct}%</span> of the{' '}
@@ -268,6 +297,7 @@ const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> 
           </span>
         )}
         <CiLine ci={stats.ci} fmt={(g) => g.toFixed(2)} />
+        <RobustnessLine robustness={stats.robustness} fmt={(g) => g.toFixed(2)} />
       </div>
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.concentration.disclaimer(conc.value_column)}
@@ -306,6 +336,7 @@ const CategoricalDecompositionBadge: React.FC<{
           n&nbsp;=&nbsp;<span className="tabular-nums">{cat.n}</span>
         </span>
         <CiLine ci={stats.ci} fmt={fmtSharePct} />
+        <RobustnessLine robustness={stats.robustness} fmt={fmtSharePct} />
       </div>
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.categorical.disclaimer(cat.outcome, cat.group)}
@@ -498,12 +529,8 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
           </span>
         )}
         <CiLine ci={stats.ci} fmt={fmt} />
+        <RobustnessLine robustness={stats.robustness} fmt={fmt} />
       </div>
-      {stats.robustness && (
-        <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">
-          <span className="font-semibold text-ink-light">Robustness:</span> {stats.robustness}
-        </p>
-      )}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.correlation.disclaimer}
       </p>

@@ -159,6 +159,17 @@ export const site = {
       ariaLabel: (level: string, range: string): string =>
         `${level} confidence interval ${range}`,
     },
+    /**
+     * The leave-one-out robustness line shown next to a badge's headline
+     * statistic. `prefix` labels the LOO range; `signFragile` is appended only
+     * for a SIGNED statistic whose sign reverses when a single point is dropped
+     * (the honest "fragile direction" marker — factual, never alarmist).
+     */
+    robustness: {
+      prefix: 'Leave-one-out',
+      signFragile: 'sign flips if one point is dropped',
+      ariaLabel: (range: string): string => `Leave-one-out range ${range}`,
+    },
     regression: {
       multivariateLabel: 'Multivariate model',
       withinLabel: 'Within-entity model',
