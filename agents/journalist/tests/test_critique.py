@@ -3,8 +3,8 @@
 
 Run from the repo root with either:
 
-    python3 -m unittest discover -s agent
-    python3 -m unittest agent.tests.test_critique
+    python3 -m unittest discover -s agents/journalist/tests
+    python3 -m unittest agents.journalist.tests.test_critique
 
 Covers the editorial failure modes the critic exists to catch:
   - overclaim-on-a-weak-r (the real r=0.17 + "vanished" case) flagged;

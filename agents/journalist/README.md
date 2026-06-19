@@ -141,7 +141,7 @@ python3 agents/journalist/news.py --json     # machine-readable for the agent
 ```
 
 Expected: current headlines from at least one feed; exit 0 (nonzero only if every
-source is blocked). The unit tests (`python3 -m unittest discover -s agent`) mock all
+source is blocked). The unit tests (`python3 -m unittest discover -s agents/journalist/tests`) mock all
 HTTP, so they run without network.
 
 ### 4. Validate the example story (no server needed)

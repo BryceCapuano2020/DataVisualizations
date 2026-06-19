@@ -3,8 +3,8 @@
 
 Run from the repo root with either:
 
-    python3 -m unittest discover -s agent
-    python3 -m unittest agent.tests.test_taste
+    python3 -m unittest discover -s agents/journalist/tests
+    python3 -m unittest agents.journalist.tests.test_taste
 
 Covers:
   - record_feedback appends a well-formed, round-trippable entry;
