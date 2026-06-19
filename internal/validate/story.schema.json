@@ -431,6 +431,44 @@
           "minItems": 1,
           "items": { "type": "string", "minLength": 1 },
           "description": "Optional. IDs of other datasets in THIS story that this dataset was computed from (e.g. an inner-join of two sourced datasets on a shared key, or a reshape). Each id must resolve to a Dataset.id in the same story and must not be this dataset's own id (enforced by API). Use this to keep cross-dataset comparisons fully traceable: ship the raw sourced inputs AND the derived dataset, with methodology_note describing exactly how the derived rows were produced."
+        },
+        "source_fingerprint": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["algorithm", "digest", "bytes"],
+          "description": "Optional. Content fingerprint of the RAW bytes served by the source at ingest, carried from the catalog sidecar (catalog/fetch.py) so a later --reverify step can re-fetch the same endpoint and re-hash to prove the bundled rows trace to those exact bytes. ONLY root fetched datasets carry it; DERIVED datasets (non-empty derived_from) omit it — they have no single upstream byte payload, and re-verify recomputes the derivation from the re-verified root datasets instead. For a multi-file fetch (e.g. ~51 per-state CSVs behind one dataset) `digest` is the order-independent combined digest of the parts and `files` is the part count; the lean per-part list is intentionally NOT carried in the bundle (it lives in the catalog sidecar).",
+          "properties": {
+            "algorithm": {
+              "type": "string",
+              "const": "sha256",
+              "description": "Hash algorithm used for the digest. Currently always sha256."
+            },
+            "digest": {
+              "type": "string",
+              "pattern": "^[0-9a-f]+$",
+              "minLength": 1,
+              "description": "Lowercase hex SHA-256 digest of the raw fetched bytes (the order-independent combined digest for a multi-file fetch)."
+            },
+            "bytes": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "Total length in bytes of the hashed payload (summed across parts for a multi-file fetch)."
+            },
+            "files": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Optional. Number of files combined for a multi-file fetch; absent for a single-payload fetch."
+            },
+            "url": {
+              "type": "string",
+              "description": "Optional. Retrieval URL of the hashed payload (absent for a multi-file fetch, whose per-part URLs live in the catalog sidecar)."
+            },
+            "retrieved_at": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Optional. RFC3339 timestamp when the source bytes were fetched and hashed."
+            }
+          }
         }
       }
     },

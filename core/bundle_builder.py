@@ -265,6 +265,11 @@ def _load_meta(ds_id):
         "license": meta.get("license") or entry.get("license"),
         "retrieved_at": meta.get("retrieved_at"),
         "value_columns": meta.get("value_columns") or entry.get("value_columns") or [],
+        # 3a content fingerprint of the raw fetched bytes, surfaced top-level on the
+        # sidecar (also inside key_coverage). Carried into bundle provenance so a later
+        # --reverify can re-fetch + re-hash. Only present when the dataset was materialised
+        # by the fetch path; hand-built / older sidecars simply omit it.
+        "source_fingerprint": _lean_fingerprint(meta.get("source_fingerprint")),
     }
     missing = [k for k in ("source_url", "publisher", "license") if not out[k]]
     if missing:
@@ -340,6 +345,26 @@ def _now_rfc3339():
 
 def _safe_field(ds_id):
     return ds_id.replace("-", "_")
+
+
+# Fields carried into a bundle's source_fingerprint. We deliberately DROP the
+# per-file `parts` list from a multi-file (combined) fingerprint — it lives in the
+# catalog sidecar and a re-verify step re-fetches each endpoint from there — keeping
+# the bundled record lean (just the combined digest + file/byte counts).
+_FINGERPRINT_BUNDLE_FIELDS = ("algorithm", "digest", "bytes", "files", "url", "retrieved_at")
+
+
+def _lean_fingerprint(fp):
+    """Project a 3a fetch-fingerprint record down to the lean fields the bundle carries
+    (schema's source_fingerprint), dropping the heavy `parts` list. Returns None for a
+    non-dict or one missing the required digest fields so a malformed sidecar simply omits
+    the fingerprint rather than shipping an invalid one."""
+    if not isinstance(fp, dict):
+        return None
+    out = {k: fp[k] for k in _FINGERPRINT_BUNDLE_FIELDS if fp.get(k) is not None}
+    if not all(k in out for k in ("algorithm", "digest", "bytes")):
+        return None
+    return out
 
 
 def _demean_transform(entity_field, fields):
@@ -583,7 +608,7 @@ class BundleBuilder:
         ]
 
         meta = _load_meta(ds_id)
-        self._datasets.append({
+        ds = {
             "id": ds_id,
             "columns": columns,
             "rows": rows,
@@ -591,7 +616,13 @@ class BundleBuilder:
             "publisher": meta["publisher"],
             "license": meta["license"],
             "retrieved_at": meta["retrieved_at"],
-        })
+        }
+        # Carry the 3a raw-bytes fingerprint into provenance when the sidecar has one, so a
+        # later --reverify can re-fetch + re-hash and prove these rows trace to those bytes.
+        # OPTIONAL: an un-fingerprinted (older / hand-fetched) sidecar simply omits it.
+        if meta.get("source_fingerprint"):
+            ds["source_fingerprint"] = meta["source_fingerprint"]
+        self._datasets.append(ds)
         self._dataset_ids.add(ds_id)
         self._dataset_years[ds_id] = year
         return ds_id
@@ -938,7 +969,8 @@ class BundleBuilder:
     # --- fresh (hand-built / fresh-fetched) datasets ---
 
     def add_fresh_dataset(self, ds_id, columns, rows, source_url, publisher, license,
-                          retrieved_at=None, derived_from=None, methodology_note=None):
+                          retrieved_at=None, derived_from=None, methodology_note=None,
+                          source_fingerprint=None):
         """Append a HAND-BUILT (fresh-fetched) dataset to the bundle, exactly like the
         catalog path does — registering its id — so the certified fresh devices
         (add_*_from_dataset) can run their `*_from_rows` cores on its shipped rows.
@@ -958,6 +990,14 @@ class BundleBuilder:
         (a fresh dataset derived from other shipped datasets) — otherwise a ValueError is
         raised; pass a `methodology_note` describing how it was derived in that case. Returns
         the dataset id.
+
+        `source_fingerprint` is OPTIONAL: a ROOT fresh-fetched dataset MAY carry a 3a-shaped
+        content fingerprint of the raw source bytes ({algorithm, digest, bytes, url?,
+        retrieved_at?, files?}) so a later --reverify can re-fetch + re-hash. It is projected
+        to the lean bundle fields (any per-file `parts` list is dropped) and attached to
+        provenance; a malformed record (missing algorithm/digest/bytes) is ignored. Omit it for
+        DERIVED fresh datasets — they have no single upstream byte payload (re-verify recomputes
+        them from the re-verified roots).
         """
         if not ds_id or not isinstance(ds_id, str):
             raise ValueError("add_fresh_dataset needs a non-empty string ds_id.")
@@ -1016,6 +1056,13 @@ class BundleBuilder:
                 ds["methodology_note"] = methodology_note
         elif methodology_note is not None:
             ds["methodology_note"] = methodology_note
+        # Attach the raw-bytes fingerprint only on a ROOT fresh dataset (a derived one has
+        # no single upstream payload — re-verify recomputes it from the re-verified roots).
+        # A malformed record is silently dropped by _lean_fingerprint.
+        if source_fingerprint is not None and derived_from is None:
+            lean = _lean_fingerprint(source_fingerprint)
+            if lean is not None:
+                ds["source_fingerprint"] = lean
         self._datasets.append(ds)
         self._dataset_ids.add(ds_id)
         return ds_id
