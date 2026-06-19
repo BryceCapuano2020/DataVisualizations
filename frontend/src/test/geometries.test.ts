@@ -15,8 +15,8 @@ import {
 import { isAllowedUrl } from '../components/vegaLoader';
 
 describe('geometry registry', () => {
-  it('registers exactly the three wired geometries', () => {
-    expect(Object.keys(GEOMETRIES).sort()).toEqual(['us-counties', 'us-states', 'world']);
+  it('registers the wired geometries', () => {
+    expect(Object.keys(GEOMETRIES).sort()).toEqual(['us-counties', 'us-states', 'world', 'world-hi']);
   });
 
   it('only us-counties opts into single-state zoom', () => {

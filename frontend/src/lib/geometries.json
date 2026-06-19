@@ -26,6 +26,15 @@
       "projection": "albersUsa",
       "defaultHeight": 360,
       "singleStateZoom": true
+    },
+    "world-hi": {
+      "url": "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-50m.json",
+      "feature": "countries",
+      "idKey": "m49",
+      "idLabel": "UN M49 numeric string (e.g. '840')",
+      "projection": "equalEarth",
+      "defaultHeight": 360,
+      "singleStateZoom": false
     }
   },
   "keyCandidates": ["m49", "fips", "iso_numeric", "iso3"],
