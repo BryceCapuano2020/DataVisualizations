@@ -122,37 +122,50 @@ export const Chart: React.FC<ChartProps> = ({ dataset, spec, annotations }) => {
     };
   }, []);
 
-  const theme = buildTheme();
-  // Pass the sourced rows so enhancers that need to enumerate categories (e.g. the
-  // multi-series line's all-values shared tooltip) can read the actual series, and
-  // the columns so unit hygiene can read each field's backend-stamped unit.
-  const enhanced = enhanceSpec(spec, dataset.rows as Record<string, unknown>[], dataset.columns);
-  // Compose literal annotation layers AFTER enhanceSpec, reusing the ORIGINAL
-  // spec's x/y field+scale so annotations land on the base chart's axes.
-  // Maps (geoshape) have no planar x/y axes, so annotations are skipped there.
-  const isMapEarly = usesGeoshape(enhanced as Record<string, unknown>);
-  const composed = isMapEarly ? enhanced : annotateSpec(enhanced, spec, annotations);
+  // Build the fully-hydrated Vega spec. This runs enhanceSpec (which reads every
+  // sourced row, potentially thousands per chart) plus annotateSpec + theme merge,
+  // so it MUST be memoized — otherwise every parent re-render re-does the whole
+  // row-reading transform. `spec` arrives with a fresh object identity each render
+  // (VisualBlock derives it via `{ title, ...rest }` spread), so we can't key the
+  // memo on `spec` reference. We key on its serialized form instead; `dataset.rows`,
+  // `dataset.columns`, and `annotations` come straight from the stable story object,
+  // so their reference identity is a sound (and cheap) memo key.
+  const specKey = useMemo(() => JSON.stringify(spec), [spec]);
+  const hydratedSpec = useMemo<VisualizationSpec>(() => {
+    const theme = buildTheme();
+    // Pass the sourced rows so enhancers that need to enumerate categories (e.g. the
+    // multi-series line's all-values shared tooltip) can read the actual series, and
+    // the columns so unit hygiene can read each field's backend-stamped unit.
+    const enhanced = enhanceSpec(spec, dataset.rows as Record<string, unknown>[], dataset.columns);
+    // Compose literal annotation layers AFTER enhanceSpec, reusing the ORIGINAL
+    // spec's x/y field+scale so annotations land on the base chart's axes.
+    // Maps (geoshape) have no planar x/y axes, so annotations are skipped there.
+    const isMap = usesGeoshape(enhanced as Record<string, unknown>);
+    const composed = isMap ? enhanced : annotateSpec(enhanced, spec, annotations);
 
-  // The sourced rows are always exposed to the spec as a named dataset called
-  // `source`, so any spec can reference them via { "data": { "name": "source" } }.
-  // For ordinary charts we ALSO wire them straight to the top-level view, and
-  // override any agent-supplied inline data, so charts only ever render rows from
-  // the sourced dataset. For MAPS (geoshape) the top-level `data` is the geometry
-  // (a topojson URL), so we leave it intact — the rows reach the map through a
-  // lookup transform against the `source` dataset instead.
-  const isMap = isMapEarly;
-  const hydratedSpec: VisualizationSpec = {
-    ...composed,
-    ...(isMap ? {} : { data: { values: dataset.rows } }),
-    datasets: { ...(composed as { datasets?: Record<string, unknown> }).datasets, source: dataset.rows },
-    config: {
-      ...theme,
-      ...(composed.config ?? {}),
-      axis: { ...theme.axis, ...(composed.config?.axis ?? {}) },
-      title: { ...theme.title, ...(composed.config?.title ?? {}) },
-      legend: { ...theme.legend, ...(composed.config?.legend ?? {}) },
-    },
-  } as VisualizationSpec;
+    // The sourced rows are always exposed to the spec as a named dataset called
+    // `source`, so any spec can reference them via { "data": { "name": "source" } }.
+    // For ordinary charts we ALSO wire them straight to the top-level view, and
+    // override any agent-supplied inline data, so charts only ever render rows from
+    // the sourced dataset. For MAPS (geoshape) the top-level `data` is the geometry
+    // (a topojson URL), so we leave it intact — the rows reach the map through a
+    // lookup transform against the `source` dataset instead.
+    return {
+      ...composed,
+      ...(isMap ? {} : { data: { values: dataset.rows } }),
+      datasets: { ...(composed as { datasets?: Record<string, unknown> }).datasets, source: dataset.rows },
+      config: {
+        ...theme,
+        ...(composed.config ?? {}),
+        axis: { ...theme.axis, ...(composed.config?.axis ?? {}) },
+        title: { ...theme.title, ...(composed.config?.title ?? {}) },
+        legend: { ...theme.legend, ...(composed.config?.legend ?? {}) },
+      },
+    } as VisualizationSpec;
+    // `specKey` (the serialized spec) stands in for `spec`'s unstable identity;
+    // rows/columns/annotations are referentially stable from the story object.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [specKey, dataset.rows, dataset.columns, annotations]);
 
   return (
     <div
