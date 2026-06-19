@@ -50,6 +50,7 @@ if _REPO_ROOT not in sys.path:
 # core/): recompute/badge-match, provenance, n-consistency, transforms. Called DIRECTLY and
 # stays genre-blind — only the editorial layer below is routed through the genre seam.
 from core import integrity
+from core import coherence
 
 # Genre-neutral registry (core/) + the journalist's self-registration (agents/journalist/).
 # Importing agents.journalist.genre registers the journalist Genre on import, so resolve()
@@ -734,6 +735,7 @@ def run_integrity_report(bundle: dict, strict: bool) -> bool:
     so a non-journalist genre supplies its own (or none); for journalist/absent agent_type this is
     byte-identical to the prior direct editorial_journalist call."""
     findings = integrity.run_integrity_checks(bundle)
+    findings += coherence.run_coherence_checks(bundle)
     genre = genre_core.resolve(bundle.get("agent_type") if isinstance(bundle, dict) else None)
     if genre.editorial_checks is not None:
         findings += genre.editorial_checks(bundle, integrity.Finding)

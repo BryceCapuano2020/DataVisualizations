@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Tests for core/coherence.py — the narrative-spine integrity gate.
+
+Hand-built plain-dict bundles (no catalog/data/builder dependency). Covers: no-spine
+no-op; dangling beat_id (fatal); orphan visual / empty beat / orphan source (warn);
+thin-synthesis fires on many unjoined sources and is silent when a join exists; and a
+clean well-formed spine bundle yielding nothing. Asserts on f.check / f.severity.
+
+Stdlib only (mirrors the scheduled-agent env — no pip).
+"""
+
+import os
+import sys
+import unittest
+
+# Make core/ and the repo root importable (so `from core import coherence`).
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_CORE_DIR = os.path.dirname(_HERE)
+_REPO_ROOT = os.path.dirname(_CORE_DIR)
+for p in (_CORE_DIR, _REPO_ROOT):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from core import coherence  # noqa: E402
+
+
+def _checks(findings):
+    return [f.check for f in findings]
+
+
+def _of(findings, check):
+    return [f for f in findings if f.check == check]
+
+
+# --- minimal bundle factories -------------------------------------------------
+
+def _source(i):
+    return {"id": f"ds{i}", "publisher": f"pub{i}", "source_url": f"https://ex/{i}"}
+
+
+def _clean_bundle():
+    """One thesis, two beats, two visuals each on a beat, each binding a real source."""
+    return {
+        "spine": {
+            "thesis": "a clear throughline",
+            "beats": [
+                {"id": "b1", "question": "q1?"},
+                {"id": "b2", "question": "q2?"},
+            ],
+        },
+        "datasets": [_source(1), _source(2)],
+        "visuals": [
+            {"id": "v1", "beat_id": "b1", "dataset_id": "ds1"},
+            {"id": "v2", "beat_id": "b2", "dataset_id": "ds2"},
+        ],
+    }
+
+
+class TestNoSpineNoOp(unittest.TestCase):
+    def test_no_spine_returns_empty(self):
+        self.assertEqual(coherence.run_coherence_checks({"visuals": [], "datasets": []}), [])
+
+    def test_falsy_spine_returns_empty(self):
+        self.assertEqual(coherence.run_coherence_checks({"spine": None}), [])
+        self.assertEqual(coherence.run_coherence_checks({"spine": {}}), [])
+
+    def test_non_dict_returns_empty(self):
+        self.assertEqual(coherence.run_coherence_checks(None), [])
+
+
+class TestCleanBundle(unittest.TestCase):
+    def test_well_formed_spine_yields_nothing(self):
+        self.assertEqual(coherence.run_coherence_checks(_clean_bundle()), [])
+
+
+class TestDanglingBeat(unittest.TestCase):
+    def test_dangling_beat_id_is_one_fatal(self):
+        b = _clean_bundle()
+        b["visuals"][0]["beat_id"] = "nope"
+        out = _of(coherence.run_coherence_checks(b), "coherence-dangling-beat")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].severity, "fatal")
+        self.assertEqual(out[0].where, "v1")
+
+
+class TestOrphanVisual(unittest.TestCase):
+    def test_visual_without_beat_id_warns(self):
+        b = _clean_bundle()
+        del b["visuals"][0]["beat_id"]
+        out = _of(coherence.run_coherence_checks(b), "coherence-orphan-visual")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].severity, "warn")
+        self.assertEqual(out[0].where, "v1")
+
+
+class TestEmptyBeat(unittest.TestCase):
+    def test_beat_no_visual_references_warns(self):
+        b = _clean_bundle()
+        # Drop v2 so beat b2 is answered by nothing.
+        b["visuals"] = [b["visuals"][0]]
+        out = _of(coherence.run_coherence_checks(b), "coherence-empty-beat")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].severity, "warn")
+        self.assertEqual(out[0].where, "b2")
+
+
+class TestOrphanSource(unittest.TestCase):
+    def test_root_source_no_visual_uses_warns(self):
+        b = _clean_bundle()
+        # ds3 is cited but bound by no visual and derived from by nothing.
+        b["datasets"].append(_source(3))
+        out = _of(coherence.run_coherence_checks(b), "coherence-orphan-source")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].severity, "warn")
+        self.assertEqual(out[0].where, "ds3")
+
+    def test_transitively_feeding_source_is_not_orphan(self):
+        b = _clean_bundle()
+        # ds3 is a root; a derived dataset joins it; a visual binds the derived one.
+        b["datasets"].append(_source(3))
+        b["datasets"].append({"id": "joined", "derived_from": ["ds1", "ds3"]})
+        b["visuals"][0]["dataset_id"] = "joined"
+        out = _of(coherence.run_coherence_checks(b), "coherence-orphan-source")
+        self.assertEqual(out, [])
+
+
+class TestThinSynthesis(unittest.TestCase):
+    def _five_source_unjoined(self):
+        return {
+            "spine": {"thesis": "t", "beats": [{"id": "b1"}]},
+            "datasets": [_source(i) for i in range(1, 6)],
+            "visuals": [{"id": f"v{i}", "beat_id": "b1", "dataset_id": f"ds{i}"}
+                        for i in range(1, 6)],
+        }
+
+    def test_fires_with_five_unjoined_sources(self):
+        out = _of(coherence.run_coherence_checks(self._five_source_unjoined()),
+                  "coherence-thin-synthesis")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].severity, "warn")
+        self.assertEqual(out[0].where, "")
+
+    def test_silent_when_a_multi_source_join_exists(self):
+        b = self._five_source_unjoined()
+        # Add a derived dataset joining two distinct roots, bound by a visual.
+        b["datasets"].append({"id": "joined", "derived_from": ["ds1", "ds2"]})
+        b["visuals"].append({"id": "vj", "beat_id": "b1", "dataset_id": "joined"})
+        out = _of(coherence.run_coherence_checks(b), "coherence-thin-synthesis")
+        self.assertEqual(out, [])
+
+    def test_silent_below_threshold(self):
+        b = self._five_source_unjoined()
+        b["datasets"] = b["datasets"][:4]
+        b["visuals"] = b["visuals"][:4]
+        out = _of(coherence.run_coherence_checks(b), "coherence-thin-synthesis")
+        self.assertEqual(out, [])
+
+
+if __name__ == "__main__":
+    unittest.main()
