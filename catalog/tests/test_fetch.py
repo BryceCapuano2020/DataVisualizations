@@ -12,6 +12,7 @@ import os
 import sys
 import tempfile
 import unittest
+import urllib.error
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from unittest.mock import patch, MagicMock
@@ -243,7 +244,10 @@ class TestCoverageThreshold(unittest.TestCase):
             raise urllib.error.URLError("simulated timeout")
 
         import urllib.error
+        # Patch time.sleep so the transient-retry back-off doesn't actually wait
+        # (every failing state is a transient URLError -> retried RETRY_MAX_ATTEMPTS).
         with patch("catalog.fetch.http_get", side_effect=fake_http_get), \
+             patch("catalog.fetch.time.sleep"), \
              patch.object(fetch, "COVERAGE_THRESHOLD_PCT", 0.90):
             with self.assertRaises(ValueError) as ctx:
                 fetch.fetch_us_state_entry(entry)
@@ -622,7 +626,9 @@ class TestFetchCountyEntry(unittest.TestCase):
             raise urllib.error.URLError("simulated timeout")
 
         import urllib.error
+        # Patch time.sleep so the transient-retry back-off doesn't actually wait.
         with patch("catalog.fetch.http_get", side_effect=fake_http_get), \
+             patch("catalog.fetch.time.sleep"), \
              patch.object(fetch, "COVERAGE_THRESHOLD_PCT", 0.90):
             with self.assertRaises(ValueError) as ctx:
                 fetch.fetch_county_entry(self._make_county_entry())
@@ -673,6 +679,120 @@ class TestFetchCountyEntry(unittest.TestCase):
             self.assertEqual(len(fips5), 5)
             self.assertTrue(fips5.startswith("06"))
             self.assertTrue(name and name.strip())
+
+
+class TestHttpGetRetry(unittest.TestCase):
+    """http_get_retry: bounded retry + exponential back-off on TRANSIENT failures
+    only (HTTP 429 / 5xx / connection-timeout URLErrors); permanent 4xx-other and
+    non-HTTP errors are re-raised immediately. time.sleep is patched so no test waits.
+    """
+
+    @staticmethod
+    def _http_error(code: int, headers=None):
+        import urllib.error
+        return urllib.error.HTTPError(
+            url="https://fred/x", code=code, msg="err", hdrs=headers, fp=None)
+
+    def test_succeeds_first_try_no_sleep(self):
+        with patch("catalog.fetch.http_get", return_value=b"ok") as g, \
+             patch("catalog.fetch.time.sleep") as slp:
+            self.assertEqual(fetch.http_get_retry("u"), b"ok")
+        self.assertEqual(g.call_count, 1)
+        slp.assert_not_called()
+
+    def test_retries_transient_5xx_then_succeeds(self):
+        attempts = {"n": 0}
+
+        def flaky(url, timeout=60, user_agent=None):
+            attempts["n"] += 1
+            if attempts["n"] < 3:
+                raise self._http_error(503)
+            return b"recovered"
+
+        with patch("catalog.fetch.http_get", side_effect=flaky), \
+             patch("catalog.fetch.time.sleep") as slp:
+            self.assertEqual(fetch.http_get_retry("u", max_attempts=3), b"recovered")
+        self.assertEqual(attempts["n"], 3)
+        self.assertEqual(slp.call_count, 2)  # one wait before each of the 2 retries
+
+    def test_retries_429_rate_limit(self):
+        with patch("catalog.fetch.http_get",
+                   side_effect=self._http_error(429)) as g, \
+             patch("catalog.fetch.time.sleep"):
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch.http_get_retry("u", max_attempts=3)
+        self.assertEqual(g.call_count, 3)  # all attempts exhausted
+
+    def test_retries_url_error_timeout(self):
+        with patch("catalog.fetch.http_get",
+                   side_effect=urllib.error.URLError("timed out")) as g, \
+             patch("catalog.fetch.time.sleep"):
+            with self.assertRaises(urllib.error.URLError):
+                fetch.http_get_retry("u", max_attempts=3)
+        self.assertEqual(g.call_count, 3)
+
+    def test_no_retry_on_404(self):
+        """A permanent 4xx-other (404) is re-raised on the first try, never retried."""
+        with patch("catalog.fetch.http_get",
+                   side_effect=self._http_error(404)) as g, \
+             patch("catalog.fetch.time.sleep") as slp:
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch.http_get_retry("u", max_attempts=3)
+        self.assertEqual(g.call_count, 1)
+        slp.assert_not_called()
+
+    def test_no_retry_on_403(self):
+        with patch("catalog.fetch.http_get",
+                   side_effect=self._http_error(403)) as g, \
+             patch("catalog.fetch.time.sleep"):
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch.http_get_retry("u", max_attempts=3)
+        self.assertEqual(g.call_count, 1)
+
+    def test_no_retry_on_value_error(self):
+        """A non-HTTP error (e.g. the size-cap / parse ValueError) is permanent."""
+        with patch("catalog.fetch.http_get",
+                   side_effect=ValueError("size cap")) as g, \
+             patch("catalog.fetch.time.sleep"):
+            with self.assertRaises(ValueError):
+                fetch.http_get_retry("u", max_attempts=3)
+        self.assertEqual(g.call_count, 1)
+
+    def test_backoff_is_exponential_and_capped(self):
+        waits = []
+        with patch("catalog.fetch.http_get",
+                   side_effect=self._http_error(500)), \
+             patch("catalog.fetch.time.sleep", side_effect=lambda s: waits.append(s)), \
+             patch.object(fetch, "RETRY_BACKOFF_BASE_SEC", 1.0), \
+             patch.object(fetch, "RETRY_BACKOFF_MAX_SEC", 8.0):
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch.http_get_retry("u", max_attempts=5)
+        # base*2^0, base*2^1, base*2^2, base*2^3 -> 1,2,4,8 (capped at 8)
+        self.assertEqual(waits, [1.0, 2.0, 4.0, 8.0])
+
+    def test_retry_after_header_overrides_backoff(self):
+        hdrs = {"Retry-After": "5"}
+        with patch("catalog.fetch.http_get",
+                   side_effect=self._http_error(429, headers=hdrs)), \
+             patch("catalog.fetch.time.sleep", side_effect=lambda s: waits.append(s)), \
+             patch.object(fetch, "RETRY_BACKOFF_BASE_SEC", 1.0), \
+             patch.object(fetch, "RETRY_BACKOFF_MAX_SEC", 8.0):
+            waits = []
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch.http_get_retry("u", max_attempts=3)
+        # Retry-After=5 wins over computed back-off (1, then 2).
+        self.assertEqual(waits, [5.0, 5.0])
+
+    def test_retry_after_capped_at_max(self):
+        hdrs = {"Retry-After": "999"}
+        with patch("catalog.fetch.http_get",
+                   side_effect=self._http_error(503, headers=hdrs)), \
+             patch("catalog.fetch.time.sleep", side_effect=lambda s: waits.append(s)), \
+             patch.object(fetch, "RETRY_BACKOFF_MAX_SEC", 8.0):
+            waits = []
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch.http_get_retry("u", max_attempts=2)
+        self.assertEqual(waits, [8.0])  # 999 clamped to the cap
 
 
 if __name__ == "__main__":

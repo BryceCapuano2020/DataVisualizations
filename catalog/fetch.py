@@ -41,6 +41,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import urllib.request
 import urllib.error
 from datetime import datetime, timezone
@@ -66,6 +67,19 @@ COVERAGE_THRESHOLD_PCT: float = 0.90
 # Refuse (abort) HTTP responses larger than this many megabytes.
 MAX_RESPONSE_MB: float = 50.0
 _MAX_RESPONSE_BYTES: int = int(MAX_RESPONSE_MB * 1024 * 1024)
+
+# Per-series retry/back-off for the multi-request FRED loops (us_state ~51 reqs,
+# us_county per-roster). A transient 429/5xx or connection/timeout would otherwise
+# silently drop that series — and a partial dataset can still slip under the 90%
+# coverage gate. We retry TRANSIENT failures only (HTTP 429, HTTP 5xx, and
+# urllib URLError connection/timeout errors); permanent 4xx-other (e.g. 404) are
+# NOT retried. Attempts is total tries (1 initial + N-1 retries). Back-off is
+# exponential from RETRY_BACKOFF_BASE_SEC, doubling each attempt, capped at
+# RETRY_BACKOFF_MAX_SEC; a server-sent Retry-After header (when parseable) wins
+# over the computed back-off for that wait.
+RETRY_MAX_ATTEMPTS: int = 3
+RETRY_BACKOFF_BASE_SEC: float = 1.0
+RETRY_BACKOFF_MAX_SEC: float = 8.0
 
 # Stooq daily price-CSV endpoint. The ticker is lower-cased and appended; `i=d`
 # requests daily granularity. A ticker_date manifest entry may carry an explicit
@@ -225,6 +239,83 @@ def http_get(url: str, timeout: int = 60, user_agent: str = None) -> bytes:
                 )
             chunks.append(chunk)
         return b"".join(chunks)
+
+
+def _is_transient_http_error(err: Exception) -> bool:
+    """True if err is a TRANSIENT HTTP/network failure worth retrying.
+
+    Transient = HTTP 429 (rate limit) or any HTTP 5xx (server-side), and any
+    urllib.error.URLError that is NOT itself an HTTPError (connection refused,
+    DNS, timeouts). Permanent 4xx-other (404, 403, 400, ...) are NOT transient
+    and must not be retried — they won't fix themselves on a retry.
+    """
+    if isinstance(err, urllib.error.HTTPError):
+        code = getattr(err, "code", None)
+        return code == 429 or (code is not None and 500 <= code < 600)
+    # URLError (but not the HTTPError subclass, handled above) covers connection
+    # refused / DNS / timeout — transient. TimeoutError can also surface bare.
+    if isinstance(err, urllib.error.URLError):
+        return True
+    if isinstance(err, TimeoutError):
+        return True
+    return False
+
+
+def _retry_after_seconds(err: Exception) -> float | None:
+    """Parse a server-sent Retry-After header (delta-seconds form only) off an
+    HTTPError, returning a non-negative float of seconds, or None if absent/
+    unparseable. The HTTP-date form is intentionally not honored (rare here and
+    we already cap the wait) — we fall back to the computed back-off then."""
+    if not isinstance(err, urllib.error.HTTPError):
+        return None
+    hdrs = getattr(err, "headers", None)
+    if hdrs is None:
+        return None
+    raw = hdrs.get("Retry-After")
+    if not raw:
+        return None
+    try:
+        secs = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    return secs if secs >= 0 else None
+
+
+def http_get_retry(url: str, timeout: int = 60, user_agent: str = None,
+                   max_attempts: int = RETRY_MAX_ATTEMPTS) -> bytes:
+    """http_get with bounded retry + exponential back-off on TRANSIENT failures.
+
+    Wraps http_get (kept patchable so existing tests that patch
+    catalog.fetch.http_get keep driving this path). Retries ONLY transient
+    HTTP/network errors — HTTP 429, HTTP 5xx, and urllib connection/timeout
+    URLErrors — up to max_attempts total tries. Back-off doubles from
+    RETRY_BACKOFF_BASE_SEC, capped at RETRY_BACKOFF_MAX_SEC; a parseable
+    Retry-After header overrides the computed wait. Permanent errors (4xx-other
+    like 404, the size-cap ValueError, parse ValueErrors) are re-raised
+    immediately with no retry. The final transient failure is re-raised after
+    the last attempt so the caller's success-rate/coverage accounting is
+    unchanged on a genuinely-down series.
+    """
+    attempt = 0
+    while True:
+        attempt += 1
+        try:
+            # Only forward user_agent when overridden so callers/tests that patch
+            # http_get with the (url, timeout=...) signature keep working.
+            if user_agent is None:
+                return http_get(url, timeout=timeout)
+            return http_get(url, timeout=timeout, user_agent=user_agent)
+        except Exception as err:
+            if attempt >= max_attempts or not _is_transient_http_error(err):
+                raise
+            backoff = min(
+                RETRY_BACKOFF_BASE_SEC * (2 ** (attempt - 1)),
+                RETRY_BACKOFF_MAX_SEC,
+            )
+            retry_after = _retry_after_seconds(err)
+            wait = retry_after if retry_after is not None else backoff
+            wait = min(wait, RETRY_BACKOFF_MAX_SEC)
+            time.sleep(wait)
 
 
 def _is_fresh(eid: str, max_age_hours: float = MAX_AGE_HOURS) -> bool:
@@ -444,7 +535,7 @@ def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
     for usps, (fips, name) in sorted(USPS_TO_FIPS.items()):
         url = url_template.replace("{STATE}", usps)
         try:
-            raw = http_get(url, timeout=40)
+            raw = http_get_retry(url, timeout=40)
             obs = _parse_fred_csv(raw)
             annual = _annual_reduce(obs, reduce_mean)
             for year, value in sorted(annual.items()):
@@ -519,7 +610,7 @@ def fetch_county_entry(entry: dict) -> tuple[list, list, dict]:
         fips5 = fips5.zfill(COUNTY_FIPS_WIDTH)
         url = url_template.replace("{FIPS}", fips5)
         try:
-            raw = http_get(url, timeout=40)
+            raw = http_get_retry(url, timeout=40)
             obs = _parse_fred_csv(raw)
             annual = _annual_reduce(obs, reduce_mean)
             for year, value in sorted(annual.items()):
