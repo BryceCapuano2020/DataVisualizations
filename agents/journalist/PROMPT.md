@@ -959,13 +959,15 @@ Rules for the arc:
 are also exposed as a named dataset `source` (`{ "data": { "name": "source" } }`) — you only
 need that for maps.
 
-**Geographic maps (choropleth).** The geometry is a base layer fetched by URL; your sourced
-values are looked up onto it. Include a **join-key column that matches the geometry's feature
-`id` EXACTLY — same value AND same JSON type (strings)**:
-- **US states/counties** (`us-atlas`): id = zero-padded **string** FIPS (`"01"`–`"56"`;
-  counties `"06037"`).
-- **World** (`world-atlas`): id = UN **M49 numeric code as a string** (`"840"` USA) —
-  **NOT** ISO alpha-3. Catalog country entries already emit an `m49` column for this; use it.
+**Geographic maps (choropleth).** `frontend/src/lib/geometries.json` is the **single source of
+truth** for which geometries exist and their join-key semantics (url, feature, idKey/idLabel,
+projection) — the renderer and `mapcheck.py` both read it. Consult it for the canonical values;
+to add a geometry, add it there (don't hardcode a new one). Currently registered: **world**
+(M49 numeric string id, **NOT** ISO alpha-3 — catalog country entries already emit an `m49`
+column; use it), **us-states** (2-char FIPS string), **us-counties** (5-digit FIPS string).
+The geometry is a base layer fetched by URL; your sourced values are looked up onto it. Include
+a **join-key column that matches the geometry's feature `id` EXACTLY — same value AND same JSON
+type (strings)**:
 - **Build the key against ground truth and verify coverage**: read the geometry's feature
   `id`/`properties.name`, join your rows to it, and **log how many matched** in the
   `methodology_note`. Validation cannot catch a blank map — coverage is yours to verify. The
@@ -975,9 +977,10 @@ values are looked up onto it. Include a **join-key column that matches the geome
   ```
   python3 catalog/mapcheck.py <dataset_id> --geo world|us-states|us-counties [--year YYYY]
   ```
-  It checks your region keys against the real map geometry (M49 for world, FIPS for US) and
-  reports coverage. A low/zero match (e.g. you keyed `iso3` for a world map instead of `m49`)
-  means fix the join key before building the beat — don't ship a map it can't cover.
+  The `--geo` names ARE the registry geometry ids. It checks your region keys against the
+  real map geometry (M49 for world, FIPS for US) and reports coverage. A low/zero match (e.g.
+  you keyed `iso3` for a world map instead of `m49`) means fix the join key before building the
+  beat — don't ship a map it can't cover.
 - In the visual, set top-level `data` to the geometry and `lookup` your values:
   ```json
   {
@@ -991,10 +994,9 @@ values are looked up onto it. Include a **join-key column that matches the geome
                   "tooltip": [ { "field": "state" }, { "field": "value" } ] }
   }
   ```
-  Geometry sources: US `https://cdn.jsdelivr.net/npm/us-atlas@3/` (`states-10m.json` feature
-  `states`, `counties-10m.json` feature `counties`); world
-  `https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json` feature `countries`. Match
-  the projection (`albersUsa` for US, `equalEarth`/`mercator` for world).
+  Pull the geometry `url`, `feature`, and `projection` for your `--geo` from
+  `frontend/src/lib/geometries.json` (the example above is illustrative, not the source) — match
+  the registered projection (`albersUsa` for US, `equalEarth` for world).
 
 **Cross-dataset comparison (the highest-value pattern).**
 1. Fetch/materialise and emit **both raw datasets**, each with full provenance.
