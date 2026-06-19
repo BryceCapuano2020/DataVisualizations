@@ -12,6 +12,10 @@ Options:
     --dry-run    Validate only; skip the POST. Exits nonzero on validation failure.
     --strict     Promote integrity WARNINGS to fatal (they will block submission). Does NOT
                  promote the red-team critic — it stays advisory in submit regardless.
+    --beat       Fragment self-certify (implies validate-only): run ONLY numeric integrity +
+                 structural coherence on a single-beat (partial) bundle, skipping every story-
+                 level check (schema envelope, genre editorial, arc-length, red-team critique).
+                 For a fanned-out researcher to certify one beat's numbers before handoff.
 
 Environment variables:
     API_BASE     Base URL of the API server  (default: http://localhost:8080)
@@ -765,6 +769,63 @@ def run_integrity_report(bundle: dict, strict: bool) -> bool:
     return len(fatal) == 0
 
 
+def verify_beat(bundle: dict, strict: bool = False) -> tuple[bool, list]:
+    """Self-certify a SINGLE BEAT's evidence as a FRAGMENT, not a full story.
+
+    A fanned-out researcher subagent runs this on its one-beat (partial) bundle BEFORE
+    handing it to the orchestrator, so the numbers are certified at the source. The mode
+    runs ONLY the two layers that make sense for a fragment:
+
+      * numeric INTEGRITY (integrity.run_integrity_checks) — badge recompute/match,
+        per-visual provenance, n-consistency: the "a number you did not compute is prose"
+        gate, identical to full submit.
+      * structural COHERENCE (coherence.run_coherence_checks) — a strict no-op unless the
+        fragment carries a one-beat `spine`, in which case a dangling visual.beat_id is fatal.
+
+    It deliberately SKIPS every story-level requirement that only makes sense for a complete
+    story: the genre editorial checks, the 3-5 beat arc-length advisories, the red-team
+    critique, and any hard need for finding/expectation/articles/full-arc schema. A fragment
+    legitimately has one visual and no articles.
+
+    Returns (ok, findings): ok is True iff no FATAL finding under `strict` (integrity fatals;
+    coherence dangling-beat). Warnings never fail unless --strict, reusing the same
+    Finding.is_fatal(strict) strict-promotion semantics as run_integrity_report."""
+    findings = integrity.run_integrity_checks(bundle)
+    findings += coherence.run_coherence_checks(bundle)
+    fatal = [f for f in findings if f.is_fatal(strict)]
+    return len(fatal) == 0, findings
+
+
+def run_beat_report(bundle: dict, strict: bool) -> bool:
+    """Validate-only fragment self-check: run verify_beat and print its findings in the
+    EXISTING integrity-report style (reuse the formatter — do not duplicate it). Returns
+    True if the fragment passes (no fatal findings)."""
+    ok, findings = verify_beat(bundle, strict)
+    fatal = [f for f in findings if f.is_fatal(strict)]
+    warn  = [f for f in findings if not f.is_fatal(strict)]
+
+    print("\nBEAT SELF-CERTIFY (fragment: integrity + coherence; story-level checks skipped)")
+    print(f"  pearson math: {integrity.pearson_source()}")
+    print(f"  model recompute: {integrity.model_core_source()}")
+    if not findings:
+        print("  Clean — no fragment-integrity findings.")
+        return True
+
+    if fatal:
+        print(f"\n  BEAT FAILED — {len(fatal)} fatal finding(s):\n")
+        for f in fatal:
+            loc = f" @ {f.where}" if f.where else ""
+            print(f"    x [{f.check}]{loc}: {f.message}")
+    if warn:
+        label = "warning(s)" + (" (use --strict to promote to fatal)" if not strict else "")
+        print(f"\n  {len(warn)} {label}:\n")
+        for f in warn:
+            loc = f" @ {f.where}" if f.where else ""
+            print(f"    ~ [{f.check}]{loc}: {f.message}")
+
+    return ok
+
+
 def run_critique_report(bundle: dict) -> None:
     """Run the red-team "hostile editor" critic and print its findings — NON-FATAL.
 
@@ -899,7 +960,8 @@ def main():
     args = sys.argv[1:]
     dry_run = "--dry-run" in args
     strict = "--strict" in args
-    args = [a for a in args if a not in ("--dry-run", "--strict")]
+    beat = "--beat" in args
+    args = [a for a in args if a not in ("--dry-run", "--strict", "--beat")]
 
     if not args:
         print(__doc__)
@@ -916,6 +978,19 @@ def main():
     except json.JSONDecodeError as e:
         print(f"ERROR: invalid JSON in {bundle_path}: {e}", file=sys.stderr)
         sys.exit(1)
+
+    # --beat: fragment self-certification. Implies validate-only (never POST), and runs ONLY
+    # the integrity + coherence layers that make sense for a single-beat FRAGMENT — no schema/
+    # structural story envelope, no genre editorial, no arc-length, no red-team critique. Lets
+    # a fanned-out researcher subagent certify its beat's numbers before handing off.
+    if beat:
+        print(f"Verifying beat fragment: {bundle_path}\n")
+        ok = run_beat_report(bundle, strict)
+        if not ok:
+            print("\nBEAT GATE BLOCKED — fix the fatal finding(s) above before handoff.")
+            sys.exit(1)
+        print("\n[beat] Fragment self-certified. Done.")
+        sys.exit(0)
 
     # Load schema
     try:
