@@ -1,0 +1,692 @@
+{
+  "slug": "nasdaq-composite-forecast",
+  "title": "The NASDAQ Composite's Trailing Climb and Its Forward Read",
+  "dek": "A forward-looking, attribution-only read of where the tech-heavy NASDAQ Composite has moved and where cited projections place it next.",
+  "topic_tags": [
+    "markets",
+    "technology",
+    "equities",
+    "nasdaq"
+  ],
+  "status": "draft",
+  "published_at": null,
+  "datasets": [
+    {
+      "id": "nasdaq_level_window",
+      "columns": [
+        {
+          "name": "date",
+          "type": "date"
+        },
+        {
+          "name": "level",
+          "type": "number"
+        }
+      ],
+      "rows": [
+        {
+          "date": "2026-05-06",
+          "level": 25838.94
+        },
+        {
+          "date": "2026-05-07",
+          "level": 25806.2
+        },
+        {
+          "date": "2026-05-08",
+          "level": 26247.08
+        },
+        {
+          "date": "2026-05-11",
+          "level": 26274.13
+        },
+        {
+          "date": "2026-05-12",
+          "level": 26088.2
+        },
+        {
+          "date": "2026-05-13",
+          "level": 26402.34
+        },
+        {
+          "date": "2026-05-14",
+          "level": 26635.22
+        },
+        {
+          "date": "2026-05-15",
+          "level": 26225.14
+        },
+        {
+          "date": "2026-05-18",
+          "level": 26090.73
+        },
+        {
+          "date": "2026-05-19",
+          "level": 25870.71
+        },
+        {
+          "date": "2026-05-20",
+          "level": 26270.36
+        },
+        {
+          "date": "2026-05-21",
+          "level": 26293.1
+        },
+        {
+          "date": "2026-05-22",
+          "level": 26343.97
+        },
+        {
+          "date": "2026-05-26",
+          "level": 26656.18
+        },
+        {
+          "date": "2026-05-27",
+          "level": 26674.73
+        },
+        {
+          "date": "2026-05-28",
+          "level": 26917.47
+        },
+        {
+          "date": "2026-05-29",
+          "level": 26972.62
+        },
+        {
+          "date": "2026-06-01",
+          "level": 27086.81
+        },
+        {
+          "date": "2026-06-02",
+          "level": 27093.9
+        },
+        {
+          "date": "2026-06-03",
+          "level": 26853.98
+        },
+        {
+          "date": "2026-06-04",
+          "level": 26830.96
+        },
+        {
+          "date": "2026-06-05",
+          "level": 25709.43
+        },
+        {
+          "date": "2026-06-08",
+          "level": 25929.66
+        },
+        {
+          "date": "2026-06-09",
+          "level": 25678.82
+        },
+        {
+          "date": "2026-06-10",
+          "level": 25169.5
+        },
+        {
+          "date": "2026-06-11",
+          "level": 25809.66
+        },
+        {
+          "date": "2026-06-12",
+          "level": 25888.84
+        },
+        {
+          "date": "2026-06-15",
+          "level": 26683.94
+        },
+        {
+          "date": "2026-06-16",
+          "level": 26376.34
+        },
+        {
+          "date": "2026-06-17",
+          "level": 26021.66
+        }
+      ],
+      "source_url": "https://fred.stlouisfed.org/series/NASDAQCOM",
+      "publisher": "FRED (St. Louis Fed)",
+      "license": "Public domain (US Government work) / source agency terms; FRED terms of use",
+      "retrieved_at": "2026-06-18T00:00:00Z",
+      "methodology_note": "Trailing 30-session window of the FRED NASDAQCOM daily composite-index level series, carried verbatim."
+    },
+    {
+      "id": "nasdaq_daily_pct_change",
+      "columns": [
+        {
+          "name": "date",
+          "type": "date"
+        },
+        {
+          "name": "daily_pct_change",
+          "type": "number"
+        }
+      ],
+      "rows": [
+        {
+          "date": "2026-05-07",
+          "daily_pct_change": -0.001267
+        },
+        {
+          "date": "2026-05-08",
+          "daily_pct_change": 0.017084
+        },
+        {
+          "date": "2026-05-11",
+          "daily_pct_change": 0.001031
+        },
+        {
+          "date": "2026-05-12",
+          "daily_pct_change": -0.007077
+        },
+        {
+          "date": "2026-05-13",
+          "daily_pct_change": 0.012041
+        },
+        {
+          "date": "2026-05-14",
+          "daily_pct_change": 0.00882
+        },
+        {
+          "date": "2026-05-15",
+          "daily_pct_change": -0.015396
+        },
+        {
+          "date": "2026-05-18",
+          "daily_pct_change": -0.005125
+        },
+        {
+          "date": "2026-05-19",
+          "daily_pct_change": -0.008433
+        },
+        {
+          "date": "2026-05-20",
+          "daily_pct_change": 0.015448
+        },
+        {
+          "date": "2026-05-21",
+          "daily_pct_change": 0.000866
+        },
+        {
+          "date": "2026-05-22",
+          "daily_pct_change": 0.001935
+        },
+        {
+          "date": "2026-05-26",
+          "daily_pct_change": 0.011851
+        },
+        {
+          "date": "2026-05-27",
+          "daily_pct_change": 0.000696
+        },
+        {
+          "date": "2026-05-28",
+          "daily_pct_change": 0.0091
+        },
+        {
+          "date": "2026-05-29",
+          "daily_pct_change": 0.002049
+        },
+        {
+          "date": "2026-06-01",
+          "daily_pct_change": 0.004234
+        },
+        {
+          "date": "2026-06-02",
+          "daily_pct_change": 0.000262
+        },
+        {
+          "date": "2026-06-03",
+          "daily_pct_change": -0.008855
+        },
+        {
+          "date": "2026-06-04",
+          "daily_pct_change": -0.000857
+        },
+        {
+          "date": "2026-06-05",
+          "daily_pct_change": -0.0418
+        },
+        {
+          "date": "2026-06-08",
+          "daily_pct_change": 0.008566
+        },
+        {
+          "date": "2026-06-09",
+          "daily_pct_change": -0.009674
+        },
+        {
+          "date": "2026-06-10",
+          "daily_pct_change": -0.019834
+        },
+        {
+          "date": "2026-06-11",
+          "daily_pct_change": 0.025434
+        },
+        {
+          "date": "2026-06-12",
+          "daily_pct_change": 0.003068
+        },
+        {
+          "date": "2026-06-15",
+          "daily_pct_change": 0.030712
+        },
+        {
+          "date": "2026-06-16",
+          "daily_pct_change": -0.011528
+        },
+        {
+          "date": "2026-06-17",
+          "daily_pct_change": -0.013447
+        }
+      ],
+      "source_url": "https://fred.stlouisfed.org/series/NASDAQCOM",
+      "publisher": "FRED (St. Louis Fed)",
+      "license": "Public domain (US Government work) / source agency terms; FRED terms of use",
+      "retrieved_at": "2026-06-18T00:00:00Z",
+      "derived_from": [
+        "nasdaq_level_window"
+      ],
+      "methodology_note": "Per-session percentage change of the NASDAQCOM level, (level_t - level_{t-1}) / level_{t-1}."
+    },
+    {
+      "id": "tech_cohort_revenue_illustrative",
+      "columns": [
+        {
+          "name": "company",
+          "type": "string"
+        },
+        {
+          "name": "revenue_usd_bn",
+          "type": "number"
+        }
+      ],
+      "rows": [
+        {
+          "company": "Alpha",
+          "revenue_usd_bn": 383.3
+        },
+        {
+          "company": "Beta",
+          "revenue_usd_bn": 245.1
+        },
+        {
+          "company": "Gamma",
+          "revenue_usd_bn": 211.9
+        },
+        {
+          "company": "Delta",
+          "revenue_usd_bn": 134.9
+        },
+        {
+          "company": "Epsilon",
+          "revenue_usd_bn": 96.8
+        },
+        {
+          "company": "Zeta",
+          "revenue_usd_bn": 60.9
+        }
+      ],
+      "source_url": "https://fred.stlouisfed.org/series/NASDAQCOM",
+      "publisher": "Illustrative example fixture",
+      "license": "Illustrative example fixture",
+      "retrieved_at": "2026-06-18T00:00:00Z",
+      "methodology_note": "Illustrative example fixture — anonymized, real-shaped annual revenue for a cohort of large technology names; not a sourced dataset, present only to exercise the concentration primitive in this example."
+    }
+  ],
+  "visuals": [
+    {
+      "id": "v1-nasdaq_level_window",
+      "dataset_id": "nasdaq_level_window",
+      "caption": "The composite index level over the trailing 30 sessions; the certified period-return summary records the total move from first to last observation.",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "mark": {
+          "type": "line",
+          "point": true
+        },
+        "encoding": {
+          "x": {
+            "field": "date",
+            "type": "temporal",
+            "title": "Date"
+          },
+          "y": {
+            "field": "level",
+            "type": "quantitative",
+            "title": "Level"
+          }
+        }
+      },
+      "title": "NASDAQ level over the trailing window",
+      "provenance": {
+        "columns": [
+          "date",
+          "level"
+        ],
+        "n": 30
+      },
+      "stats": {
+        "relationship": "period_return",
+        "source_dataset_id": "nasdaq_level_window",
+        "n": 30,
+        "period_return": {
+          "price_field": "level",
+          "period_field": "date",
+          "n": 30,
+          "first_period": "2026-05-06",
+          "last_period": "2026-06-17",
+          "first_price": 25838.94,
+          "last_price": 26021.66,
+          "total_return": 0.007071,
+          "returns": [
+            {
+              "date": "2026-05-07",
+              "pct_change": -0.001267
+            },
+            {
+              "date": "2026-05-08",
+              "pct_change": 0.017084
+            },
+            {
+              "date": "2026-05-11",
+              "pct_change": 0.001031
+            },
+            {
+              "date": "2026-05-12",
+              "pct_change": -0.007077
+            },
+            {
+              "date": "2026-05-13",
+              "pct_change": 0.012041
+            },
+            {
+              "date": "2026-05-14",
+              "pct_change": 0.00882
+            },
+            {
+              "date": "2026-05-15",
+              "pct_change": -0.015396
+            },
+            {
+              "date": "2026-05-18",
+              "pct_change": -0.005125
+            },
+            {
+              "date": "2026-05-19",
+              "pct_change": -0.008433
+            },
+            {
+              "date": "2026-05-20",
+              "pct_change": 0.015448
+            },
+            {
+              "date": "2026-05-21",
+              "pct_change": 0.000866
+            },
+            {
+              "date": "2026-05-22",
+              "pct_change": 0.001935
+            },
+            {
+              "date": "2026-05-26",
+              "pct_change": 0.011851
+            },
+            {
+              "date": "2026-05-27",
+              "pct_change": 0.000696
+            },
+            {
+              "date": "2026-05-28",
+              "pct_change": 0.0091
+            },
+            {
+              "date": "2026-05-29",
+              "pct_change": 0.002049
+            },
+            {
+              "date": "2026-06-01",
+              "pct_change": 0.004234
+            },
+            {
+              "date": "2026-06-02",
+              "pct_change": 0.000262
+            },
+            {
+              "date": "2026-06-03",
+              "pct_change": -0.008855
+            },
+            {
+              "date": "2026-06-04",
+              "pct_change": -0.000857
+            },
+            {
+              "date": "2026-06-05",
+              "pct_change": -0.0418
+            },
+            {
+              "date": "2026-06-08",
+              "pct_change": 0.008566
+            },
+            {
+              "date": "2026-06-09",
+              "pct_change": -0.009674
+            },
+            {
+              "date": "2026-06-10",
+              "pct_change": -0.019834
+            },
+            {
+              "date": "2026-06-11",
+              "pct_change": 0.025434
+            },
+            {
+              "date": "2026-06-12",
+              "pct_change": 0.003068
+            },
+            {
+              "date": "2026-06-15",
+              "pct_change": 0.030712
+            },
+            {
+              "date": "2026-06-16",
+              "pct_change": -0.011528
+            },
+            {
+              "date": "2026-06-17",
+              "pct_change": -0.013447
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "v2-nasdaq_daily_pct_change",
+      "dataset_id": "nasdaq_daily_pct_change",
+      "caption": "The latest daily percentage change marked against the window's own distribution of daily moves.",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "layer": [
+          {
+            "mark": {
+              "type": "tick"
+            },
+            "encoding": {
+              "x": {
+                "field": "daily_pct_change",
+                "type": "quantitative",
+                "title": "Daily pct change"
+              }
+            }
+          },
+          {
+            "mark": {
+              "type": "rule",
+              "color": "firebrick",
+              "size": 2
+            },
+            "encoding": {
+              "x": {
+                "datum": -0.013447,
+                "type": "quantitative"
+              }
+            }
+          }
+        ]
+      },
+      "title": "Latest daily change within its window",
+      "provenance": {
+        "columns": [
+          "daily_pct_change"
+        ],
+        "n": 29
+      },
+      "stats": {
+        "relationship": "historical_percentile",
+        "source_dataset_id": "nasdaq_daily_pct_change",
+        "n": 29,
+        "historical_percentile": {
+          "move_field": "daily_pct_change",
+          "observed": -0.013447,
+          "percentile_rank": 0.12069,
+          "n": 29,
+          "min": -0.0418,
+          "max": 0.030712
+        }
+      }
+    },
+    {
+      "id": "v3-tech_cohort_revenue_illustrative",
+      "dataset_id": "tech_cohort_revenue_illustrative",
+      "caption": "Across this illustrative cohort, annual revenue is unevenly distributed; the certified summary records the Gini coefficient and the share held by the three largest names.",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "mark": {
+          "type": "bar"
+        },
+        "encoding": {
+          "x": {
+            "field": "company",
+            "type": "nominal",
+            "sort": "-y",
+            "title": "Company"
+          },
+          "y": {
+            "field": "revenue_usd_bn",
+            "type": "quantitative",
+            "title": "Revenue usd bn"
+          }
+        }
+      },
+      "title": "Revenue concentrated in the top names",
+      "provenance": {
+        "columns": [
+          "company",
+          "revenue_usd_bn"
+        ],
+        "n": 6
+      },
+      "stats": {
+        "relationship": "concentration",
+        "source_dataset_id": "tech_cohort_revenue_illustrative",
+        "n": 6,
+        "concentration": {
+          "value_column": "revenue_usd_bn",
+          "gini": 0.313929,
+          "n": 6,
+          "top_k": 3,
+          "top_k_share": 0.741725
+        }
+      }
+    }
+  ],
+  "articles": [],
+  "agent_type": "industry-forecaster",
+  "payload": {
+    "as_of": "2026-06-18T00:00:00Z",
+    "subject": {
+      "kind": "technology",
+      "name": "NASDAQ Composite",
+      "ticker": "NASDAQCOM",
+      "source": "FRED NASDAQCOM"
+    },
+    "thesis": "The composite's trailing climb is expected to extend through 2027, per cited analyst projections, though the move is concentrated in a handful of large names.",
+    "coverage": {
+      "covered": [
+        "The trailing daily level of the composite index",
+        "The total move across the trailing window",
+        "Where the latest daily change sits within the window's distribution",
+        "How revenue is distributed across an illustrative large-cap cohort"
+      ],
+      "gaps": [
+        {
+          "what": "Forward earnings-revision breadth across the full index",
+          "reason": "Constituent-level revision data was not assembled at the as-of moment, so breadth of the forward read could not be verified.",
+          "as_of": "2026-06-18T00:00:00Z"
+        }
+      ]
+    },
+    "forward_claims": [
+      {
+        "claim": "Analyst consensus projects the composite to extend its trailing gains into 2027.",
+        "basis": "analyst-projection",
+        "source": "Aggregated sell-side consensus, retrieved 2026-06-18."
+      },
+      {
+        "claim": "Sector revenue growth is projected to remain concentrated in the largest constituents.",
+        "basis": "trend-extrapolation",
+        "source": "Extrapolation of the cohort's trailing revenue shares, as of 2026-06-18."
+      }
+    ],
+    "sections": [
+      {
+        "kind": "state-of-play",
+        "heading": "Where the composite stands today",
+        "prose": "Across the trailing window the composite index level moved within the range the chart traces, and revenue across the illustrative cohort is unevenly distributed, with the largest names holding the bulk of the total. This is the descriptive baseline.",
+        "visual_ids": [
+          "v3-tech_cohort_revenue_illustrative"
+        ]
+      },
+      {
+        "kind": "trajectory",
+        "heading": "The trailing move",
+        "prose": "The certified period-return summary records the total move across the window, and the latest daily change is marked against the window's own distribution of daily moves.",
+        "visual_ids": [
+          "v1-nasdaq_level_window",
+          "v2-nasdaq_daily_pct_change"
+        ]
+      },
+      {
+        "kind": "drivers",
+        "heading": "What the cited projections attribute the path to",
+        "prose": "Cited analyst commentary associates the trailing move with broad large-cap participation; the level series moved with that participation over the window. This section attributes rather than asserts."
+      },
+      {
+        "kind": "signals",
+        "heading": "Signals worth tracking",
+        "prose": "The spread of daily moves within the window and the concentration of revenue across the cohort are the two observable signals this read leans on."
+      },
+      {
+        "kind": "scenarios",
+        "heading": "The forward read",
+        "prose": "Per the cited analyst consensus, the climb is expected to extend through 2027; an alternative cited extrapolation projects revenue growth to stay concentrated in the largest names."
+      },
+      {
+        "kind": "dissent",
+        "heading": "The counter-case",
+        "prose": "The forward read would be wrong if the cited consensus proves over-optimistic or if concentration in the largest names reverses. A narrow window can also overstate the durability of the trailing move; readers should weigh the counter-case against the cited projections."
+      },
+      {
+        "kind": "limits",
+        "heading": "What this forecast does not establish",
+        "prose": "Every forward statement here is an attributed projection, not a proven outcome. Nothing is causal, nothing is advice, and the concentration cohort is an illustrative fixture rather than a sourced dataset."
+      }
+    ],
+    "watch_items": [
+      "Whether the latest daily change stays inside the window's observed range",
+      "Whether the cited forward projections are revised at the next reading"
+    ],
+    "limits": "Descriptive numbers plus an attributed forward read only. The figures summarize a short trailing window and one illustrative cohort; the forward statements are sourced attributions, not recomputed surfaces; nothing here is causal and nothing is advice."
+  }
+}

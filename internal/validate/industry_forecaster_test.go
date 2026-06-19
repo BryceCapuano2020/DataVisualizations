@@ -198,6 +198,28 @@ func TestIndustryForecasterSummaryPreviewTruncatesThesis(t *testing.T) {
 	}
 }
 
+// TestIndustryForecasterExampleValidates: the committed reference example bundle
+// (schema/examples/industry-forecaster-story.json) — built with BundleBuilder so
+// every stat recompute-passes by construction — is server-authoritatively valid.
+// This mirrors TestBaselineExamplesStillValidate for the new genre: the on-disk
+// example must pass Bundle() (full JSON Schema + cross-field rules) unchanged.
+func TestIndustryForecasterExampleValidates(t *testing.T) {
+	data, err := os.ReadFile("../../schema/examples/industry-forecaster-story.json")
+	if err != nil {
+		t.Fatalf("read industry-forecaster-story.json: %v", err)
+	}
+	story, err := Bundle(data)
+	if err != nil {
+		t.Fatalf("expected the industry-forecaster example to validate, got: %v", err)
+	}
+	if story.AgentType != genreIndustryForecaster {
+		t.Errorf("expected agent_type %q, got %q", genreIndustryForecaster, story.AgentType)
+	}
+	if len(story.Payload) == 0 {
+		t.Error("expected the example's payload to round-trip onto the Story struct")
+	}
+}
+
 // TestIndustryForecasterUnknownAgentTypeStillRejected: the agent_type enum stays
 // closed — a bogus genre is rejected even alongside the new one.
 func TestIndustryForecasterUnknownAgentTypeStillRejected(t *testing.T) {
