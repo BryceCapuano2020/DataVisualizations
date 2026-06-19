@@ -12,6 +12,7 @@ This repo is git-tracked (`main` → `origin` on GitHub). Keep history clean and
 - **Trunk-based: commit straight to `main`, no PRs, no feature branches.** Push commits to `origin` as you make them to keep `origin/main` current. Because every commit lands on the trunk, keep each one self-contained and working — build/verify before committing so `main` stays releasable.
 - **Keep regenerable artifacts out of history** (already gitignored: `verification/`, `catalog/data/`, `*.db`, `node_modules/`, `__pycache__/`, root `bundle.json`). Verify `git status`/staged set before committing so nothing bulky or secret slips in.
 - **Messages:** concise imperative subject describing the change + why; end commit messages with the `Co-Authored-By: Claude Opus 4.8 <noreply@anthropic.com>` trailer.
+- **`git rm --cached` + `git commit -- <pathspec>` silently no-ops the untrack.** A pathspec commit (`--only` mode) commits the *working-tree* state of those paths, so a still-on-disk file overrides the staged deletion → "nothing to commit." To commit a `--cached` removal, stage it then `git commit` with NO pathspec (commits the index).
 
 ## Style Guide
 Keep it concise. FAANG Production grade.
