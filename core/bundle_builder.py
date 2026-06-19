@@ -3696,9 +3696,11 @@ class BundleBuilder:
         columns.append({"name": "year", "type": "string"})
         if lcol is not None:
             columns.append({"name": lcol, "type": "string"})
-        columns.append({"name": vcol, "type": "number"})
+        u = self._unit_for(vcol, derived_from)
+        # `fitted` is a prediction in the SAME units as vcol, so it carries the same unit.
+        columns.append({"name": vcol, "type": "number", **({"unit": u} if u else {})})
         columns.append({"name": "segment", "type": "string"})
-        columns.append({"name": "fitted", "type": "number"})
+        columns.append({"name": "fitted", "type": "number", **({"unit": u} if u else {})})
 
         note = (
             f"Deterministic change-point segmentation of {source_desc} value column {vcol!r}, "
