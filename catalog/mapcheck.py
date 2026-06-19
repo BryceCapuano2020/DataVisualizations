@@ -11,9 +11,12 @@ EXACTLY match the map geometry's feature ids, and the join is string-typed and f
 
 This tool loads the geometry id set from the SAME source the frontend renders from
 (the world-atlas / us-atlas topojson the Vega-Lite specs reference), so a pass here
-means the real map will actually fill. It then reports how many of a dataset's region
-keys join, lists the DROPPED keys (regions that won't plot), and — crucially — flags the
-classic ISO-alpha-3-vs-M49 mismatch that produces a fully blank world map.
+means the real map will actually fill. The geometry source registry (urls, object
+names, key types, labels) is loaded from frontend/src/lib/geometries.json — the SAME
+file the renderer consumes — so the two can never drift. It then reports how many of a
+dataset's region keys join, lists the DROPPED keys (regions that won't plot), and —
+crucially — flags the classic ISO-alpha-3-vs-M49 mismatch that produces a fully blank
+world map.
 
 Importable API (other agents / tests reuse this; geometry id set is injectable so tests
 stay offline and deterministic):
@@ -67,37 +70,58 @@ if str(HERE.parent) not in sys.path:
 from catalog.join import _read_tidy, DEFAULT_DATA_DIR  # noqa: E402
 
 # ---------------------------------------------------------------------------
-# Geometry sources — the SAME topojson the frontend's Vega-Lite specs join on.
-#   world : world-atlas@2 countries-110m, object "countries", feature id = M49 string
-#   us-states / us-counties : us-atlas@3, objects "states"/"counties", id = FIPS string
-# (confirmed in frontend/src/test/enhanceSpec.test.ts and scripts/gen-map-fixture.py)
+# Geometry sources — the SINGLE SOURCE OF TRUTH is frontend/src/lib/geometries.json,
+# the SAME registry the frontend renderer consumes, so checker and renderer can never
+# drift. We map its field names to this module's historical shape:
+#   registry "feature"  -> "object"    (topojson object name)
+#   registry "idKey"    -> "key_type"  ("m49" | "fips")
+#   registry "idLabel"  -> "label"     (human-readable id format)
+# Geometry ids are: world = UN M49 string, us-states/us-counties = FIPS string.
 # ---------------------------------------------------------------------------
-GEO_SOURCES = {
-    "world": {
-        "url": "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json",
-        "object": "countries",
-        "key_type": "m49",
-        "label": "UN M49 numeric string (e.g. '840')",
-    },
-    "us-states": {
-        "url": "https://cdn.jsdelivr.net/npm/us-atlas@3/states-10m.json",
-        "object": "states",
-        "key_type": "fips",
-        "label": "2-char state FIPS string (e.g. '06')",
-    },
-    "us-counties": {
-        "url": "https://cdn.jsdelivr.net/npm/us-atlas@3/counties-10m.json",
-        "object": "counties",
-        "key_type": "fips",
-        "label": "5-digit county FIPS string (e.g. '06037')",
-    },
-}
+_GEOMETRIES_JSON = (
+    Path(__file__).resolve().parents[1] / "frontend" / "src" / "lib" / "geometries.json"
+)
+
+
+def _load_geo_registry(path: Path):
+    """Build (GEO_SOURCES, GEO_KEY_CANDIDATES) from the frontend geometry registry.
+
+    Fails loudly if the registry is missing or unparseable — we never fall back to
+    stale hardcoded data, because one source of truth is the whole point.
+    """
+    try:
+        registry = json.loads(path.read_text(encoding="utf-8"))
+    except OSError as e:
+        raise RuntimeError(
+            f"mapcheck: geometry registry not found at {path} — this file is the "
+            f"single source of truth shared with the frontend renderer; cannot continue."
+        ) from e
+    except ValueError as e:
+        raise RuntimeError(
+            f"mapcheck: geometry registry at {path} is not valid JSON: {e}"
+        ) from e
+    geometries = registry.get("geometries")
+    candidates = registry.get("keyCandidates")
+    if not isinstance(geometries, dict) or not isinstance(candidates, list):
+        raise RuntimeError(
+            f"mapcheck: geometry registry at {path} is missing 'geometries'/'keyCandidates'."
+        )
+    sources = {
+        geo_id: {
+            "url": e["url"],
+            "object": e["feature"],
+            "key_type": e["idKey"],
+            "label": e["idLabel"],
+        }
+        for geo_id, e in geometries.items()
+    }
+    return sources, list(candidates)
+
+
+GEO_SOURCES, GEO_KEY_CANDIDATES = _load_geo_registry(_GEOMETRIES_JSON)
 
 # The dataset key column that SHOULD carry each geometry's id type.
 KEY_TYPE_TO_COL = {"m49": "m49", "fips": "fips"}
-
-# Candidate geo-key columns, in auto-detection preference order.
-GEO_KEY_CANDIDATES = ["m49", "fips", "iso_numeric", "iso3"]
 
 # Cap on a fetched topojson so we never balloon the cache (world-atlas is ~100KB,
 # us counties ~700KB; 8MB is a generous ceiling).
