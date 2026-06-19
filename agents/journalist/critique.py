@@ -169,10 +169,27 @@ SEVERITY = {
     "overclaim-weak-r": "warn",       # the headline tell — prominent, promotable
     "textbook-pattern": "warn",       # known-pattern from scoring.md — prominent, promotable
     "single-winner-on-collinear": "warn",  # directive-7 gate; advisory emitted explicitly per VIF band
+    "single-source-no-mechanism": "warn",  # raw-correlation display: one root source + no mechanism
     "circularity-candidate": "advisory",
     "low-synthesis": "advisory",
     "evergreen-no-peg": "advisory",
 }
+
+# Stats `relationship` kinds that make a story a RELATIONSHIP story — the scope where the
+# synthesis-depth gate (single-source-no-mechanism) applies. A bundle exposing none of these
+# (a plain trend/level display) is out of scope and is never tripped by that check.
+_RELATIONSHIP_KINDS = {
+    "correlation", "regression", "decomposition", "concentration",
+    "categorical_decomposition", "period_return", "historical_percentile", "within",
+}
+
+# Relationship kinds that, on their own, constitute a MECHANISM beat — a structural cut going
+# beyond a bare bivariate correlation: an association/variance decomposition, a between-group
+# (eta²) decomposition, a concentration summary, or a within-entity fixed-effects fit. An
+# ordinary `correlation`/`regression` is NOT a mechanism by itself; a `within` fit and a
+# defiers/residuals or typology shape are also detected structurally (model.within / residual
+# columns / cluster column) so a within model still counts even via its `relationship`.
+_MECHANISM_KINDS = {"decomposition", "categorical_decomposition", "concentration", "within"}
 
 
 class Finding:
@@ -349,6 +366,111 @@ def _bundle_models(bundle):
         model = stats.get("model")
         if isinstance(model, dict) and isinstance(model.get("predictors"), list):
             yield v, model
+
+
+def _bundle_relationships(bundle):
+    """Every structured `relationship` kind declared across the bundle's visual stats badges.
+    A bundle that declares at least one is a RELATIONSHIP story (scope for the synthesis gate);
+    a within-fit regression also surfaces 'within' so it registers as a mechanism."""
+    kinds = set()
+    for v in _visuals(bundle):
+        if not isinstance(v, dict):
+            continue
+        stats = v.get("stats")
+        if not isinstance(stats, dict):
+            continue
+        rel = stats.get("relationship")
+        if isinstance(rel, str):
+            kinds.add(rel)
+        model = stats.get("model")
+        if isinstance(model, dict) and model.get("within") is True:
+            kinds.add("within")
+    return kinds
+
+
+def _dataset_by_id(bundle, dataset_id):
+    for ds in _datasets(bundle):
+        if isinstance(ds, dict) and ds.get("id") == dataset_id:
+            return ds
+    return None
+
+
+def _root_datasets(bundle, dataset_id, _seen=None):
+    """Resolve a dataset to the root (non-derived) datasets feeding it, walking `derived_from`
+    lineage. A dataset with no derived_from is its own root. Cycles/dangling ids are tolerated
+    (a missing parent id resolves to itself). Returns a set of root dataset ids."""
+    if _seen is None:
+        _seen = set()
+    if dataset_id in _seen:
+        return set()
+    _seen.add(dataset_id)
+    ds = _dataset_by_id(bundle, dataset_id)
+    parents = ds.get("derived_from") if isinstance(ds, dict) else None
+    if not isinstance(parents, list) or not parents:
+        return {dataset_id}  # a leaf in the lineage (or unknown id) is a root
+    roots = set()
+    for p in parents:
+        if isinstance(p, str):
+            roots |= _root_datasets(bundle, p, _seen)
+    return roots or {dataset_id}
+
+
+def _source_identity(bundle, dataset_id):
+    """Identity of a dataset's original source for distinct-source counting: its
+    (publisher, source_url), falling back to the dataset id when neither is declared. Two
+    datasets with the SAME publisher AND url are the same original source (e.g. two slices of
+    one OWID export). A DERIVED dataset that folds a second source in carries that source's
+    own publisher/url, so its identity counts independently of its roots'."""
+    ds = _dataset_by_id(bundle, dataset_id)
+    if not isinstance(ds, dict):
+        return (dataset_id,)
+    pub = ds.get("publisher") if isinstance(ds.get("publisher"), str) else ""
+    url = ds.get("source_url") if isinstance(ds.get("source_url"), str) else ""
+    pub, url = pub.strip().lower(), url.strip().lower()
+    return (pub, url) if (pub or url) else (dataset_id,)
+
+
+def _throughline_dataset_ids(bundle):
+    """Datasets that carry the throughline: every dataset a visual binds (dataset_id) plus the
+    source_dataset_id any stats badge recomputes from. Falls back to all datasets when no visual
+    binding is declared, so the source count is never spuriously narrow."""
+    ids = set()
+    for v in _visuals(bundle):
+        if not isinstance(v, dict):
+            continue
+        if isinstance(v.get("dataset_id"), str):
+            ids.add(v["dataset_id"])
+        stats = v.get("stats")
+        if isinstance(stats, dict) and isinstance(stats.get("source_dataset_id"), str):
+            ids.add(stats["source_dataset_id"])
+    if not ids:
+        ids = {ds["id"] for ds in _datasets(bundle) if isinstance(ds, dict) and isinstance(ds.get("id"), str)}
+    return ids
+
+
+def _distinct_root_sources(bundle):
+    """The set of DISTINCT original sources feeding the throughline. We trace each throughline
+    dataset's `derived_from` lineage to its roots AND keep the throughline datasets themselves
+    — a derived join folds a second source into its OWN publisher/url, so counting the derived
+    node alongside its roots credits the join even when the joined-in data isn't a separate
+    root dataset (the canonical 'GDP joined onto mortality' shape)."""
+    nodes = set()
+    for did in _throughline_dataset_ids(bundle):
+        nodes.add(did)
+        nodes |= _root_datasets(bundle, did)
+    return {_source_identity(bundle, n) for n in nodes}
+
+
+def _has_mechanism_beat(bundle):
+    """True if the bundle ships at least one MECHANISM beat — a structural cut beyond a bare
+    bivariate correlation. Any of: a decomposition / categorical-decomposition / concentration /
+    within relationship badge, a within-fit regression model, a defiers/residuals dataset, or a
+    typology (cluster) dataset."""
+    if _bundle_relationships(bundle) & _MECHANISM_KINDS:
+        return True
+    if any(m.get("within") is True for _, m in _bundle_models(bundle)):
+        return True
+    return _bundle_has_residual_dataset(bundle) or _bundle_has_typology(bundle)
 
 
 def _lead_predictor(model):
@@ -732,7 +854,65 @@ def _check_evergreen_no_peg(bundle, findings):
 
 
 # ---------------------------------------------------------------------------
-# Check 6: single-winner-on-collinear (attacks SYNTHESIS / honesty — directive 7).
+# Check 6: single-source-no-mechanism (attacks SYNTHESIS DEPTH — the enforced floor under
+# the low-synthesis advisory).
+#
+# low-synthesis (Check 4) is an ADVISORY that catches the thinnest shape (one famous series).
+# This is its WARN-tier teeth for RELATIONSHIP stories: a story that shows a relationship must
+# (a) draw on more than ONE original root source, and (b) carry at least one MECHANISM beat
+# (decomposition / within-entity / categorical eta² / defiers-residual), not just a bare
+# bivariate correlation. A single-source raw-correlation display fails both and is the exact
+# shape this check exists to stop quietly passing. WARN, not fatal: promotable via --strict,
+# advisory in submit — matching the editorial-lint convention (the integrity gate hard-blocks
+# fabrication; editorial depth nudges must not wall off a legitimate story).
+#
+# SCOPE-GUARD: fires ONLY when the bundle declares a relationship stats badge (it is a
+# relationship story). A trend/level/map display with no relationship badge is out of scope and
+# untouched — same discipline the decomposition-only lints use.
+# ---------------------------------------------------------------------------
+
+def _check_single_source_no_mechanism(bundle, findings):
+    if not (_bundle_relationships(bundle) & _RELATIONSHIP_KINDS):
+        return  # not a relationship story — out of scope.
+
+    n_sources = len(_distinct_root_sources(bundle))
+    single_source = n_sources <= 1
+    no_mechanism = not _has_mechanism_beat(bundle)
+    if not (single_source or no_mechanism):
+        return  # multi-source AND a mechanism beat — real synthesis, clean.
+
+    # A genuine cross-source join (multiple distinct roots) IS the synthesis that lifts a story
+    # above a raw display: we only fault a missing mechanism when the throughline is ALSO
+    # single-source. So fire only when single-source (with or without a mechanism). This keeps
+    # legitimate multi-source correlation stories clean while stopping the lone-source scatter.
+    if not single_source:
+        return
+
+    if no_mechanism:
+        detail = (
+            f"its whole throughline traces to ONE root source and it carries no mechanism beat "
+            f"(no decomposition / within-entity / categorical eta² / defiers-residual cut) — a "
+            f"raw bivariate correlation off a single source."
+        )
+    else:
+        detail = (
+            f"its whole throughline traces to ONE root source — there is no second, "
+            f"independently-sourced metric joined in."
+        )
+    findings.append(Finding(
+        "single-source-no-mechanism", SEVERITY["single-source-no-mechanism"],
+        f"thin synthesis: {detail} Per agents/journalist/scoring.md, a high-value relationship "
+        f"story JOINS a second independently-sourced metric on a shared key (derived_from) AND "
+        f"earns a mechanism beat — partial out a confounder (decomposition), absorb entity "
+        f"differences (within), split between-group variance (categorical eta²), or surface the "
+        f"defiers (residuals). Add the second source and/or the mechanism cut, or expect a "
+        f"low-synthesis pick.",
+        "(root)",
+    ))
+
+
+# ---------------------------------------------------------------------------
+# Check 7: single-winner-on-collinear (attacks SYNTHESIS / honesty — directive 7).
 #
 # This is a CLAIM-INTEGRITY check — it polices whether the prose crowns one predictor as
 # "the cause" when the certified model's collinearity (VIF) says a single beta is not
@@ -766,7 +946,8 @@ def run_critique_checks(bundle):
     _check_overclaim(bundle, findings)        # Novelty / honesty
     _check_textbook_pattern(bundle, findings) # Novelty (gate)
     _check_circularity(bundle, findings)      # Non-circularity (gate)
-    _check_low_synthesis(bundle, findings)    # Synthesis depth
+    _check_low_synthesis(bundle, findings)    # Synthesis depth (advisory)
+    _check_single_source_no_mechanism(bundle, findings)  # Synthesis depth (warn-tier floor)
     _check_evergreen_no_peg(bundle, findings) # Timeliness
     _check_single_winner_on_collinear(bundle, findings)  # Synthesis / honesty (directive 7)
     return findings

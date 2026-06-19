@@ -259,6 +259,104 @@ class TestEvergreenNoPeg(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
+# Check 6: single-source-no-mechanism (synthesis-depth floor — WARN-tier teeth under the
+# low-synthesis advisory). A relationship story must draw on >1 root source AND carry a
+# mechanism beat; a single-source raw-correlation display trips it.
+# ---------------------------------------------------------------------------
+
+def _src_ds(id, publisher, url, *, derived=None, columns=None):
+    d = {
+        "id": id, "publisher": publisher, "source_url": url, "license": "CC BY 4.0",
+        "retrieved_at": "2026-06-14T00:00:00Z",
+        "columns": [{"name": c, "type": "number"} for c in (columns or ["x", "y"])],
+        "rows": [{"x": 1, "y": 2}],
+    }
+    if derived:
+        d["derived_from"] = derived
+    return d
+
+
+def _rel_bundle(datasets, *, relationship="correlation", model=None, src="d0"):
+    """A relationship bundle: one visual binding `src` with a stats badge of `relationship`."""
+    stats = {"relationship": relationship, "pearson_r": 0.5, "n": 90,
+             "source_dataset_id": src, "value_columns": ["x", "y"]}
+    if model is not None:
+        stats["model"] = model
+    vis = {"id": "v1", "dataset_id": src, "caption": "x vs y", "stats": stats,
+           "vega_lite": {"mark": "point", "encoding": {"x": {"field": "x"}, "y": {"field": "y"}}}}
+    return {
+        "slug": "t", "title": "T", "dek": "", "finding": "x and y relate.",
+        "expectation": "Readers expect nothing.", "topic_tags": ["t"],
+        "status": "draft", "published_at": None,
+        "datasets": datasets, "visuals": [vis],
+        "articles": [{"title": "Peg", "url": "https://example.org/a", "publisher": "Reuters",
+                      "published_at": "2026-06-10T00:00:00Z"}],
+    }
+
+
+class TestSingleSourceNoMechanism(unittest.TestCase):
+    def test_single_source_raw_correlation_trips(self):
+        # (a) one root source, a bare bivariate correlation, no mechanism beat -> WARN.
+        b = _rel_bundle([_src_ds("d0", "SoleCo", "https://sole/data")])
+        findings = critique.run_critique_checks(b)
+        ssm = _by_check(findings, "single-source-no-mechanism")
+        self.assertTrue(ssm, msg="single-source raw correlation must trip the synthesis floor")
+        self.assertEqual(ssm[0].severity, "warn")  # promotable via --strict, not advisory
+
+    def test_multi_source_with_mechanism_passes_clean(self):
+        # (b) two distinct root sources joined (derived_from) + a decomposition mechanism beat.
+        b = _rel_bundle(
+            [_src_ds("r1", "OWID", "https://owid/x"),
+             _src_ds("r2", "World Bank", "https://wb/y"),
+             _src_ds("d0", "DataViz pipeline", "https://owid/x", derived=["r1", "r2"])],
+            relationship="decomposition",
+        )
+        self.assertNotIn("single-source-no-mechanism",
+                         _checks(critique.run_critique_checks(b)),
+                         msg="a multi-source join with a mechanism beat must pass clean")
+
+    def test_multi_source_join_credits_folded_in_source(self):
+        # A derived join whose joined-in second source lives only in the derived dataset's OWN
+        # publisher/url (the canonical 'GDP joined onto mortality' shape) counts as >1 source.
+        b = _rel_bundle(
+            [_src_ds("r1", "OWID", "https://owid/mortality"),
+             _src_ds("d0", "World Bank", "https://wb/gdp", derived=["r1"])],
+        )
+        self.assertNotIn("single-source-no-mechanism",
+                         _checks(critique.run_critique_checks(b)))
+
+    def test_within_mechanism_alone_does_not_rescue_single_source(self):
+        # A within-entity fit is a mechanism, but a SINGLE root source still fails the floor.
+        b = _rel_bundle(
+            [_src_ds("d0", "SoleCo", "https://sole/data")],
+            relationship="regression",
+            model={"predictors": [{"name": "x", "beta_std": 0.5}], "within": True},
+        )
+        self.assertIn("single-source-no-mechanism", _checks(critique.run_critique_checks(b)))
+
+    def test_non_relationship_story_is_out_of_scope(self):
+        # (c) scope-guard: a trend/level display with NO relationship stats badge is untouched
+        # even though it is a lone single-source dataset.
+        b = {
+            "slug": "t", "title": "T", "dek": "", "finding": "The rate fell 62 percent.",
+            "topic_tags": ["t"], "status": "draft", "published_at": None,
+            "datasets": [_src_ds("d0", "SoleCo", "https://sole/data")],
+            "visuals": [{"id": "v1", "dataset_id": "d0", "caption": "a trend",
+                         "vega_lite": {"mark": "line", "encoding": {"x": {"field": "x"}}}}],
+            "articles": [{"title": "Peg", "url": "https://example.org/a",
+                          "publisher": "Reuters", "published_at": "2026-06-10T00:00:00Z"}],
+        }
+        self.assertNotIn("single-source-no-mechanism",
+                         _checks(critique.run_critique_checks(b)))
+
+    def test_warn_promotes_to_fatal_under_strict_only(self):
+        b = _rel_bundle([_src_ds("d0", "SoleCo", "https://sole/data")])
+        ssm = _by_check(critique.run_critique_checks(b), "single-source-no-mechanism")[0]
+        self.assertFalse(ssm.is_fatal(strict=False))
+        self.assertTrue(ssm.is_fatal(strict=True))
+
+
+# ---------------------------------------------------------------------------
 # CLI exit-code discipline.
 # ---------------------------------------------------------------------------
 
