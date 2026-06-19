@@ -22,9 +22,9 @@ Less is more. Always think through this checklist before implementing:
 2. Stdlib does it?            → use it
 3. Native platform feature?   → use it
 4. Installed dependency?      → use it
-5. One line?                  → one line
-6. Only then: write the feature
-Golden rule: The code you touch should improve as you build
+5. Only then: write the feature
+
+**Golden rule:** The code you touch should improve as you build
 
 ## Browser / UI verification (you have this capability)
 
