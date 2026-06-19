@@ -906,6 +906,7 @@ function enhanceSlopeChart(spec: AnyRec): AnyRec {
   if (enc.detail) baseEnc.detail = enc.detail;
   const tooltip = enc.tooltip ?? defaultTooltip(enc);
   const labelField = series?.field;
+  const xField = enc.x?.field;
 
   const layers: AnyRec[] = [
     {
@@ -919,11 +920,13 @@ function enhanceSlopeChart(spec: AnyRec): AnyRec {
   ];
 
   // End labels at the rightmost period, identifying each category line.
+  // joinaggregate max → labels the true last period regardless of row order
+  // (an unsorted last_value window would label the last TABLE ROW instead).
   // Two layers: halo (bottom) + foreground text (top) for legibility under overlap.
-  if (labelField) {
+  if (labelField && xField) {
     const endLabelTransform = [
-      { window: [{ op: 'last_value', field: enc.x?.field, as: '_lastX' }], frame: [null, null], groupby: [labelField] },
-      { filter: 'datum._lastX === datum["' + enc.x?.field + '"]' },
+      { joinaggregate: [{ op: 'max', field: xField, as: '__maxX' }], groupby: [labelField] },
+      { filter: `datum[${JSON.stringify(xField)}] === datum.__maxX` },
     ];
     const endLabelEncoding = { ...baseEnc, text: { field: labelField } };
     const bg = cssBackground();
@@ -1320,8 +1323,15 @@ function enhanceScatter(spec: AnyRec): AnyRec {
   const yField = enc.y?.field;
   const bothQuant = enc.x?.type === 'quantitative' && enc.y?.type === 'quantitative';
   if (xField && yField && bothQuant) {
+    // The trend layer inherits the point layer's scales (incl. any log axis).
+    // A linear OLS fit on raw values plotted on a log axis renders as a CURVE,
+    // not a trend line. Match the regression method to the axis scale(s) so the
+    // fitted relationship is STRAIGHT on the rendered axes.
+    const logX = enc.x?.scale?.type === 'log';
+    const logY = enc.y?.scale?.type === 'log';
+    const method = logX && logY ? 'pow' : logX ? 'log' : logY ? 'exp' : 'linear';
     layers.unshift({
-      transform: [{ regression: yField, on: xField }],
+      transform: [{ regression: yField, on: xField, method }],
       mark: { type: 'line', color: palette().inkMuted, strokeWidth: 1.5, strokeDash: [4, 3], opacity: 0.8 },
       encoding: {
         x: { field: xField, type: 'quantitative' },

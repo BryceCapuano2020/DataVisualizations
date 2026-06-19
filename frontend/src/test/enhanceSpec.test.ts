@@ -1604,3 +1604,109 @@ describe('enhanceSpec — segment/era legend relabeling', () => {
     for (const l of legends) expect(l.labelExpr).toBeUndefined();
   });
 });
+
+// ── Slope-chart end labels follow the true last period, not the last row ────
+
+describe('enhanceSpec — slope chart end labels are row-order independent', () => {
+  // Opt into the slope path: categorical x with an explicit two-value sort.
+  const slopeSpec = {
+    mark: { type: 'line' },
+    encoding: {
+      x: { field: 'period', type: 'ordinal', sort: ['2010', '2020'] },
+      y: { field: 'value', type: 'quantitative' },
+      color: { field: 'country', type: 'nominal' },
+    },
+  };
+
+  // Rows deliberately NOT in period order: the latest period ('2020') for each
+  // country appears BEFORE its earlier period. An unsorted last_value window
+  // would label the last TABLE ROW (a 2010 point); joinaggregate-max must not.
+  const rows = [
+    { period: '2020', country: 'A', value: 90 },
+    { period: '2010', country: 'A', value: 50 },
+    { period: '2020', country: 'B', value: 70 },
+    { period: '2010', country: 'B', value: 40 },
+  ];
+
+  const endLabelLayers = (spec: AnyRec) => {
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows) as AnyRec;
+    const layers = enhanced.layer as AnyRec[];
+    expect(Array.isArray(layers)).toBe(true);
+    return layers.filter(l => {
+      const mark = l.mark as AnyRec | undefined;
+      const enc = l.encoding as AnyRec | undefined;
+      const text = enc?.text as AnyRec | undefined;
+      return mark?.type === 'text' && text?.field === 'country';
+    });
+  };
+
+  it('labels via joinaggregate max on x (not an unsorted last_value window)', () => {
+    const labels = endLabelLayers(slopeSpec);
+    expect(labels).toHaveLength(2); // halo + foreground
+    const t = JSON.stringify(labels[0].transform);
+    expect(t).toContain('joinaggregate');
+    expect(t).toContain('__maxX');
+    // The fragile, row-order-dependent path must be gone.
+    expect(t).not.toContain('last_value');
+    expect(t).not.toContain('_lastX');
+  });
+
+  it('filters to the max-x row so the latest period is labeled regardless of row order', () => {
+    const labels = endLabelLayers(slopeSpec);
+    const transform = labels[0].transform as AnyRec[];
+    const filter = transform.find(s => 'filter' in s)?.filter as string;
+    // Filter keeps only rows where x equals the per-series max (the last period).
+    expect(filter).toContain('__maxX');
+    expect(filter).toContain('period');
+  });
+});
+
+// ── Regression line on a log axis must use the matching (non-linear) method ──
+
+describe('enhanceSpec — scatter regression method matches log scales', () => {
+  const rows = [
+    { gdp: 100, life: 50 },
+    { gdp: 1000, life: 60 },
+    { gdp: 10000, life: 70 },
+    { gdp: 100000, life: 80 },
+  ];
+
+  const regressionTransform = (spec: AnyRec): AnyRec => {
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows) as AnyRec;
+    const layers = enhanced.layer as AnyRec[];
+    const trend = layers.find(l => {
+      const t = l.transform as AnyRec[] | undefined;
+      return Array.isArray(t) && t.some(s => 'regression' in s);
+    });
+    expect(trend).toBeDefined();
+    return (trend!.transform as AnyRec[]).find(s => 'regression' in s) as AnyRec;
+  };
+
+  const scatter = (xScale?: AnyRec, yScale?: AnyRec) => ({
+    mark: { type: 'point' },
+    encoding: {
+      x: { field: 'gdp', type: 'quantitative', ...(xScale ? { scale: xScale } : {}) },
+      y: { field: 'life', type: 'quantitative', ...(yScale ? { scale: yScale } : {}) },
+    },
+  });
+
+  it('linear scatter uses the default linear regression', () => {
+    const reg = regressionTransform(scatter());
+    expect(reg.method).toBe('linear');
+  });
+
+  it('log-x scatter uses method "log" (straight line on a log x-axis)', () => {
+    const reg = regressionTransform(scatter({ type: 'log' }));
+    expect(reg.method).toBe('log');
+  });
+
+  it('log-y scatter uses method "exp"', () => {
+    const reg = regressionTransform(scatter(undefined, { type: 'log' }));
+    expect(reg.method).toBe('exp');
+  });
+
+  it('log-log scatter uses method "pow"', () => {
+    const reg = regressionTransform(scatter({ type: 'log' }, { type: 'log' }));
+    expect(reg.method).toBe('pow');
+  });
+});
