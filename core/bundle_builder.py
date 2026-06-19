@@ -642,6 +642,140 @@ class BundleBuilder:
         self._robustness[new_id] = self._robustness_sentence(res["stats"])
         return new_id
 
+    def add_joined_sources(self, envelope, ds_id=None):
+        """Add the derived dataset from a catalog.derive.join_sources envelope, with lineage
+        and the required methodology_note AUTO-STAMPED — the one-call multi-source synthesis
+        move, lineage no longer hand-typed.
+
+        Consumes the ENVELOPE join_sources returns ({op:"join_sources", derived_from, on,
+        value_fields, normalized_field, year, columns, rows, n}) and ships its rows VERBATIM
+        as a derived dataset marked `derived_from` = the root source ids with a methodology
+        note describing the join (and any normalization). The root sources are NOT auto-added:
+        join_sources already inner-joined them into these rows, and the cross-field rule
+        resolves against `derived_from` ids — pre-add a parent only if you also plot it raw.
+        Provenance (source_url/publisher/license) is copied off the FIRST source id; integrity
+        checks this dataset by recompute, not catalog row-provenance, per the derived contract.
+
+        Returns the new dataset id, ready to hand to add_scatter / add_visual (e.g. plot two
+        value_fields, or the normalized_field). The column types come from the envelope's own
+        `columns` if present, else inferred from the rows (on-keys string, values number).
+        """
+        if not isinstance(envelope, dict) or envelope.get("op") != "join_sources":
+            raise ValueError("add_joined_sources expects a catalog.derive.join_sources envelope "
+                             "(op='join_sources').")
+        derived_from = list(envelope["derived_from"])
+        if not derived_from:
+            raise ValueError("join_sources envelope carries no derived_from source ids.")
+        rows = [dict(r) for r in envelope["rows"]]
+        on = list(envelope.get("on") or [])
+        value_fields = list(envelope.get("value_fields") or [])
+        normalized_field = envelope.get("normalized_field")
+        year = envelope.get("year")
+
+        new_id = ds_id or ("-".join(derived_from)
+                           + (f"-{year}" if year is not None else "") + "-joined")
+        if new_id in self._dataset_ids:
+            raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
+
+        # Column schema: trust the envelope's declared columns; type on-keys + label as
+        # strings, value/normalized columns as numbers (mirrors add_derived_join).
+        env_cols = list(envelope.get("columns") or [])
+        col_names = env_cols or (on + value_fields
+                                 + ([normalized_field] if normalized_field else [])
+                                 + (["label"] if any("label" in r for r in rows[:1]) else []))
+        number_cols = set(value_fields) | ({normalized_field} if normalized_field else set())
+        columns = [
+            {"name": c, "type": "number" if c in number_cols else "string"}
+            for c in col_names
+        ]
+
+        norm_phrase = (
+            f", normalizing {value_fields[0]!r} by {envelope.get('normalize_by')!r} into "
+            f"{normalized_field!r}" if normalized_field else "")
+        year_phrase = f" for {year}" if year is not None else " (pooled)"
+        note = (
+            f"One-call inner join (catalog.derive.join_sources) of catalog datasets "
+            f"{derived_from!r} on {'+'.join(on)}{year_phrase}, keeping only entities present "
+            f"in all{norm_phrase}. Value columns {value_fields!r} carry verbatim parent values; "
+            f"the integrity gate recomputes from these shipped rows."
+        )
+        meta = _load_meta(derived_from[0])
+        self._datasets.append({
+            "id": new_id,
+            "columns": columns,
+            "rows": rows,
+            "source_url": meta["source_url"],
+            "publisher": meta["publisher"],
+            "license": meta["license"],
+            "retrieved_at": _now_rfc3339(),
+            "derived_from": derived_from,
+            "methodology_note": note,
+        })
+        self._dataset_ids.add(new_id)
+        return new_id
+
+    def add_control_for(self, envelope, ds_id=None, caption=None, visual_id=None,
+                        callout=None, annotations=None, x_title=None, y_title=None,
+                        tooltip=None, title=None):
+        """Ship a DECOMPOSITION beat from a catalog.derive.control_for envelope: the derived
+        dataset AND its certified `decomposition` badge (relationship "decomposition";
+        total_r / adjusted_r / share), with lineage and methodology_note AUTO-STAMPED — the
+        one-call "does the link survive the confound?" move, no manual stamping.
+
+        Consumes the ENVELOPE control_for returns ({op:"control_for", derived_from,
+        outcome_field, predictor_field (the focal), confound_fields, on, year, columns, rows,
+        n, stats{total_r, adjusted_r, share_accounted, focal, adjustors, ...}}) and routes it
+        through the SHARED _emit_decomposition path add_decomposition uses, so the badge
+        recompute-PASSES integrity by construction and the dataset/visual are identical in
+        shape to the catalog decomposition path. STRICTLY DESCRIPTIVE (the gate's mediation
+        lint applies). Returns the visual id; lineage is stored on self._last_decomposition.
+        """
+        if not isinstance(envelope, dict) or envelope.get("op") != "control_for":
+            raise ValueError("add_control_for expects a catalog.derive.control_for envelope "
+                             "(op='control_for').")
+        derived_from = list(envelope["derived_from"])
+        outcome_field = envelope["outcome_field"]
+        focal_field = envelope["predictor_field"]
+        adj_fields = list(envelope["confound_fields"])
+        rows = envelope["rows"]
+        year = envelope.get("year")
+        on = list(envelope.get("on") or [])
+
+        new_id = ds_id or (f"{envelope.get('outcome_id', outcome_field)}-decomp-"
+                           f"{envelope.get('predictor_id', focal_field)}-by-"
+                           + "-".join(envelope.get("confound_ids") or adj_fields))
+
+        # Key cols present in the join (entity key + year); control_for carries 'label'.
+        key_cols = [c for c in on if c in _KEY_COLS]
+        entity_key = next((c for c in key_cols if c != "year"), None)
+        has_year = "year" in key_cols
+
+        year_phrase = f" (single cross-section {year})" if year is not None else ""
+        adj_human = ", ".join(f.replace("_", " ") for f in adj_fields)
+        note = (
+            f"Descriptive association-decomposition (catalog.derive.control_for) of catalog "
+            f"datasets {derived_from!r} on {'+'.join(on)}{year_phrase}, keeping only entities "
+            f"present in all. Reports the UNADJUSTED Pearson association of {focal_field!r} "
+            f"with {outcome_field!r} (total_r) and the ADJUSTED (partial) association after "
+            f"adjusting for {adj_human} via the shared certified OLS core the integrity gate "
+            f"recomputes with, plus the share accounted for by the confound set. Columns carry "
+            f"verbatim parent values. This is a DESCRIPTIVE decomposition of an observational "
+            f"association — NOT evidence of a causal mechanism."
+        )
+        meta = _load_meta(derived_from[0])
+        provenance_meta = {
+            "source_url": meta["source_url"], "publisher": meta["publisher"],
+            "license": meta["license"], "retrieved_at": _now_rfc3339(),
+        }
+        return self._emit_decomposition(
+            outcome_field=outcome_field, focal_field=focal_field, adj_fields=adj_fields,
+            stats_block=envelope["stats"], rows=rows, entity_key=entity_key, has_year=has_year,
+            label_key="label", n=envelope["n"], new_id=new_id, derived_from=derived_from,
+            provenance_meta=provenance_meta, note=note, caption=caption, x_title=x_title,
+            y_title=y_title, tooltip=tooltip, visual_id=visual_id, callout=callout,
+            annotations=annotations, title=title,
+        )
+
     @staticmethod
     def _robustness_sentence(jstats):
         """Build a robustness note from catalog.join's diagnostics (drop-extreme + log).
