@@ -234,6 +234,44 @@ def test_decomposition_from_dataset_certifies_clean():
     assert bundle["visuals"][0]["stats"]["relationship"] == "decomposition"
 
 
+def test_fresh_regression_labels_points_with_source_id_not_blank_country():
+    # Regression/decomposition on a hand-built dataset must carry the source's own
+    # identifier (here the human-readable 'county', preferred over the 'fips' key) as the
+    # point label — NOT a hardcoded, always-blank 'country' column. And the residual columns
+    # must ship rounded, not at full float precision.
+    b = _county_builder()
+    b.add_regression_from_dataset("ca-counties", outcome="acres",
+                                  predictors=["land_area", "population"])
+    bundle = b.build()
+    vis = bundle["visuals"][0]
+    ds = next(d for d in bundle["datasets"] if d["id"] == vis["dataset_id"])
+    colnames = [c["name"] for c in ds["columns"]]
+    assert "country" not in colnames            # no blank placeholder column
+    assert "county" in colnames                 # the real source identifier, carried through
+    assert all(r.get("county") for r in ds["rows"])   # populated, not empty strings
+    tip_fields = [t["field"] for t in vis["vega_lite"]["encoding"]["tooltip"]]
+    assert tip_fields[0] == "county"
+    assert "county" in vis["provenance"]["columns"]
+    # residuals are rounded to <= 4 decimals, like every other shipped number
+    for r in ds["rows"]:
+        for k in ("resid_land_area", "resid_acres"):
+            if k in r:
+                assert round(r[k], 4) == r[k]
+
+
+def test_fresh_decomposition_labels_points_with_source_id():
+    b = _county_builder()
+    b.add_decomposition_from_dataset("ca-counties", outcome="acres", focal="population",
+                                     adjustors=["land_area"])
+    bundle = b.build()
+    vis = bundle["visuals"][0]
+    ds = next(d for d in bundle["datasets"] if d["id"] == vis["dataset_id"])
+    colnames = [c["name"] for c in ds["columns"]]
+    assert "country" not in colnames
+    assert "county" in colnames
+    assert all(r.get("county") for r in ds["rows"])
+
+
 def test_typology_from_dataset_certifies_clean():
     b = _county_builder()
     b.add_typology_from_dataset("ca-counties", features=["land_area", "population"])

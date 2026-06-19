@@ -760,7 +760,21 @@ class BundleBuilder:
             "retrieved_at": _now_rfc3339(),
         }
 
-    def _fresh_clean_rows(self, dataset_id, fields):
+    def _fresh_label_field(self, dataset_id, used_fields):
+        """The source dataset's natural per-row identifier for a fresh cross-section/time-
+        series device: a declared string-typed column that isn't one of the numeric fields
+        the fit uses (e.g. 'date' on a monthly panel, or 'county' over 'fips'). Prefers a
+        human-readable label over an id/key column (fips/iso3/m49/year). None when there is
+        none — the device then ships no label column rather than a blank one."""
+        used = set(used_fields)
+        strings = [c["name"] for c in self._dataset(dataset_id)["columns"]
+                   if c.get("type") == "string" and c["name"] not in used]
+        if not strings:
+            return None
+        non_key = [s for s in strings if s not in _KEY_COLS]
+        return (non_key or strings)[0]
+
+    def _fresh_clean_rows(self, dataset_id, fields, label_field=None):
         """Pull CLEAN float rows for `fields` out of an in-bundle dataset, with the EXACT
         drop-missing discipline the integrity verifiers use: a row is kept only when EVERY
         named field coerces to a number (else it is dropped), so the n the fresh `*_from_rows`
@@ -785,6 +799,9 @@ class BundleBuilder:
                     break
                 vals[f] = v
             if ok:
+                if label_field is not None and label_field in declared:
+                    lv = row.get(label_field)
+                    vals["label"] = "" if lv is None else str(lv)
                 clean.append(vals)
         return clean
 
@@ -1118,7 +1135,7 @@ class BundleBuilder:
     def _emit_regression(self, *, outcome_field, pred_fields, stats_block, pred_stats,
                          rows, columns, year_tag, new_id, derived_from, provenance_meta,
                          note, lead, caption, x_title, y_title, tooltip, visual_id,
-                         callout, annotations, title=None):
+                         callout, annotations, title=None, label_field=None):
         """SHARED downstream of add_regression / add_regression_from_dataset: from a fitted
         envelope (outcome/predictor fields + the regress_from_rows stats block + the RAW
         joined rows), build the added-variable plot, ship the derived dataset (RAW columns +
@@ -1178,6 +1195,14 @@ class BundleBuilder:
         av_y = f"resid_{outcome_field}"
 
         # --- Assemble shipped rows: keys + label + RAW value cols + the two residuals. ---
+        # The label column carries each point's identifier. On the catalog path that is the
+        # entity name (shipped as 'country', label_field=None). On the fresh-data path it is
+        # the source dataset's own identifier column (e.g. 'date' on a monthly panel), shipped
+        # under its real name; if the fresh source has no such column we ship no label column
+        # at all rather than a blank 'country' one.
+        label_name = label_field or "country"
+        ship_label = label_field is None or any(
+            str(r.get("label", "")).strip() for r in rows)
         key_cols = [c for c in columns if c in _KEY_COLS]
         has_year = "year" in columns or year_tag is not None
         out_rows = []
@@ -1190,18 +1215,21 @@ class BundleBuilder:
                 yv = r.get("year", year_tag)
                 if yv is not None:
                     nr["year"] = yv
-            nr["country"] = r.get("label", "")
+            if ship_label:
+                lv = r.get("label", "")
+                nr[label_name] = "" if lv is None else str(lv)
             nr[outcome_field] = float(r[outcome_field])
             for f in pred_fields:
                 nr[f] = float(r[f])
-            nr[av_x] = resid_x[i]
-            nr[av_y] = resid_y[i]
+            nr[av_x] = round(resid_x[i], 4)
+            nr[av_y] = round(resid_y[i], 4)
             out_rows.append(nr)
 
         out_columns = [{"name": k, "type": "string"} for k in key_cols if k != "year"]
         if has_year:
             out_columns.append({"name": "year", "type": "string"})
-        out_columns.append({"name": "country", "type": "string"})
+        if ship_label:
+            out_columns.append({"name": label_name, "type": "string"})
         out_columns.append({"name": outcome_field, "type": "number"})
         for f in pred_fields:
             out_columns.append({"name": f, "type": "number"})
@@ -1247,11 +1275,12 @@ class BundleBuilder:
         if tooltip is not None:
             encoding["tooltip"] = tooltip
         else:
-            encoding["tooltip"] = [
-                {"field": "country", "type": "nominal"},
-                {"field": av_x, "type": "quantitative"},
-                {"field": av_y, "type": "quantitative"},
-            ]
+            tip = []
+            if ship_label:
+                tip.append({"field": label_name, "type": "nominal"})
+            tip.append({"field": av_x, "type": "quantitative"})
+            tip.append({"field": av_y, "type": "quantitative"})
+            encoding["tooltip"] = tip
         spec = {
             "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
             "mark": {"type": "circle", "opacity": 0.75, "size": 70},
@@ -1305,7 +1334,7 @@ class BundleBuilder:
             derived_from=[dataset_id], provenance_meta=self._fresh_source_meta(dataset_id),
             note=note, lead=lead, caption=caption, x_title=x_title, y_title=y_title,
             tooltip=tooltip, visual_id=visual_id, callout=callout, annotations=annotations,
-            title=title,
+            title=title, label_field=env["label_field"],
         )
 
     def _fresh_regress_envelope(self, dataset_id, outcome, predictors, log_skewed):
@@ -1319,7 +1348,9 @@ class BundleBuilder:
         pred_names = [p[0] if isinstance(p, (list, tuple)) else p for p in predictors]
         if not pred_names:
             raise ValueError("add_regression_from_dataset needs at least 1 predictor.")
-        clean_rows = self._fresh_clean_rows(dataset_id, [outcome] + pred_names)
+        label_field = self._fresh_label_field(dataset_id, [outcome] + pred_names)
+        clean_rows = self._fresh_clean_rows(
+            dataset_id, [outcome] + pred_names, label_field=label_field)
         specs = self._resolve_predictor_specs(clean_rows, predictors, log_skewed)
         core = regress_from_rows(clean_rows, outcome, specs)
         if core is None:
@@ -1341,6 +1372,7 @@ class BundleBuilder:
             "year": None,
             "n": len(clean_rows),
             "stats": stats,
+            "label_field": label_field,
         }
         return clean_rows, specs, envelope
 
@@ -2076,7 +2108,7 @@ class BundleBuilder:
     def _emit_decomposition(self, *, outcome_field, focal_field, adj_fields, stats_block,
                             rows, entity_key, has_year, label_key, n, new_id, derived_from,
                             provenance_meta, note, caption, x_title, y_title, tooltip,
-                            visual_id, callout, annotations, title=None):
+                            visual_id, callout, annotations, title=None, label_field=None):
         """SHARED downstream of add_decomposition / add_decomposition_from_dataset: from a
         decomposition envelope (the decompose_association stats block + the RAW rows), ship the
         cross-section dataset (entity key + year + RAW outcome/focal/adjustor columns), attach
@@ -2091,6 +2123,12 @@ class BundleBuilder:
         # --- Ship rows: entity key (string) + year (string) + country (string) + the RAW
         # outcome / focal / adjustor values (float, verbatim) — EXACTLY so the gate recomputes
         # total_r / adjusted_r / share from them. ---
+        # Label column: the entity name on the catalog path (shipped as 'country',
+        # label_field=None); the source's own identifier (e.g. 'date') on the fresh path,
+        # under its real name. A fresh source with no identifier column ships no label column.
+        label_name = label_field or "country"
+        ship_label = label_field is None or any(
+            str(r.get(label_key, "")).strip() for r in rows)
         out_rows = []
         for r in rows:
             nr = {}
@@ -2098,7 +2136,9 @@ class BundleBuilder:
                 nr[entity_key] = r[entity_key]
             if has_year and "year" in r:
                 nr["year"] = r["year"]
-            nr["country"] = r.get(label_key, "")
+            if ship_label:
+                lv = r.get(label_key, "")
+                nr[label_name] = "" if lv is None else str(lv)
             nr[outcome_field] = float(r[outcome_field])
             nr[focal_field] = float(r[focal_field])
             for f in adj_fields:
@@ -2110,7 +2150,8 @@ class BundleBuilder:
             columns.append({"name": entity_key, "type": "string"})
         if has_year:
             columns.append({"name": "year", "type": "string"})
-        columns.append({"name": "country", "type": "string"})
+        if ship_label:
+            columns.append({"name": label_name, "type": "string"})
         columns.append({"name": outcome_field, "type": "number"})
         columns.append({"name": focal_field, "type": "number"})
         for f in adj_fields:
@@ -2171,11 +2212,11 @@ class BundleBuilder:
                       "title": y_title or _humanize_field(outcome_field)},
                 "color": {"field": adj_fields[0], "type": "quantitative",
                           "title": _humanize_field(adj_fields[0])},
-                "tooltip": tooltip if tooltip is not None else [
-                    {"field": "country", "type": "nominal"},
-                    {"field": focal_field, "type": "quantitative"},
-                    {"field": outcome_field, "type": "quantitative"},
-                    {"field": adj_fields[0], "type": "quantitative"}],
+                "tooltip": tooltip if tooltip is not None else (
+                    ([{"field": label_name, "type": "nominal"}] if ship_label else [])
+                    + [{"field": focal_field, "type": "quantitative"},
+                       {"field": outcome_field, "type": "quantitative"},
+                       {"field": adj_fields[0], "type": "quantitative"}]),
             },
         }
         vid = self.add_visual(
@@ -2208,7 +2249,9 @@ class BundleBuilder:
         adj_names = [a[0] if isinstance(a, (list, tuple)) else a for a in adjustors]
         if not adj_names:
             raise ValueError("add_decomposition_from_dataset needs at least 1 adjustor.")
-        clean_rows = self._fresh_clean_rows(dataset_id, [outcome, focal_name] + adj_names)
+        label_field = self._fresh_label_field(dataset_id, [outcome, focal_name] + adj_names)
+        clean_rows = self._fresh_clean_rows(
+            dataset_id, [outcome, focal_name] + adj_names, label_field=label_field)
         focal_spec = self._resolve_predictor_specs(clean_rows, [focal], log_skewed)[0]
         adjustor_specs = self._resolve_predictor_specs(clean_rows, adjustors, log_skewed)
         core = decompose_association_from_rows(clean_rows, outcome, focal_spec, adjustor_specs)
@@ -2244,10 +2287,10 @@ class BundleBuilder:
         return self._emit_decomposition(
             outcome_field=outcome, focal_field=focal_spec[0], adj_fields=adj_names,
             stats_block=stats_block, rows=clean_rows, entity_key=None, has_year=False,
-            label_key="country", n=core["n"], new_id=new_id, derived_from=[dataset_id],
+            label_key="label", n=core["n"], new_id=new_id, derived_from=[dataset_id],
             provenance_meta=self._fresh_source_meta(dataset_id), note=note, caption=caption,
             x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
-            callout=callout, annotations=annotations, title=title,
+            callout=callout, annotations=annotations, title=title, label_field=label_field,
         )
 
     def add_concentration(self, dataset_id, value, top_k=None, caption=None, category=None,
