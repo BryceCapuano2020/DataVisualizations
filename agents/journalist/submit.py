@@ -4,9 +4,14 @@
 Usage:
     python3 agents/journalist/submit.py [--dry-run] [--strict] <bundle.json>
 
+The gate, in order: schema/structural -> statistical-integrity (fatal blocks) -> red-team
+editorial critic (always runs, ADVISORY/non-fatal: surfaced but never blocks) -> narrative-arc
+advisories (non-fatal) -> size cap. Only schema/integrity/size can block a submission.
+
 Options:
     --dry-run    Validate only; skip the POST. Exits nonzero on validation failure.
-    --strict     Promote integrity WARNINGS to fatal (they will block submission).
+    --strict     Promote integrity WARNINGS to fatal (they will block submission). Does NOT
+                 promote the red-team critic — it stays advisory in submit regardless.
 
 Environment variables:
     API_BASE     Base URL of the API server  (default: http://localhost:8080)
@@ -61,6 +66,15 @@ from core import genre as genre_core
 import agents.journalist.genre  # noqa: F401 — import for the self-registration side effect
 import agents.market_research.genre  # noqa: F401 — register the market-research genre too
 import agents.industry_forecaster.genre  # noqa: F401 — register the industry-forecaster genre
+
+# Red-team editorial critic — the "hostile editor" sibling to the integrity gate. WIRED IN
+# below so it ALWAYS runs as part of submit (it used to be opt-in: only the agent voluntarily
+# running the CLI / the tests invoked it, so a forgetful agent shipped with ZERO red-team
+# gating). Its findings are SURFACED on every submit but are warn-tier ADVISORY here: the critic
+# is a guide, not a hard wall (the integrity gate is what blocks fabrication), so a legitimate
+# story is never hard-failed by an editorial nudge. Journalist-genre only (its checks read the
+# journalist envelope); for other genres we skip it.
+from agents.journalist import critique
 
 # Shared POST-size guard (single source of truth; genre-neutral, now under core/).
 from core import bundle_size
@@ -749,6 +763,50 @@ def run_integrity_report(bundle: dict, strict: bool) -> bool:
     return len(fatal) == 0
 
 
+def run_critique_report(bundle: dict) -> None:
+    """Run the red-team "hostile editor" critic and print its findings — NON-FATAL.
+
+    This is the wiring that makes critique.run_critique_checks part of EVERY submit instead
+    of an opt-in CLI the agent had to remember to run. The critic attacks the scoring.md axes
+    (Novelty / Timeliness / Non-circularity / Synthesis) and emits severity-tagged Findings.
+    Here every critique finding is treated as a WARN-tier ADVISORY: it is SURFACED loudly so
+    the agent sees it on every run, but it does NOT block submission — mirroring the narrative-
+    arc advisories. Rationale: the critic is a guide, not a hard wall (the integrity gate is the
+    thing that hard-blocks fabrication), and wiring it as fatal would risk blocking legitimate
+    stories. The critic's own --strict CLI flag still exists for an agent that wants the strict
+    self-check; submit deliberately keeps it advisory. Returns None — never affects exit status.
+
+    Journalist-genre only: the checks read the journalist envelope (finding/dek/visuals), so for
+    a non-journalist genre we skip the pass rather than emit spurious findings.
+    """
+    agent_type = bundle.get("agent_type") if isinstance(bundle, dict) else None
+    # Default/absent agent_type == journalist (see core/genre.resolve). Only run the critic
+    # for the journalist genre; other genres have no scoring.md axes to attack.
+    if agent_type not in (None, "journalist"):
+        return
+
+    findings = critique.run_critique_checks(bundle)
+
+    print("\nRED-TEAM CRITIQUE (hostile editor — advisory, non-fatal)")
+    print("  Attacks the scoring.md axes: Novelty / Timeliness / Non-circularity / Synthesis.")
+    if not findings:
+        print("  Clean — the finding survived the red-team pass. No editorial findings.")
+        return
+
+    # Group by severity for readable output, but NONE of these block: the whole pass is advisory
+    # in submit. (--strict at the critique CLI is the opt-in path that promotes warns to fatal.)
+    strong = [f for f in findings if f.severity in ("fatal", "warn")]
+    soft   = [f for f in findings if f.severity == "advisory"]
+    print(f"\n  {len(findings)} editorial finding(s) (advisory; do NOT block submission):\n")
+    for f in strong:
+        loc = f" @ {f.where}" if f.where else ""
+        print(f"    ! [{f.check}]{loc}: {f.message}")
+    for f in soft:
+        loc = f" @ {f.where}" if f.where else ""
+        print(f"    ~ [{f.check}]{loc}: {f.message}")
+    print("\n  These do not block submission. Address them so the finding survives a hostile editor.")
+
+
 def jsonschema_validate(bundle: dict, schema: dict) -> list[str]:
     """Validate bundle against the JSON Schema using the jsonschema library."""
     validator_cls = jsonschema.validators.validator_for(schema)
@@ -894,6 +952,11 @@ def main():
     if not integrity_ok:
         print("\nINTEGRITY GATE BLOCKED SUBMISSION — fix the fatal finding(s) above.")
         sys.exit(1)
+
+    # Red-team editorial critic — ALWAYS runs as part of submit (no longer opt-in). Surfaced
+    # but advisory: it never blocks, so a legitimate story is not hard-failed by an editorial
+    # nudge. Runs on both --dry-run and live submit, after the integrity gate.
+    run_critique_report(bundle)
 
     # Narrative-arc advisories — non-fatal coaching, never blocks a valid bundle.
     notes = advisory_notes(bundle)

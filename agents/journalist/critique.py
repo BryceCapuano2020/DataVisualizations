@@ -14,12 +14,22 @@ that were editorially broken in ways a human editor caught by hand:
   - Textbook pattern: meat consumption × longevity, the canonical ecological-fallacy
     example ("both track wealth").
 
-This module institutionalizes that human editor. It runs DETERMINISTIC "hostile editor"
+This module brings that human editor into the pipeline. It runs DETERMINISTIC "hostile editor"
 checks that attack the four `agents/journalist/scoring.md` rubric axes — Novelty, Timeliness,
 Non-circularity, Synthesis depth — and emits structured, severity-tagged findings that
-tell the agent EXACTLY what to fix. It is a guide, not the hard wall: by design most
-findings are advisory/warn (the integrity gate is what hard-blocks fabrication), but the
-two strongest tells — overclaim-on-a-weak-r and a textbook pattern — are surfaced loudly.
+tell the agent EXACTLY what to fix.
+
+WIRING / ENFORCEMENT (read this so you don't overstate what blocks):
+  * run_critique_checks is WIRED INTO submit.py's gate (run_critique_report) so it ALWAYS runs
+    on every submit and dry-run for the journalist genre — it is no longer an opt-in CLI the
+    agent had to remember to invoke.
+  * In that submit gate it is a guide, NOT a hard wall: every finding (including warn-tier) is
+    SURFACED loudly but treated as ADVISORY — it does not block submission. The integrity gate
+    (core/integrity.py) is the thing that hard-blocks fabrication; an editorial nudge must not
+    hard-fail a legitimate story.
+  * This module's OWN CLI (and --strict) is the opt-in strict path: standalone, --strict promotes
+    warn findings to fatal (exit 1). submit.py deliberately keeps the critic advisory regardless
+    of --strict, so wiring the red-team layer in can never block a valid bundle.
 
 Public API (mirrors integrity.py so the two feel like siblings):
 
