@@ -87,6 +87,14 @@ HISTORICAL_PERCENTILE_TOLERANCE = 0.01
 # genuinely forged/edited bound moves FAR more than this and is caught.
 CI_TOLERANCE = 1e-6
 
+# stats.robustness (leave-one-out / jackknife) recompute band. The jackknife is EXHAUSTIVE and
+# order-independent — NO RNG — so the gate's recompute reproduces every NUMERIC field (point,
+# max_abs_shift, loo_min/loo_max) to full float precision over identical rows. Reuse CI_TOLERANCE's
+# value: the same JSON serialize/parse roundtrip guard, NOT a fudge factor (a forged/edited number
+# moves FAR more). Booleans (sign_stable/sign_meaningful) and integer counts/index are compared
+# EXACTLY, not within this band.
+ROBUSTNESS_TOLERANCE = CI_TOLERANCE
+
 # Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are
 # JOURNALISM-EDITORIAL checks — they enforce the data-journalist genre's editorial guardrails,
 # not a universal property of a number. Their phrase constants and check logic now live in
@@ -290,6 +298,19 @@ try:
 except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _bootstrap_ci = None
     _BOOTSTRAP_CI_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
+
+# Same discipline for the leave-one-out (jackknife) influence core. leave_one_out_influence
+# recomputes a stats.robustness badge's DETERMINISTIC influence summary (point / max_abs_shift /
+# loo range / sign flags / most-influential unit) for the HEADLINE scalar of the visual's certified
+# statistic. We IMPORT and call it (never reimplement the jackknife) so the shipped summary matches
+# by construction; if the import fails a robustness badge is treated as unverifiable (a stat-linkage
+# failure), exactly like the cores above.
+try:
+    from catalog.derive import leave_one_out_influence as _leave_one_out_influence
+    _LOO_CORE_SOURCE = "catalog.derive (leave_one_out_influence)"
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _leave_one_out_influence = None
+    _LOO_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
 
 def _pearson(xs, ys):
@@ -559,6 +580,15 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     # that callable over the shipped rows, and recomputes the interval via catalog.derive.bootstrap_ci.
     if isinstance(stats.get("ci"), dict):
         _verify_ci(bundle, stats, where, findings)
+
+    # --- Check 1i: leave-one-out robustness badge — recompute & certify the DETERMINISTIC jackknife
+    # influence summary (point / max_abs_shift / loo range / sign flags / most-influential unit) for
+    # the headline scalar of whatever certified statistic this badge carries. Fires only when
+    # stats.robustness is present (a NO-OP otherwise — absent robustness never fails a story). The gate
+    # resolves the statistic via the SAME relationship/badge dispatch Check 1h uses, rebuilds that
+    # callable over the shipped rows, and recomputes the summary via catalog.derive.leave_one_out_influence.
+    if isinstance(stats.get("robustness"), dict):
+        _verify_robustness(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
     # This is the LEGACY heuristic for bivariate correlation badges WITHOUT explicit
@@ -2606,6 +2636,140 @@ def _verify_ci(bundle, stats, where, findings):
                 where,
             ))
     # else (point/low/high all within tolerance): verified clean — silence == pass.
+
+
+def _robustness_entity_key_for_badge(bundle, stats):
+    """Resolve the leave-out ENTITY-KEY callable for a robustness recompute, or None for per-row.
+
+    Within/panel regression badges leave out a whole ENTITY at a time (dropping one of an entity's
+    many rows is not the meaningful unit), so the builder stamps a per-ENTITY jackknife. To reproduce
+    it, the gate must drop by the SAME entity. This reuses the EXACT entity-key resolution
+    _ci_statistic_for_badge uses for the within branch — the lone declared panel key (iso3/fips/m49)
+    — so robustness's leave-out units match what the builder used. Every other badge type (and any
+    pooled regression) uses per-row leave-out, so this returns None there."""
+    model = stats.get("model")
+    is_regression = isinstance(model, dict) or stats.get("relationship") == "regression"
+    if not (is_regression and isinstance(model, dict) and model.get("within") is True):
+        return None  # not a within/panel badge -> per-row leave-out (entity_key=None).
+    src_id = stats.get("source_dataset_id")
+    ds = _dataset_by_id(bundle, src_id) if isinstance(src_id, str) and src_id else None
+    if ds is None:
+        return None
+    declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    cands = [k for k in ("iso3", "fips", "m49") if k in declared]
+    if len(cands) != 1:
+        # Ambiguous/absent key -> _ci_statistic_for_badge already refuses to build a statistic,
+        # so _verify_robustness will fail at the linkage stage; per-row here is a harmless fallback.
+        return None
+    field = cands[0]
+    return lambda row: row.get(field) if isinstance(row, dict) else None
+
+
+def _verify_robustness(bundle, stats, where, findings):
+    """Recompute & certify a stats.robustness badge: a DETERMINISTIC leave-one-out (jackknife)
+    influence summary for the HEADLINE scalar of whatever certified statistic this visual carries.
+
+    Resolves the statistic via _ci_statistic_for_badge (the SAME badge->statistic dispatch Check 1h
+    uses, reusing each relationship's recompute core), resolves the leave-out entity key the same way
+    the within verifier does (per-entity for within/panel badges, per-row otherwise), then recomputes
+    the summary with catalog.derive.leave_one_out_influence. The jackknife is EXHAUSTIVE and
+    order-independent (no RNG), so a clean badge matches every NUMERIC field to full float precision
+    (> ROBUSTNESS_TOLERANCE is fatal) and every BOOLEAN/INT field exactly; a real mismatch is a fatal
+    stat-verification finding (a forged summary is indistinguishable from a fabricated stat). A
+    robustness summary present on a badge with no recomputable statistic, or that the core cannot
+    reproduce, is a fatal stat-linkage finding (an unverifiable summary is treated like a fabricated
+    one)."""
+    rob = stats.get("robustness")
+    if not isinstance(rob, dict):
+        return  # defensive — caller only dispatches on an isinstance(dict) robustness.
+
+    if _leave_one_out_influence is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.robustness is present but the shared jackknife core "
+            "(catalog.derive.leave_one_out_influence) could not be imported, so the summary cannot "
+            "be recomputed and certified.",
+            where,
+        ))
+        return
+
+    # Resolve which certified statistic the summary is for, and the callable that recomputes its
+    # headline — the SAME dispatch stats.ci uses.
+    rows, statistic, headline = _ci_statistic_for_badge(bundle, stats)
+    if statistic is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.robustness is present but {headline}. A leave-one-out summary must attach to a "
+            "certified statistic the gate can recompute (a summary you cannot reproduce is "
+            "indistinguishable from a fabricated one) — drop stats.robustness or fix the badge it "
+            "certifies.",
+            where,
+        ))
+        return
+
+    entity_key = _robustness_entity_key_for_badge(bundle, stats)
+
+    # Recompute the summary with the SAME deterministic core (per-entity if a within badge).
+    try:
+        rec = _leave_one_out_influence(rows, statistic, entity_key=entity_key)
+    except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.robustness ({headline}) could not be recomputed: the shared jackknife core "
+            f"raised {type(e).__name__}: {e}.",
+            where,
+        ))
+        return
+    if not isinstance(rec, dict):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.robustness ({headline}) could not be recomputed from the shipped rows: the "
+            "statistic is undefined on the full sample or degenerates on too few leave-outs for a "
+            "summary. A robustness record the gate cannot reproduce is treated like a fabricated one.",
+            where,
+        ))
+        return
+
+    # Numeric fields: match to float precision (the jackknife is exhaustive & deterministic).
+    for key in ("point", "max_abs_shift", "loo_min", "loo_max"):
+        claimed = rob.get(key)
+        if not isinstance(claimed, (int, float)) or isinstance(claimed, bool):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.robustness.{key} must be a number to verify the leave-one-out summary.",
+                where,
+            ))
+            return
+        actual = rec[key]
+        if abs(float(actual) - float(claimed)) > ROBUSTNESS_TOLERANCE:
+            findings.append(Finding(
+                "stat-verification", SEVERITY["stat-verification"],
+                f"stats.robustness.{key}={float(claimed):+.6f} does NOT match the value recomputed by "
+                f"the deterministic leave-one-out jackknife over the shipped rows ({headline}): actual "
+                f"{key}={float(actual):+.6f} (|Δ|={abs(float(actual) - float(claimed)):.6g} > tol "
+                f"{ROBUSTNESS_TOLERANCE:g}). The jackknife is exhaustive and deterministic, so a clean "
+                "summary matches to float precision — a number you did not compute is prose. Fix "
+                "stats.robustness or the rows.",
+                where,
+            ))
+
+    # Boolean / integer / index fields: must match EXACTLY (no tolerance band).
+    for key in ("sign_stable", "sign_meaningful", "n", "most_influential_index"):
+        if key not in rob:
+            continue  # required-by-schema; skip here so a malformed bundle fails at validation.
+        claimed = rob.get(key)
+        actual = rec.get(key)
+        if claimed != actual:
+            findings.append(Finding(
+                "stat-verification", SEVERITY["stat-verification"],
+                f"stats.robustness.{key}={claimed!r} does NOT match the value recomputed by the "
+                f"deterministic leave-one-out jackknife over the shipped rows ({headline}): actual "
+                f"{key}={actual!r}. The jackknife is exhaustive and deterministic, so a clean summary "
+                "matches exactly — a value you did not compute is prose. Fix stats.robustness or the "
+                "rows.",
+                where,
+            ))
+    # else (all fields matched): verified clean — silence == pass.
 
 
 # Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are
