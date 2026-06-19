@@ -1427,10 +1427,10 @@ describe('enhanceSpec — units on axis titles (carried from backend columns)', 
     const walk = (s: unknown) => {
       if (!s || typeof s !== 'object') return;
       const rec = s as AnyRec;
-      const t = rec.encoding?.tooltip;
+      const t = (rec.encoding as AnyRec | undefined)?.tooltip;
       if (Array.isArray(t) && t.some((e: AnyRec) => e.field === 'gas_price')) tt = t as AnyRec[];
       for (const k of ['layer', 'concat', 'hconcat', 'vconcat']) {
-        if (Array.isArray(rec[k])) rec[k].forEach(walk);
+        if (Array.isArray(rec[k])) (rec[k] as unknown[]).forEach(walk);
       }
       if (rec.spec) walk(rec.spec);
     };
@@ -1439,5 +1439,168 @@ describe('enhanceSpec — units on axis titles (carried from backend columns)', 
     const byField = (f: string) => (tt as AnyRec[]).find(e => e.field === f) as AnyRec;
     expect(byField('gas_price').format).toBe('$,.2f'); // currency
     expect(byField('rate').format).toBe('.1%'); // fraction → percent
+  });
+});
+
+describe('enhanceSpec — acronym-aware axis titles', () => {
+  it('proper-cases known acronyms in a bare axis title', () => {
+    // A percent-unit field named with an acronym: the humanized title keeps "CPI"
+    // and "YoY" instead of "Cpi yoy", and gains the percent unit (the name has no
+    // "pct" token, so "(%)" is informative, not redundant).
+    const spec = {
+      mark: { type: 'circle' },
+      encoding: {
+        x: { field: 'cpi_yoy', type: 'quantitative' },
+        y: { field: 'new_yoy', type: 'quantitative' },
+      },
+    };
+    const rows = Array.from({ length: 20 }, (_, i) => ({ cpi_yoy: i, new_yoy: i }));
+    const cols = [
+      { name: 'cpi_yoy', type: 'number' as const, unit: '%' },
+      { name: 'new_yoy', type: 'number' as const, unit: '%' },
+    ];
+    const xAxes = collectAxes(enhanceSpec(spec as VegaLiteSpec, rows, cols), 'x');
+    const titled = xAxes.find(a => typeof a.title === 'string');
+    expect(titled?.title).toBe('CPI YoY (%)');
+  });
+
+  it('humanizes a bare acronym axis title even with no unit', () => {
+    // new_yoy carries no recognized unit; the axis title should still read "New YoY".
+    const spec = {
+      mark: { type: 'circle' },
+      encoding: {
+        x: { field: 'new_yoy', type: 'quantitative' },
+        y: { field: 'used_yoy', type: 'quantitative' },
+      },
+    };
+    const rows = Array.from({ length: 20 }, (_, i) => ({ new_yoy: i, used_yoy: i }));
+    const xAxes = collectAxes(enhanceSpec(spec as VegaLiteSpec, rows), 'x');
+    expect(xAxes.find(a => typeof a.title === 'string')?.title).toBe('New YoY');
+  });
+
+  it('upgrades a naive author title ("New yoy") but preserves a descriptive one', () => {
+    const spec = {
+      mark: { type: 'circle' },
+      encoding: {
+        x: { field: 'new_yoy', type: 'quantitative', title: 'New yoy' },
+        y: { field: 'used_yoy', type: 'quantitative', title: '12-month change, used vehicles' },
+      },
+    };
+    const rows = Array.from({ length: 20 }, (_, i) => ({ new_yoy: i, used_yoy: i }));
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows);
+    expect(collectAxes(enhanced, 'x').find(a => typeof a.title === 'string')?.title).toBe('New YoY');
+    // The genuine descriptive y title is left exactly as written (on the channel or
+    // its axis — gather both across the tree).
+    const yTitles: string[] = [];
+    const walkY = (s: unknown) => {
+      if (!s || typeof s !== 'object') return;
+      const rec = s as AnyRec;
+      const y = (rec.encoding as AnyRec | undefined)?.y as AnyRec | undefined;
+      if (y) {
+        if (typeof y.title === 'string') yTitles.push(y.title);
+        const ax = y.axis as AnyRec | undefined;
+        if (ax && typeof ax.title === 'string') yTitles.push(ax.title);
+      }
+      for (const k of ['layer', 'concat', 'hconcat', 'vconcat']) {
+        if (Array.isArray(rec[k])) (rec[k] as unknown[]).forEach(walkY);
+      }
+      if (rec.spec) walkY(rec.spec);
+    };
+    walkY(enhanced);
+    expect(yTitles).toContain('12-month change, used vehicles');
+    expect(yTitles).not.toContain('Used YoY'); // never re-cased a real title
+  });
+
+  it('humanizes a bare color legend title', () => {
+    const spec = {
+      mark: { type: 'circle' },
+      encoding: {
+        x: { field: 'new_yoy', type: 'quantitative' },
+        y: { field: 'used_yoy', type: 'quantitative' },
+        color: { field: 'cpi_yoy', type: 'quantitative' },
+      },
+    };
+    const rows = Array.from({ length: 20 }, (_, i) => ({ new_yoy: i, used_yoy: i, cpi_yoy: i }));
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows) as AnyRec;
+    let found: string | undefined;
+    const walk = (s: unknown) => {
+      if (!s || typeof s !== 'object') return;
+      const rec = s as AnyRec;
+      const color = (rec.encoding as AnyRec | undefined)?.color as AnyRec | undefined;
+      const legend = color?.legend as AnyRec | undefined;
+      if (legend && typeof legend.title === 'string') found = legend.title;
+      for (const k of ['layer', 'concat', 'hconcat', 'vconcat']) {
+        if (Array.isArray(rec[k])) (rec[k] as unknown[]).forEach(walk);
+      }
+      if (rec.spec) walk(rec.spec);
+    };
+    walk(enhanced);
+    expect(found).toBe('CPI YoY');
+  });
+});
+
+describe('enhanceSpec — segment/era legend relabeling', () => {
+  const segSpec = (field: string) => ({
+    layer: [
+      {
+        mark: { type: 'circle' },
+        encoding: {
+          x: { field: 'year', type: 'quantitative' },
+          y: { field: 'rel_price', type: 'quantitative' },
+          color: { field, type: 'nominal', title: field },
+        },
+      },
+    ],
+  });
+
+  function colorLegends(spec: unknown): AnyRec[] {
+    const out: AnyRec[] = [];
+    const walk = (s: unknown) => {
+      if (!s || typeof s !== 'object') return;
+      const rec = s as AnyRec;
+      const enc = rec.encoding as AnyRec | undefined;
+      for (const ch of ['color', 'fill']) {
+        const c = enc?.[ch] as AnyRec | undefined;
+        if (c && typeof c === 'object' && c.legend) out.push(c.legend as AnyRec);
+      }
+      for (const k of ['layer', 'concat', 'hconcat', 'vconcat']) {
+        if (Array.isArray(rec[k])) (rec[k] as unknown[]).forEach(walk);
+      }
+      if (rec.spec) walk(rec.spec);
+    };
+    walk(spec);
+    return out;
+  }
+
+  it('relabels a 0-indexed "segment" legend to 1-indexed "Era N" with a title', () => {
+    const rows = [
+      { year: 1960, rel_price: 90, segment: '0' },
+      { year: 1985, rel_price: 80, segment: '1' },
+      { year: 2010, rel_price: 60, segment: '2' },
+    ];
+    const legends = colorLegends(enhanceSpec(segSpec('segment') as VegaLiteSpec, rows));
+    expect(legends.length).toBeGreaterThan(0);
+    expect(legends[0].title).toBe('Era');
+    expect(legends[0].labelExpr).toContain('Era');
+    expect(legends[0].labelExpr).toContain('+ 1'); // 0-indexed → +1
+  });
+
+  it('uses "Group" for a cluster field', () => {
+    const rows = [
+      { year: 1, rel_price: 1, cluster: 0 },
+      { year: 2, rel_price: 2, cluster: 1 },
+    ];
+    const legends = colorLegends(enhanceSpec(segSpec('cluster') as VegaLiteSpec, rows));
+    expect(legends[0].title).toBe('Group');
+  });
+
+  it('leaves a non-segmentation color field (e.g. country) untouched', () => {
+    const rows = [
+      { year: 1, rel_price: 1, country: 'US' },
+      { year: 2, rel_price: 2, country: 'JP' },
+    ];
+    const legends = colorLegends(enhanceSpec(segSpec('country') as VegaLiteSpec, rows));
+    // No relabel legend was added (only the author title remains, no labelExpr).
+    for (const l of legends) expect(l.labelExpr).toBeUndefined();
   });
 });

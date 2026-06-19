@@ -265,6 +265,15 @@ function tidyAxesInView(spec: AnyRec, rows?: AnyRec[]): AnyRec {
 
 // Would a unit suffix on this (humanized) title be redundant — the title already
 // says "%", "$", "price", etc.? Avoids ugly "Yoy pct (%)" / "Gas price ($)".
+// Is this title merely the field name re-spaced (so it carries no thought beyond
+// what humanizeField would produce, and can be safely re-cased for acronyms)?
+// "New yoy" for new_yoy → true; "All-items CPI 12-month % change" → false.
+function isNaiveFieldTitle(title: unknown, field: string): boolean {
+  if (typeof title !== 'string') return false;
+  const norm = (s: string) => s.toLowerCase().replace(/[_\-\s]+/g, '');
+  return norm(title) === norm(field);
+}
+
 function titleConveysUnit(title: string, spec: UnitSpec): boolean {
   const t = title.toLowerCase();
   switch (spec.kind) {
@@ -303,21 +312,37 @@ function applyUnitToChannel(channel: AnyRec | undefined, unitOf: UnitResolver, r
       changed = true;
     }
   }
+  // When the axis title is bare — or is merely the field name re-spaced ("New yoy",
+  // which the agent often emits) — set an explicit humanized title with acronyms
+  // intact ("New YoY") plus the unit suffix when it adds information. A genuine
+  // descriptive author title ("12-month % change") is preserved.
   const authorTitle = channel.title ?? axis.title;
-  if (authorTitle === undefined) {
+  if (authorTitle === undefined || isNaiveFieldTitle(authorTitle, field)) {
+    const base = humanizeField(field);
     const suffix = unitTitleSuffix(spec);
-    if (suffix) {
-      const base = humanizeField(field);
-      // Suppress a suffix that adds nothing — but a currency qualifier ("/gal")
-      // is new information even when the name already implies dollars ("price").
-      const redundant = titleConveysUnit(base, spec) && !(spec.kind === 'currency' && spec.label);
-      if (!redundant) {
-        axis.title = `${base} ${suffix}`;
-        changed = true;
-      }
-    }
+    const redundant =
+      !suffix || (titleConveysUnit(base, spec) && !(spec.kind === 'currency' && spec.label));
+    axis.title = redundant ? base : `${base} ${suffix}`;
+    changed = true;
   }
   return changed ? { ...channel, axis } : channel;
+}
+
+// Humanize a bare legend title on a color/fill channel ("Cpi yoy" → "CPI YoY"),
+// leaving an author-written title alone. Segment/era entry relabeling is handled
+// separately, afterward.
+function humanizeLegendTitle(channel: AnyRec | undefined): AnyRec | undefined {
+  if (!channel || typeof channel !== 'object' || typeof channel.field !== 'string') return channel;
+  const legend: AnyRec = { ...(channel.legend ?? {}) };
+  if (legend.title === false) return channel; // legend explicitly hidden
+  const current = legend.title ?? channel.title;
+  // A genuine descriptive author title wins; a bare or naive field-name title is
+  // upgraded ("Cpi yoy" → "CPI YoY").
+  if (current !== undefined && current !== channel.field && !isNaiveFieldTitle(current, channel.field)) {
+    return channel;
+  }
+  legend.title = humanizeField(channel.field);
+  return { ...channel, legend };
 }
 
 // Apply unit hygiene to every positional channel in a spec tree (recurses through
@@ -335,6 +360,13 @@ function applyUnitsInView(spec: AnyRec, unitOf: UnitResolver, rows?: AnyRec[]): 
         encNext[ch] = tidied;
       }
     }
+    for (const ch of ['color', 'fill'] as const) {
+      const tidied = humanizeLegendTitle(enc[ch]);
+      if (tidied !== enc[ch]) {
+        if (encNext === enc) encNext = { ...enc };
+        encNext[ch] = tidied;
+      }
+    }
     if (encNext !== enc) next = { ...next, encoding: encNext };
   }
   for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
@@ -346,6 +378,82 @@ function applyUnitsInView(spec: AnyRec, unitOf: UnitResolver, rows?: AnyRec[]): 
   }
   if ((next as AnyRec).spec) {
     const inner = applyUnitsInView((next as AnyRec).spec, unitOf, rows);
+    if (inner !== (next as AnyRec).spec) next = { ...next, spec: inner };
+  }
+  return next;
+}
+
+// Integer-coded segmentation color fields (segment/era/cluster…) render a legend
+// of raw indices "0 / 1 / 2", which is meaningless to a reader. When the field's
+// values are consecutive non-negative integers, relabel the legend to human,
+// 1-indexed entries with a readable title ("Era 1 / 2 / 3", "Group 1 / 2 / 3").
+// Backend semantic labels (e.g. the year range per era) would be better still;
+// this is the honest frontend ceiling without inventing meaning.
+const ERA_FIELD_RE = /(^|_)(segment|era|regime|phase|epoch)$/i;
+const GROUP_FIELD_RE = /(^|_)(cluster|group|grp|typology)$/i;
+
+function segmentPrefix(field: unknown): string | null {
+  if (typeof field !== 'string') return null;
+  if (ERA_FIELD_RE.test(field)) return 'Era';
+  if (GROUP_FIELD_RE.test(field)) return 'Group';
+  return null;
+}
+
+// Sorted distinct values of a field across rows, but only when every value is a
+// non-negative integer (possibly nominal-string-coded "0"/"1"); else null.
+function integerLevels(rows: AnyRec[] | undefined, field: string): number[] | null {
+  if (!rows || !rows.length) return null;
+  const set = new Set<number>();
+  for (const r of rows) {
+    const raw = r?.[field];
+    const v =
+      typeof raw === 'number' ? raw : typeof raw === 'string' && raw.trim() !== '' ? Number(raw) : NaN;
+    if (!Number.isInteger(v) || v < 0) return null;
+    set.add(v);
+  }
+  return set.size ? [...set].sort((a, b) => a - b) : null;
+}
+
+function relabelChannelLegend(channel: AnyRec | undefined, rows?: AnyRec[]): AnyRec | undefined {
+  if (!channel || typeof channel !== 'object') return channel;
+  const prefix = segmentPrefix(channel.field);
+  if (!prefix) return channel;
+  const levels = integerLevels(rows, channel.field as string);
+  if (!levels || levels.length < 2 || levels.length > 12) return channel;
+  const offset = 1 - levels[0]; // 0-indexed data → +1; already 1-indexed → +0
+  const legend: AnyRec = { ...(channel.legend ?? {}) };
+  if (legend.title === undefined || legend.title === channel.field) legend.title = prefix;
+  if (legend.labelExpr === undefined) {
+    legend.labelExpr = `'${prefix} ' + (toNumber(datum.value) + ${offset})`;
+  }
+  return { ...channel, legend };
+}
+
+// Apply legend relabeling to every color/fill channel in a spec tree.
+function relabelSegmentLegends(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+  if (!spec || typeof spec !== 'object') return spec;
+  let next = spec;
+  const enc: AnyRec | undefined = spec.encoding;
+  if (enc) {
+    let encNext = enc;
+    for (const ch of ['color', 'fill'] as const) {
+      const relabeled = relabelChannelLegend(enc[ch], rows);
+      if (relabeled !== enc[ch]) {
+        if (encNext === enc) encNext = { ...enc };
+        encNext[ch] = relabeled;
+      }
+    }
+    if (encNext !== enc) next = { ...next, encoding: encNext };
+  }
+  for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
+    const arr = (next as AnyRec)[key];
+    if (Array.isArray(arr)) {
+      const mapped = arr.map(s => relabelSegmentLegends(s, rows));
+      if (mapped.some((s, i) => s !== arr[i])) next = { ...next, [key]: mapped };
+    }
+  }
+  if ((next as AnyRec).spec) {
+    const inner = relabelSegmentLegends((next as AnyRec).spec, rows);
     if (inner !== (next as AnyRec).spec) next = { ...next, spec: inner };
   }
   return next;
@@ -1556,9 +1664,31 @@ function addLayerTooltips(spec: AnyRec): AnyRec {
 // spaces to wrap on, gets clipped). Humanize any tooltip field that lacks a title.
 // Recurses through layered/faceted/concat subtrees so it reaches composite specs
 // (faceted views skip the per-mark enhancers entirely).
+// Common domain acronyms that should keep their casing instead of being
+// title-cased into "Cpi"/"Gdp". Keyed by lowercase token.
+const ACRONYMS: Record<string, string> = {
+  cpi: 'CPI', ppi: 'PPI', pce: 'PCE', gdp: 'GDP', gni: 'GNI', gnp: 'GNP',
+  yoy: 'YoY', mom: 'MoM', qoq: 'QoQ', saar: 'SAAR', sa: 'SA',
+  us: 'US', usa: 'USA', uk: 'UK', eu: 'EU', oecd: 'OECD',
+  fred: 'FRED', bls: 'BLS', eia: 'EIA', bea: 'BEA', imf: 'IMF',
+  vix: 'VIX', etf: 'ETF', ipo: 'IPO', roe: 'ROE', roi: 'ROI', pe: 'P/E',
+  co2: 'CO₂', usd: 'USD', eur: 'EUR', fx: 'FX',
+};
+
 function humanizeField(name: string): string {
   const s = name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
-  return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+  if (!s) return s;
+  // Proper-case word by word: known acronyms keep their casing; the first word is
+  // capitalized; later plain words stay lowercase (sentence case), so "cpi_yoy" →
+  // "CPI YoY", "new_yoy" → "New YoY", "rel_price" → "Rel price".
+  return s
+    .split(' ')
+    .map((w, i) => {
+      const known = ACRONYMS[w.toLowerCase()];
+      if (known) return known;
+      return i === 0 ? w.charAt(0).toUpperCase() + w.slice(1) : w;
+    })
+    .join(' ');
 }
 
 function titleTooltipEntry(t: AnyRec, unitOf?: UnitResolver, rows?: AnyRec[]): AnyRec {
@@ -1850,7 +1980,13 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows: AnyRec[] | undefined, unitOf:
   // Axis hygiene first, so it reaches BOTH the simple views we enhance below and
   // the hand-authored layered/faceted specs that pass straight through. Unit
   // hygiene (axis-title units + unit-derived formats) layers on right after.
-  let responsive = applyUnitsInView(tidyAxesInView(makeResponsive(spec as AnyRec), rows), unitOf, rows);
+  // Order: relabel segment/era legends BEFORE the generic legend-title humanizer in
+  // applyUnitsInView, so the "Era" title it sets isn't mistaken for an author title.
+  let responsive = applyUnitsInView(
+    relabelSegmentLegends(tidyAxesInView(makeResponsive(spec as AnyRec), rows), rows),
+    unitOf,
+    rows,
+  );
 
   // 1-D distribution strips (a `tick`/bare-point rug on a single quantitative
   // axis) smear into an unreadable line; convert them to a binned histogram so

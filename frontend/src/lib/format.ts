@@ -45,6 +45,9 @@ const RATIO_NAME_RE = /(^|[_\s])(return|returns|pct|percent|share|rate|ratio|gro
 // Aggregate-money fields (income, revenue, gdp) are usually in billions/millions,
 // where a bare "$" prefix misleads — those need an explicit backend unit.
 const CURRENCY_NAME_RE = /(price|cost|\busd\b|dollars?)/i;
+// ...but a "price" that is really a relative/index/ratio measure (rel_price,
+// price_index, price_level) is unitless, not dollars — never prefix "$".
+const NON_CURRENCY_RE = /(rel|relative|index|ratio|level)/i;
 
 /** Map a backend free-text unit string to a structured spec. */
 export function parseUnit(raw: string | undefined): UnitSpec | undefined {
@@ -92,7 +95,7 @@ export function inferUnit(field: string | undefined, values?: ReadonlyArray<unkn
     }
     return PLAIN;
   }
-  if (CURRENCY_NAME_RE.test(field)) return { kind: 'currency' };
+  if (CURRENCY_NAME_RE.test(field) && !NON_CURRENCY_RE.test(field)) return { kind: 'currency' };
   return PLAIN;
 }
 

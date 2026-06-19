@@ -76,6 +76,11 @@ describe('formatValue — currency / multiple / temperature', () => {
   it('infers currency from a price-like field name', () => {
     expect(formatValue(18500, { field: 'median_price' })).toBe('$18,500');
   });
+  it('does NOT treat a relative-price index as currency', () => {
+    // rel_price / price_index are unitless indices, not dollars — no "$".
+    expect(formatValue(100, { field: 'rel_price' })).toBe('100');
+    expect(formatValue(112.4, { field: 'price_index' })).toBe('112');
+  });
   it('formats a multiple with a × suffix', () => {
     expect(formatValue(3.21, { unit: '×' })).toBe('3.2×');
   });
