@@ -545,6 +545,43 @@ function dropZeroForLevelLine(yCh: AnyRec | undefined, rows?: AnyRec[]): AnyRec 
   return { ...yCh, scale: { zero: false } };
 }
 
+// The interactive hover shared by every line/area chart, mirroring the multi-series
+// pattern. NEAREST-BY-X-ONLY: a FULL-HEIGHT crosshair rule (encodes x, never y)
+// carries BOTH the nearest-x selection and the tooltip. Because the rule spans the
+// plot height, the hover voronoi is vertical strips, so the tooltip fires anywhere
+// along a column — you never have to land on the line itself. A second layer puts an
+// emphasized dot on the line at the hovered x.
+function lineHoverLayers(
+  xEnc: AnyRec | undefined,
+  yEnc: AnyRec | undefined,
+  tooltip: unknown,
+  emphasisColor: string,
+  emphasisSize = 110,
+): AnyRec[] {
+  const xField = (xEnc as AnyRec)?.field;
+  return [
+    {
+      params: [
+        {
+          name: 'hover',
+          select: { type: 'point', fields: [xField], nearest: true, on: 'pointerover', clear: 'pointerout' },
+        },
+      ],
+      mark: { type: 'rule', color: palette().inkMuted, strokeWidth: 1, strokeDash: [3, 3] },
+      encoding: {
+        x: xEnc,
+        opacity: { condition: { value: 0.8, param: 'hover', empty: false }, value: 0 },
+        tooltip,
+      },
+    },
+    {
+      transform: [{ filter: { param: 'hover', empty: false } }],
+      mark: { type: 'point', filled: true, color: emphasisColor, size: emphasisSize, stroke: cssBackground(), strokeWidth: 2 },
+      encoding: { x: xEnc, y: yEnc },
+    },
+  ];
+}
+
 // Upgrade a single-series LINE into a layered gradient-area + smooth line +
 // interactive crosshair (vertical rule, emphasized nearest point, tooltip).
 function enhanceLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
@@ -609,45 +646,9 @@ function enhanceLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
     encoding: baseEnc,
   });
 
-  // Invisible wide selectors that capture the nearest x on hover. The tooltip
-  // lives here so it fires anywhere along the band, not only dead-on the point.
-  layers.push({
-    params: [
-      {
-        name: 'hover',
-        select: {
-          type: 'point',
-          fields: [xField],
-          nearest: true,
-          on: 'pointerover',
-          clear: 'pointerout',
-        },
-      },
-    ],
-    mark: { type: 'point', size: 250, opacity: 0 },
-    encoding: { ...baseEnc, tooltip },
-  });
-
-  // Vertical crosshair rule under the hovered x.
-  layers.push({
-    transform: [{ filter: { param: 'hover', empty: false } }],
-    mark: { type: 'rule', color: palette().inkMuted, strokeWidth: 1, strokeDash: [3, 3] },
-    encoding: { x: enc.x },
-  });
-
-  // Emphasized point + tooltip at the hovered datum.
-  layers.push({
-    transform: [{ filter: { param: 'hover', empty: false } }],
-    mark: {
-      type: 'point',
-      filled: true,
-      color,
-      size: 110,
-      stroke: cssBackground(),
-      strokeWidth: 2,
-    },
-    encoding: { ...baseEnc, tooltip },
-  });
+  // Interactive nearest-x crosshair + tooltip (selector encodes x only, so the
+  // hover fires anywhere along the x column, not just dead-on a vertex).
+  layers.push(...lineHoverLayers(enc.x, yEnc, tooltip, color, 110));
 
   const { mark: _m, encoding: _e, ...rest } = spec;
   return { ...rest, layer: layers };
@@ -679,29 +680,8 @@ function enhanceArea(spec: AnyRec): AnyRec {
   const layers: AnyRec[] = [
     // The original area mark, untouched (preserves the gradient + line styling).
     { mark: spec.mark, encoding: baseEnc },
-    // Invisible wide selectors capture the nearest x and carry the tooltip.
-    {
-      params: [
-        {
-          name: 'hover',
-          select: { type: 'point', fields: [xField], nearest: true, on: 'pointerover', clear: 'pointerout' },
-        },
-      ],
-      mark: { type: 'point', size: 250, opacity: 0 },
-      encoding: { ...baseEnc, tooltip },
-    },
-    // Vertical crosshair under the hovered x.
-    {
-      transform: [{ filter: { param: 'hover', empty: false } }],
-      mark: { type: 'rule', color: palette().inkMuted, strokeWidth: 1, strokeDash: [3, 3] },
-      encoding: { x: enc.x },
-    },
-    // Emphasized point on the area edge at the hovered x.
-    {
-      transform: [{ filter: { param: 'hover', empty: false } }],
-      mark: { type: 'point', filled: true, color: accent, size: 90, stroke: cssBackground(), strokeWidth: 2 },
-      encoding: { ...baseEnc, tooltip },
-    },
+    // Nearest-x crosshair + tooltip (selector is x-only, same as the line path).
+    ...lineHoverLayers(enc.x, enc.y, tooltip, accent, 90),
   ];
 
   const { mark: _m, encoding: _e, ...rest } = spec;
@@ -1694,6 +1674,37 @@ function dropRedundantColorLegend(spec: AnyRec): AnyRec {
 // skip purely decorative marks (text/rule).
 const TOOLTIP_MARKS = new Set(['point', 'circle', 'square', 'bar', 'rect', 'area', 'line', 'tick', 'arc']);
 
+// Layered / hand-authored line charts (e.g. a raw series under a trend line) skip
+// the single-line enhancer, so they ship with no nearest-x hover — you'd have to
+// land exactly on a vertex. Append the same x-only crosshair + tooltip, keyed on
+// the primary data line. Leaves an already-interactive spec (any param) untouched,
+// and returns the spec unchanged when no plain data line is present.
+function addLayeredLineHover(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+  const layers: AnyRec[] = Array.isArray(spec.layer) ? spec.layer : [];
+  if (layers.length === 0) return spec;
+  const hasParam =
+    (Array.isArray(spec.params) && spec.params.length > 0) ||
+    layers.some(l => l && Array.isArray((l as AnyRec).params) && (l as AnyRec).params.length > 0);
+  if (hasParam) return spec; // already interactive — don't double-bind a hover
+  // Primary data line: a line mark with BOTH x and y field encodings (skips a
+  // threshold rule or a regression line whose y is a bare datum).
+  let primary: AnyRec | undefined;
+  for (const l of layers) {
+    if (markType(l) !== 'line') continue;
+    const e = (l as AnyRec).encoding as AnyRec | undefined;
+    if (e?.x?.field && e?.y?.field) {
+      primary = l;
+      break;
+    }
+  }
+  if (!primary) return spec;
+  const e = primary.encoding as AnyRec;
+  const xTip = isYearLikeChannel(e.x, rows) ? { ...e.x, format: 'd' } : e.x;
+  const tooltip = [xTip, e.y].filter(Boolean);
+  const color = seriesColor(primary, palette().accent);
+  return { ...spec, layer: [...layers, ...lineHoverLayers(e.x, e.y, tooltip, color, 110)] };
+}
+
 function addLayerTooltips(spec: AnyRec): AnyRec {
   if (!spec || typeof spec !== 'object') return spec;
   let next = spec;
@@ -1763,6 +1774,12 @@ function titleTooltipEntry(t: AnyRec, unitOf?: UnitResolver, rows?: AnyRec[]): A
   if (!t || typeof t !== 'object' || !t.field || t.aggregate) return t;
   let next = t;
   if (t.title === undefined) next = { ...next, title: humanizeField(String(t.field)) };
+  // A year value must read "2026", never "2,026" — give it an integer format before
+  // the unit logic can treat it as a large plain number.
+  if (t.format === undefined && t.type === 'quantitative' &&
+      isYearLikeChannel({ type: 'quantitative', field: t.field }, rows)) {
+    return { ...next, format: 'd' };
+  }
   // Give a quantitative tooltip value the unit's d3 format (fraction → "45.2%",
   // currency → "$3.40", large counts → "21k") when the author set none, so the
   // hovered number reads in the same unit as the axis and badge.
@@ -2072,7 +2089,16 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows: AnyRec[] | undefined, unitOf:
   // Composite (faceted/concat/repeat) views skip the per-mark enhancers, but a
   // redundant color legend on them is the most common clip — drop it here, and
   // give their otherwise-inert marks a default hover tooltip.
-  if (!isSimpleView(responsive)) return addLayerTooltips(dropRedundantColorLegend(responsive));
+  if (!isSimpleView(responsive)) {
+    // A layered line chart gets the nearest-x crosshair instead of per-mark
+    // exact-hover tooltips; if we add it, skip addLayerTooltips so the two don't
+    // fight over the same line marks.
+    if (Array.isArray((responsive as AnyRec).layer)) {
+      const hovered = addLayeredLineHover(responsive, rows);
+      if (hovered !== responsive) return dropRedundantColorLegend(hovered);
+    }
+    return addLayerTooltips(dropRedundantColorLegend(responsive));
+  }
 
   const mt = markType(responsive);
   const enc: AnyRec = (responsive as AnyRec).encoding ?? {};

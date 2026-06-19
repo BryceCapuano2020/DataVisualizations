@@ -267,6 +267,87 @@ describe('enhanceSpec — area charts get a hover crosshair + tooltip', () => {
   });
 });
 
+// ── Line charts: nearest-by-x hover (selector encodes x only) ──────────────
+
+describe('enhanceSpec — line hover is nearest-by-x (not 2-D)', () => {
+  // The hover selector layer is the one carrying a param named 'hover'.
+  const findSelector = (spec: unknown): AnyRec | undefined => {
+    let hit: AnyRec | undefined;
+    const walk = (s: unknown) => {
+      if (!s || typeof s !== 'object') return;
+      const rec = s as AnyRec;
+      const params = rec.params as AnyRec[] | undefined;
+      if (Array.isArray(params) && params.some(p => p?.name === 'hover')) hit = rec;
+      for (const k of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
+        if (Array.isArray(rec[k])) (rec[k] as unknown[]).forEach(walk);
+      }
+      if (rec.spec) walk(rec.spec);
+    };
+    walk(spec);
+    return hit;
+  };
+
+  it('single-series line: selector encodes x but NOT y, and projects nearest on x', () => {
+    const spec = {
+      mark: 'line',
+      encoding: { x: { field: 'year', type: 'quantitative' }, y: { field: 'temp', type: 'quantitative' } },
+    };
+    const rows = Array.from({ length: 30 }, (_, i) => ({ year: 1990 + i, temp: 20 + i }));
+    const sel = findSelector(enhanceSpec(spec as VegaLiteSpec, rows));
+    expect(sel).toBeDefined();
+    const enc = sel!.encoding as AnyRec;
+    expect(enc.x).toBeDefined();
+    expect(enc.y).toBeUndefined(); // x-only ⇒ nearest judged by x distance alone
+    const select = (sel!.params as AnyRec[])[0].select as AnyRec;
+    expect(select.nearest).toBe(true);
+    expect(select.fields).toEqual(['year']);
+  });
+
+  it('layered line chart (raw + trend) gains a nearest-x crosshair + tooltip', () => {
+    const spec = {
+      layer: [
+        { mark: { type: 'line', opacity: 0.55 }, encoding: { x: { field: 'year', type: 'quantitative' }, y: { field: 'temp', type: 'quantitative' } } },
+        { mark: { type: 'line', color: '#b3402a' }, transform: [{ regression: 'temp', on: 'year' }], encoding: { x: { field: 'year', type: 'quantitative' }, y: { field: 'temp', type: 'quantitative' } } },
+      ],
+    };
+    const rows = Array.from({ length: 30 }, (_, i) => ({ year: 1990 + i, temp: 20 + i }));
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows);
+    const sel = findSelector(enhanced);
+    expect(sel).toBeDefined();
+    expect((sel!.encoding as AnyRec).y).toBeUndefined();
+    // a crosshair rule and a tooltip-bearing layer were appended
+    const json = JSON.stringify(enhanced);
+    expect(json).toContain('"type":"rule"');
+    expect(json).toContain('"tooltip"');
+    // the two original line layers are still present (not replaced)
+    expect((enhanced as AnyRec).layer).toBeDefined();
+  });
+
+  it('does not double-bind hover on an already-interactive layered spec', () => {
+    const spec = {
+      layer: [
+        { mark: 'line', encoding: { x: { field: 'year', type: 'quantitative' }, y: { field: 'temp', type: 'quantitative' } },
+          params: [{ name: 'mine', select: { type: 'point' } }] },
+      ],
+    };
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, [{ year: 2000, temp: 1 }]);
+    // no 'hover' param was injected
+    expect(JSON.stringify(enhanced)).not.toContain('"name":"hover"');
+  });
+
+  it('formats a year tooltip value as an integer ("2026", not "2,026")', () => {
+    const spec = {
+      mark: 'line',
+      encoding: { x: { field: 'year', type: 'quantitative' }, y: { field: 'temp', type: 'quantitative' } },
+    };
+    const rows = Array.from({ length: 30 }, (_, i) => ({ year: 1997 + i, temp: i }));
+    const sel = findSelector(enhanceSpec(spec as VegaLiteSpec, rows));
+    const tip = (sel!.encoding as AnyRec).tooltip as AnyRec[];
+    const yearEntry = tip.find(t => t.field === 'year');
+    expect(yearEntry?.format).toBe('d');
+  });
+});
+
 // ── Choropleth: missing-data countries render as grey, not holes ───────────
 
 describe('enhanceSpec — choropleth fills unmatched countries grey', () => {
