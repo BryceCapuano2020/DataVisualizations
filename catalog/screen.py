@@ -82,6 +82,16 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
      journalist surfaces the gaps in one call instead of hand-testing pairs:
        python3 catalog/screen.py --within-sweep [--min-n N] [--top K] [--json]
 
+  10. UNIVERSE SCAN (the default exploratory reach) — "scan the whole space, then find who
+     breaks the rule." ONE pass over an outcome that UNIFIES three of the modes above: ranks
+     every joinable candidate by partial strength net of the wealth/size control (mode 2),
+     surfaces the top DEFIERS against that same joint fit (mode 4), AND flags any genuine
+     Simpson's sign-REVERSAL touching the outcome (mode 3). One structured result the agent
+     reads straight into Stage-2 candidate selection — so it stops cherry-picking a single
+     relationship and reaches for the whole space by default:
+       python3 catalog/screen.py --universe <id> [--predictors a,b,c|auto] \
+           [--year auto|YYYY] [--min-n N] [--top K] [--json]
+
     --control     one or more catalog dataset ids to hold constant (comma-separated).
                   Aliases: 'loggdp'->gdp-per-capita (the log happens inside residualize),
                   'hdi'->the HDI series if present. Default: gdp-per-capita (then hdi).
@@ -91,6 +101,8 @@ Three modes (all reuse derive.py's certified math — no OLS/Pearson reimplement
     --reversals   run the Simpson's sign-reversal scan (mode 3).
     --defiers     the outcome id for the defiers scan (mode 4): rank the entities that
                   most defy the certified joint fit (|residual_z|).
+    --universe    the outcome id for the unified universe scan (mode 10): ranked
+                  candidates + defiers + reversals in one pass.
     --typology    run the typology clustering (mode 5).
     --features    comma-separated feature dataset ids for --typology.
     --k           explicit cluster count for --typology (else silhouette pick over 2..6).
@@ -717,6 +729,82 @@ def screen_defiers(outcome_id, predictor_ids=None, year="auto", min_n=20, top=15
         "over": over, "under": under,
         "warnings": warnings,
         "n_candidates": n_candidates,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Mode U: UNIVERSE SCAN — the default exploratory reach (scan all, then break the rule).
+# ---------------------------------------------------------------------------
+# The agent's reflex was to cherry-pick ONE relationship; this makes "sweep the whole
+# space, control the default confound, THEN find who breaks the rule" the single default
+# move. It UNIFIES three existing modes around one outcome — it reimplements none of them:
+#   * screen_outcome  -> ranked candidate drivers by partial strength net of wealth (which
+#                        SURVIVE the control, which COLLAPSE).
+#   * screen_defiers  -> the entities that most defy that SAME certified joint fit.
+#   * screen_reversals_all -> any genuine Simpson's sign-reversal touching the outcome.
+# One structured result the agent reads straight into Stage-2 candidate selection.
+
+def screen_universe(outcome_id, predictor_ids=None, year="auto", min_n=20, top=15,
+                    data_dir=None):
+    """One-pass UNIVERSE SCAN for an outcome: rank every joinable candidate by partial
+    strength after the wealth/size control, surface the top DEFIERS against the joint
+    model, and flag any Simpson's sign-REVERSAL involving the outcome. Returns one dict
+    the agent uses directly in Stage-2 selection.
+
+    Composes (no math reimplemented — each sub-call runs derive.py's certified fits):
+      candidates : screen_outcome's `ranked` (auto predictors = the widest-overlap joining
+                   series, GDP kept) — each predictor's beta_std/partial_r net of the
+                   others (incl. wealth), its simple_r 'before', and whether it COLLAPSES.
+      over/under : screen_defiers on the SAME fit — top over/under |residual_z| entities.
+      reversals  : screen_reversals_all records whose pair INCLUDES the outcome (the honest
+                   sign-flips a single point estimate would hide).
+
+    year/min_n/top thread to the sub-calls. Degrades gracefully: if the multivariate fit is
+    not estimable (too few sources), `candidates`/`over`/`under` are empty with the sub-call
+    error carried in `candidates_error`/`defiers_error`, and `reversals` still runs (it needs
+    no fit). Returns an {"error": ...} record only when the outcome itself is unresolvable.
+    """
+    data_dir = Path(data_dir) if data_dir else DEFAULT_DATA_DIR
+
+    # Fail fast on an unresolvable outcome (shared front-end's guards) so the whole scan
+    # doesn't masquerade as "no findings" when the outcome id is simply wrong.
+    resolved = _resolve_outcome_predictors(outcome_id, predictor_ids, year, data_dir)
+    if "error" in resolved:
+        return resolved
+
+    outcome = screen_outcome(outcome_id, predictor_ids=predictor_ids, year=year,
+                             min_n=min_n, data_dir=data_dir)
+    defiers = screen_defiers(outcome_id, predictor_ids=predictor_ids, year=year,
+                             min_n=min_n, top=top, data_dir=data_dir)
+
+    # Reversals need no fit, so they run even when the multivariate model is underdetermined.
+    # Keep only flips whose pair touches the outcome — the ones this scan is responsible for.
+    rev_all = screen_reversals_all(min_n=min_n, data_dir=data_dir)
+    reversals = []
+    for dim, res in rev_all["by_dimension"].items():
+        for rec in res["records"]:
+            if outcome_id in rec["pair"]:
+                reversals.append({"dimension": dim, **rec})
+    reversals.sort(key=lambda r: r["starkness"], reverse=True)
+
+    fit_ok = "error" not in outcome
+    return {
+        "mode": "universe",
+        "outcome": outcome_id,
+        "year": outcome.get("year") if fit_ok else year,
+        "n": outcome.get("n") if fit_ok else None,
+        "predictors_used": outcome.get("predictors_used", []) if fit_ok else [],
+        "model": ({"r2": outcome["r2"], "adj_r2": outcome["adj_r2"], "k": outcome["k"]}
+                  if fit_ok else None),
+        "candidates": outcome["ranked"] if fit_ok else [],
+        "candidates_error": None if fit_ok else outcome["error"],
+        "over": defiers["over"][:top] if "error" not in defiers else [],
+        "under": defiers["under"][:top] if "error" not in defiers else [],
+        "defiers_error": defiers.get("error"),
+        "reversals": reversals[:top],
+        "reversal_dimensions": rev_all["dimensions"],
+        "warnings": outcome.get("warnings", []) if fit_ok else [],
+        "note": rev_all.get("note"),
     }
 
 
@@ -1994,6 +2082,76 @@ def _print_defiers(result, top):
         print(f"\n  WARNING: {w}")
 
 
+def _print_universe(result, top):
+    """Render the unified universe scan (mode U): ranked candidates, defiers, reversals."""
+    if result.get("error"):
+        print(f"ERROR: {result['error']}", file=sys.stderr)
+        sys.exit(1)
+    print("#" * 78)
+    print(f"UNIVERSE SCAN — sweep the whole space against {result['outcome']}, then break "
+          "the rule")
+    m = result["model"]
+    if m is not None:
+        r2 = m["r2"]
+        yr = result["year"] if result["year"] is not None else "(pooled)"
+        print(f"  cross-section year: {yr}    n: {result['n']}    k: {m['k']}    "
+              f"R^2: {('None' if r2 is None else f'{r2:.3f}')}")
+        print(f"  predictors swept: {', '.join(result['predictors_used'])}")
+    else:
+        print(f"  (multivariate fit not estimable: {result['candidates_error']})")
+    print("#" * 78)
+
+    # 1) Ranked candidates by partial strength net of the wealth/size control.
+    print("\nCANDIDATES — ranked by independent strength once the others (incl. wealth) "
+          "are held constant:")
+    cands = result["candidates"][:top]
+    if not cands:
+        print("  (none)")
+    else:
+        pid_w = max([len("predictor")] + [len(r["predictor_id"]) for r in cands] + [16])
+        header = (f"  {'#':>2}  {'predictor':<{pid_w}}  {'beta_std':>8}  {'partial':>7}  "
+                  f"{'simple_r':>8}  note")
+        print(header)
+        for rank, r in enumerate(cands, 1):
+            note = ("COLLAPSES" if r["collapses"]
+                    else ("severe-VIF" if r["severe_vif"] else ""))
+            print(f"  {rank:>2}  {r['predictor_id']:<{pid_w}}  {_fmt(r['beta_std'])}  "
+                  f"{_fmt(r['partial_r'])}  {_fmt(r['simple_r'])}  {note}")
+
+    # 2) The entities that most defy the joint model.
+    print("\nDEFIERS — entities that most break the joint model (largest |residual_z|):")
+    if result["defiers_error"]:
+        print(f"  (unavailable: {result['defiers_error']})")
+    else:
+        def _row(r):
+            print(f"    {str(r['label'])}  (resid_z {r['residual_z']:+.2f})")
+        print("  over-performers:")
+        for r in result["over"][:top] or []:
+            _row(r)
+        print("  under-performers:")
+        for r in result["under"][:top] or []:
+            _row(r)
+
+    # 3) Genuine Simpson's sign-reversals touching the outcome.
+    print(f"\nREVERSALS — Simpson's sign-flips involving {result['outcome']} "
+          f"(dims: {', '.join(result['reversal_dimensions'])}):")
+    revs = result["reversals"]
+    if not revs:
+        print("  (none — no pooled-vs-within sign reversal touches this outcome)")
+    else:
+        for r in revs:
+            a, b = r["pair"]
+            ps = "+" if r["pooled_r"] > 0 else "-"
+            ws = "+" if r["within_sign"] > 0 else "-"
+            print(f"  [{r['dimension']}] {a} x {b}: pooled {ps} but within every group "
+                  f"{ws} (starkness {r['starkness']:.2f})")
+
+    if result.get("note"):
+        print(f"\n  note: {result['note']}")
+    for w in result["warnings"]:
+        print(f"  WARNING: {w}")
+
+
 def _print_typology(result):
     """Render the typology clustering (mode 5): the k distinct entity profiles."""
     if result.get("error"):
@@ -2095,6 +2253,7 @@ def main():
     raw_predictors = None
     reversals = False
     defiers = None
+    universe = None
     typology = False
     raw_features = None
     change_point = None
@@ -2134,6 +2293,8 @@ def main():
             reversals = True; i += 1
         elif a == "--defiers":
             defiers = args[i + 1]; i += 2
+        elif a == "--universe":
+            universe = args[i + 1]; i += 2
         elif a == "--typology":
             typology = True; i += 1
         elif a == "--features":
@@ -2223,6 +2384,18 @@ def main():
             print(json.dumps(result, indent=2))
             return
         _print_defiers(result, top)
+        return
+
+    if universe is not None:
+        predictors = None
+        if raw_predictors and raw_predictors != "auto":
+            predictors = [p for p in raw_predictors.split(",") if p]
+        result = screen_universe(universe, predictor_ids=predictors, year=year,
+                                 min_n=min_n, top=top, data_dir=data_dir)
+        if as_json:
+            print(json.dumps(result, indent=2))
+            return
+        _print_universe(result, top)
         return
 
     if typology:
