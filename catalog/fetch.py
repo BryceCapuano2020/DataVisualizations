@@ -36,6 +36,7 @@ Stdlib only (runs in the scheduled agent environment; no pip installs).
 """
 
 import csv
+import hashlib
 import io
 import json
 import os
@@ -211,6 +212,66 @@ ISO3_TO_M49 = {
 
 def now_rfc3339() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---------------------------------------------------------------------------
+# Source-byte fingerprinting (ingest-time content provenance)
+#
+# Throughline recomputes every charted statistic FROM the rows bundled with a
+# chart, but it trusts that those rows faithfully match what the source served.
+# A fingerprint of the RAW fetched bytes closes that seam: a later commit can
+# thread it into bundle provenance and a re-verify step can re-fetch + re-hash
+# the source to prove the bundled data is what was actually served.
+#
+# Determinism rules (so the same payload always yields the same digest):
+#   - Hash ONLY the raw response bytes — never the URL, timestamp, or any
+#     metadata. The timestamp/url/length are RECORDED alongside the digest but
+#     are NOT part of the hashed content (they vary run-to-run; the bytes don't).
+#   - SHA-256 hex digest; a stable, OS-independent algorithm.
+# ---------------------------------------------------------------------------
+
+FINGERPRINT_ALGO: str = "sha256"
+
+
+def _fingerprint_bytes(raw: bytes, url: str) -> dict:
+    """Content fingerprint of one raw fetched payload + minimal re-fetch provenance.
+
+    Hashes ONLY `raw` (the bytes served) with SHA-256 — deterministic across OS,
+    process, and dict ordering. Records the retrieval `url`, byte length, the
+    algorithm name, and a retrieval timestamp so a later re-verify step can
+    re-fetch the same endpoint and re-hash to confirm the bundled rows match the
+    source. The timestamp is metadata, NOT hashed.
+    """
+    return {
+        "algorithm": FINGERPRINT_ALGO,
+        "digest": hashlib.sha256(raw).hexdigest(),
+        "bytes": len(raw),
+        "url": url,
+        "retrieved_at": now_rfc3339(),
+    }
+
+
+def _combine_fingerprints(parts: list) -> dict:
+    """Combine per-file fingerprints from a multi-request fetch into one stable
+    record (e.g. the ~51 per-state / per-county FRED CSVs behind one dataset).
+
+    Combining rule: hash the concatenation of the individual hex digests in
+    URL-sorted order, so the combined digest is INDEPENDENT of fetch/iteration
+    order and reproducible — any per-file byte change flips it. The combined
+    record reports the algorithm, the combined digest, the file count, the
+    summed byte length, and carries the sorted per-file `parts` so a re-verify
+    step can re-fetch and re-check each endpoint individually.
+    """
+    ordered = sorted(parts, key=lambda p: p["url"])
+    joined = "".join(p["digest"] for p in ordered).encode("ascii")
+    return {
+        "algorithm": FINGERPRINT_ALGO,
+        "digest": hashlib.sha256(joined).hexdigest(),
+        "files": len(ordered),
+        "bytes": sum(p["bytes"] for p in ordered),
+        "retrieved_at": now_rfc3339(),
+        "parts": ordered,
+    }
 
 
 def http_get(url: str, timeout: int = 60, user_agent: str = None) -> bytes:
@@ -449,6 +510,7 @@ def fetch_country_entry(entry: dict, raw_bytes: bytes) -> tuple[list, list, dict
         "distinct_iso3": len({r[0] for r in out_rows}),
         "m49_mapped": matched_geo,
         "m49_unmapped": total - matched_geo,
+        "source_fingerprint": _fingerprint_bytes(raw_bytes, entry.get("source_url", "")),
     }
     return out_headers, out_rows, coverage
 
@@ -530,12 +592,14 @@ def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
 
     out_headers = ["fips", "state", "year", out_value_col]
     out_rows = []
+    fingerprints = []
     states_ok = 0
     states_failed = []
     for usps, (fips, name) in sorted(USPS_TO_FIPS.items()):
         url = url_template.replace("{STATE}", usps)
         try:
             raw = http_get_retry(url, timeout=40)
+            fingerprints.append(_fingerprint_bytes(raw, url))
             obs = _parse_fred_csv(raw)
             annual = _annual_reduce(obs, reduce_mean)
             for year, value in sorted(annual.items()):
@@ -556,6 +620,7 @@ def fetch_us_state_entry(entry: dict) -> tuple[list, list, dict]:
         "states_failed": states_failed,
         "distinct_fips": len({r[0] for r in out_rows}),
         "success_rate": success_rate,
+        "source_fingerprint": _combine_fingerprints(fingerprints),
     }
 
     if success_rate < COVERAGE_THRESHOLD_PCT:
@@ -604,6 +669,7 @@ def fetch_county_entry(entry: dict) -> tuple[list, list, dict]:
 
     out_headers = ["fips", "county", "year", out_value_col]
     out_rows = []
+    fingerprints = []
     counties_ok = 0
     counties_failed = []
     for fips5, county_name in roster:
@@ -611,6 +677,7 @@ def fetch_county_entry(entry: dict) -> tuple[list, list, dict]:
         url = url_template.replace("{FIPS}", fips5)
         try:
             raw = http_get_retry(url, timeout=40)
+            fingerprints.append(_fingerprint_bytes(raw, url))
             obs = _parse_fred_csv(raw)
             annual = _annual_reduce(obs, reduce_mean)
             for year, value in sorted(annual.items()):
@@ -630,6 +697,7 @@ def fetch_county_entry(entry: dict) -> tuple[list, list, dict]:
         "counties_failed": counties_failed,
         "distinct_fips": len({r[0] for r in out_rows}),
         "success_rate": success_rate,
+        "source_fingerprint": _combine_fingerprints(fingerprints),
     }
 
     if success_rate < COVERAGE_THRESHOLD_PCT:
@@ -668,6 +736,7 @@ def fetch_stooq(ticker: str, *, source_url: str = None,
     ticker = ticker.strip().lower()
     url = source_url or STOOQ_BASE_URL.replace("{TICKER}", ticker)
     raw = http_get(url, timeout=timeout)
+    fingerprint = _fingerprint_bytes(raw, url)
 
     text = raw.decode("utf-8-sig").strip()
     # Stooq signals an unknown/empty ticker with the literal body "No data".
@@ -730,6 +799,7 @@ def fetch_stooq(ticker: str, *, source_url: str = None,
         "first_date": out_rows[0][1],
         "last_date": out_rows[-1][1],
         "source_url": url,
+        "source_fingerprint": fingerprint,
     }
     return out_headers, out_rows, coverage
 
@@ -773,6 +843,7 @@ def fetch_fred_series(series_id: str, *, source_url: str = None,
     """
     url = source_url or FRED_SERIES_URL.replace("{SERIES}", series_id)
     raw = http_get(url, timeout=timeout)
+    fingerprint = _fingerprint_bytes(raw, url)
 
     obs = _parse_fred_series_csv(raw)
     series_upper = series_id.strip().upper()
@@ -792,6 +863,7 @@ def fetch_fred_series(series_id: str, *, source_url: str = None,
         "first_date": out_rows[0][1],
         "last_date": out_rows[-1][1],
         "source_url": url,
+        "source_fingerprint": fingerprint,
     }
     return out_headers, out_rows, coverage
 
@@ -877,6 +949,7 @@ def fetch_classifications(classifications: list) -> dict:
         dim = src["dimension"]                       # 'region' | 'income_group'
         url = src["source_url"]
         raw = http_get(url)
+        fingerprint = _fingerprint_bytes(raw, url)
         raw_path = DATA_DIR / f"classification-{src['id']}.raw"
         _atomic_write_bytes(raw_path, raw)
         by_iso = parse_owid_categorical(raw, src["value_header"])
@@ -891,6 +964,7 @@ def fetch_classifications(classifications: list) -> dict:
             "dimension": dim, "source_url": url,
             "publisher": src.get("publisher"), "license": src.get("license"),
             "distinct_iso3": len(by_iso),
+            "source_fingerprint": fingerprint,
         }
     payload = {
         "version": 1,
@@ -986,6 +1060,10 @@ def write_outputs(entry: dict, headers: list, rows: list, coverage: dict):
         "source_url": entry.get("source_url"),
         "publisher": entry.get("publisher"),
         "license": entry.get("license"),
+        # Content fingerprint of the raw fetched bytes (ingest-time provenance for
+        # later re-verify). Surfaced top-level for downstream consumers; the same
+        # record also rides inside key_coverage from the fetch path.
+        "source_fingerprint": coverage.get("source_fingerprint"),
     }
     _atomic_write_text(meta_path, json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
     return csv_path, meta

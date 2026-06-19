@@ -32,7 +32,8 @@ catalog/
   data/                materialized outputs (created by fetch.py)
     <id>.raw           the exact bytes fetched (OWID CSV; FRED entries store a marker)
     <id>.csv           TIDY LONG: one row per observation, string-typed join key
-    <id>.meta.json     {retrieved_at, row_count, key_coverage, source_url, publisher, license}
+    <id>.meta.json     {retrieved_at, row_count, key_coverage, source_url, publisher,
+                        license, source_fingerprint}  # SHA-256 of the raw fetched bytes
     classifications.json  iso3 -> {country, region, income_group} categorical lookup
                           (NOT a tidy series — see "Entity classification" below)
 ```
