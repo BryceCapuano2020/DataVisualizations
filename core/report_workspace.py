@@ -443,6 +443,77 @@ class ReportWorkspace:
         self._touch(manifest, now)
         return dest
 
+    # -- merge (fan-out consolidation) ------------------------------------
+
+    # The manifest provenance sections folded by merge() — NOT "bundle"/slug/status,
+    # which belong to the orchestrator's final report alone.
+    _MERGE_SECTIONS = (
+        ("raw", RAW_DIRNAME),
+        ("derived", DERIVED_DIRNAME),
+        ("scripts", SCRIPTS_DIRNAME),
+    )
+
+    def merge(self, other: "ReportWorkspace", copy_files: bool = True, now: str | None = None) -> "ReportWorkspace":
+        """Fold another workspace's PROVENANCE into this one (fan-out consolidation).
+
+        The lead-editor doctrine fans out one researcher subagent per beat, each
+        fetching raw bytes into its OWN workspace so they never race a shared
+        manifest. The orchestrator then calls merge() to consolidate every
+        researcher's `raw`/`derived`/`scripts` lineage into the final story
+        workspace, preserving the raw-byte -> manifest auditability that single-agent
+        runs have. Returns self (chainable).
+
+        Merges ONLY provenance: `other`'s `raw[]`, `derived[]`, and `scripts[]`
+        entries are upserted into this manifest by filename (reusing the same dedup
+        as register_*). The `bundle` section, slug, status, and title are NEVER
+        merged — the final bundle is the orchestrator's alone.
+
+        When `copy_files=True` (default), each merged raw/derived/script file is
+        physically copied from `other`'s dir into this workspace's matching dir
+        (created as needed), so the bytes — not just the manifest record — land here.
+
+        COLLISION RULE — when both workspaces carry a file with the SAME filename
+        (within the same section):
+          * identical sha256  -> deduped silently (the same source fetched by two
+            researchers is expected and fine).
+          * different sha256  -> raises ValueError naming the filename and both
+            workspace slugs, so the orchestrator namespaces/renames before merging.
+            Never silently overwrites.
+
+        Bumps `updated_at`. Adds no manifest fields.
+        """
+        manifest = self.read_manifest()
+        other_manifest = other.read_manifest()
+
+        # Pre-validate every collision across all sections BEFORE mutating, so a
+        # conflict aborts cleanly without a half-applied merge.
+        for section, _dirname in self._MERGE_SECTIONS:
+            existing = {e["filename"]: e for e in manifest.get(section, [])}
+            for entry in other_manifest.get(section, []):
+                prior = existing.get(entry["filename"])
+                if prior is not None and prior.get("sha256") != entry.get("sha256"):
+                    raise ValueError(
+                        f"merge collision on {section} file {entry['filename']!r}: "
+                        f"workspaces {self.slug!r} and {other.slug!r} carry different "
+                        "content under the same name; namespace/rename before merging."
+                    )
+
+        for section, dirname in self._MERGE_SECTIONS:
+            entries = manifest.setdefault(section, [])
+            existing = {e["filename"]: e for e in entries}
+            for entry in other_manifest.get(section, []):
+                filename = entry["filename"]
+                if copy_files and filename not in existing:
+                    src = os.path.join(other.root, dirname, filename)
+                    if os.path.isfile(src):
+                        dest_dir = os.path.join(self.root, dirname)
+                        os.makedirs(dest_dir, exist_ok=True)
+                        shutil.copy2(src, os.path.join(dest_dir, filename))
+                _upsert_by_filename(entries, entry)
+
+        self._touch(manifest, now)
+        return self
+
     # -- finalize / rename / archive --------------------------------------
 
     def _record_bundle(self, bundle, status: str, now: str | None) -> str:

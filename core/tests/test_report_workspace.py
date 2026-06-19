@@ -389,6 +389,95 @@ class TestArchive(WorkspaceTestBase):
         self.assertEqual(rw.REJECT_BEHAVIOR, "archive")
 
 
+class TestMerge(WorkspaceTestBase):
+    """merge() folds a researcher workspace's provenance into the orchestrator's."""
+
+    def _researcher(self, slug, raw_name="raw.csv", raw_bytes=b"a,b\n1,2\n",
+                    der_name="der.csv", der_bytes=b"k,v\nA,3\n", now=T0):
+        ws = self.ws(slug=slug, title=slug, now=now)
+        ws.register_raw(self.write_file(f"{slug}-{raw_name}", raw_bytes),
+                        source=f"http://example.com/{raw_name}", dest_filename=raw_name, now=now)
+        ws.register_derived(self.write_file(f"{slug}-{der_name}", der_bytes),
+                            produced_by="d.py", dest_filename=der_name, now=now)
+        return ws
+
+    def test_merges_both_sets_and_copies_files(self):
+        target = self.ws(slug="story", now=T0)
+        target.register_raw(self.write_file("t-raw.csv", b"x"),
+                            source="s", dest_filename="t-raw.csv", now=T0)
+        other = self._researcher("beat-1")
+
+        ret = target.merge(other, now=T1)
+        self.assertIs(ret, target)  # chainable
+
+        m = target.read_manifest()
+        self.assertEqual({e["filename"] for e in m["raw"]}, {"t-raw.csv", "raw.csv"})
+        self.assertEqual({e["filename"] for e in m["derived"]}, {"der.csv"})
+        # Bytes physically landed in the target's dirs.
+        self.assertTrue(os.path.isfile(os.path.join(target.raw_dir, "raw.csv")))
+        self.assertTrue(os.path.isfile(os.path.join(target.derived_dir, "der.csv")))
+
+    def test_merges_scripts(self):
+        target = self.ws(slug="story", now=T0)
+        other = self.ws(slug="beat", title="beat", now=T0)
+        other.register_script(self.write_file("fetch.py", b"# fetch"),
+                              purpose="fetch beat data", now=T0)
+        target.merge(other, now=T1)
+        m = target.read_manifest()
+        self.assertEqual(m["scripts"][0]["filename"], "fetch.py")
+        self.assertTrue(os.path.isfile(os.path.join(target.scripts_dir, "fetch.py")))
+
+    def test_identical_filename_and_content_dedups_silently(self):
+        target = self._researcher("story", now=T0)
+        # A second researcher fetched the very same bytes under the same name.
+        other = self._researcher("beat", now=T0)
+        target.merge(other, now=T1)
+        m = target.read_manifest()
+        self.assertEqual(len(m["raw"]), 1)      # single entry, no duplicate
+        self.assertEqual(len(m["derived"]), 1)
+
+    def test_same_filename_different_content_raises_naming_file(self):
+        target = self._researcher("story", raw_bytes=b"version-one", now=T0)
+        other = self._researcher("beat", raw_bytes=b"version-two-differs", now=T0)
+        with self.assertRaises(ValueError) as cm:
+            target.merge(other, now=T1)
+        self.assertIn("raw.csv", str(cm.exception))
+        self.assertIn("story", str(cm.exception))
+        self.assertIn("beat", str(cm.exception))
+
+    def test_collision_aborts_before_mutating(self):
+        # raw.csv conflicts; der.csv would otherwise merge. A conflict must leave the
+        # target manifest untouched (validate-all-before-apply).
+        target = self._researcher("story", raw_bytes=b"one",
+                                  der_name="only-mine.csv", now=T0)
+        other = self._researcher("beat", raw_bytes=b"two-differs",
+                                 der_name="theirs.csv", now=T0)
+        before = target.read_manifest()
+        with self.assertRaises(ValueError):
+            target.merge(other, now=T1)
+        self.assertEqual(target.read_manifest(), before)  # no partial merge
+
+    def test_copy_files_false_merges_manifest_only(self):
+        target = self.ws(slug="story", now=T0)
+        other = self._researcher("beat", now=T0)
+        target.merge(other, copy_files=False, now=T1)
+        m = target.read_manifest()
+        self.assertEqual({e["filename"] for e in m["raw"]}, {"raw.csv"})
+        # Manifest merged, but no bytes copied.
+        self.assertFalse(os.path.isfile(os.path.join(target.raw_dir, "raw.csv")))
+        self.assertFalse(os.path.isfile(os.path.join(target.derived_dir, "der.csv")))
+
+    def test_bumps_updated_at_and_leaves_bundle_status_alone(self):
+        target = self.ws(slug="story", now=T0)
+        other = self._researcher("beat", now=T0)
+        target.merge(other, now=T1)
+        m = target.read_manifest()
+        self.assertEqual(m["updated_at"], T1)
+        self.assertEqual(m["slug"], "story")            # slug not merged
+        self.assertEqual(m["status"], rw.STATUS_WORKING)  # status not merged
+        self.assertIsNone(m["bundle"])                   # bundle not merged
+
+
 class TestFinalizeOnSubmit(WorkspaceTestBase):
     def test_creates_workspace_when_absent_and_finalizes(self):
         bundle = {"slug": "auto-made", "title": "Auto", "datasets": []}
