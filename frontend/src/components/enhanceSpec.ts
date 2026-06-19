@@ -249,13 +249,62 @@ function tidyContinuousAxis(channel: AnyRec, rows?: AnyRec[]): AnyRec {
   return { ...channel, axis };
 }
 
+// Decade-spaced tick values for an ORDINAL/band year axis (a heatmap column axis,
+// a year bar chart). An ordinal axis labels every category, so 40+ annual columns
+// smear "1985 1990 1995 …" together; thin to round-decade years actually present
+// in the data. Returns the RAW category values (string or number) so they match the
+// scale domain. Undefined when the field isn't year-like or isn't crowded.
+function ordinalYearTicks(field: unknown, rows?: AnyRec[]): (string | number)[] | undefined {
+  if (typeof field !== 'string' || !rows || !rows.length) return undefined;
+  const byYear = new Map<number, string | number>(); // year → its raw cell value
+  let nonYear = 0;
+  for (const r of rows) {
+    const v = r?.[field];
+    if (v === undefined || v === null) continue;
+    let y: number | undefined;
+    if (typeof v === 'number') y = v;
+    else if (typeof v === 'string' && /^\d{4}$/.test(v.trim())) y = parseInt(v.trim(), 10);
+    if (y !== undefined && Number.isInteger(y) && y >= 1500 && y <= 2100) {
+      if (!byYear.has(y)) byYear.set(y, v);
+    } else {
+      nonYear++;
+    }
+  }
+  if (nonYear > 0) return undefined; // a non-year category snuck in — leave it alone
+  const nameYear = /(^|[_\s])(year|yr)s?([_\s]|$)/i.test(field);
+  if (!nameYear && byYear.size === 0) return undefined;
+  const years = [...byYear.keys()].sort((a, b) => a - b);
+  if (years.length <= 8) return undefined; // few enough columns to label every one
+  for (const step of [5, 10, 20, 25, 50]) {
+    const picked = years.filter(y => y % step === 0);
+    if (picked.length >= 2 && picked.length <= 8) return picked.map(y => byYear.get(y)!);
+  }
+  return undefined;
+}
+
+// Thin a crowded ordinal/band year axis to decade labels. Respects an author tick
+// list that is already sparse (≤8); only overrides a dense one (the crowding cause).
+function tidyOrdinalYearAxis(channel: AnyRec, rows?: AnyRec[]): AnyRec {
+  const av = channel.axis?.values;
+  if (Array.isArray(av) && av.length <= 8) return channel; // author already sparse
+  const ticks = ordinalYearTicks(channel.field, rows);
+  if (!ticks) return channel;
+  const axis: AnyRec = { ...(channel.axis ?? {}), values: ticks };
+  if (axis.labelAngle === undefined) axis.labelAngle = 0;
+  return { ...channel, axis };
+}
+
 // Dispatch axis hygiene by scale/type: log axes get decade tidying, other
-// continuous (quantitative/temporal) axes get the crowd-proofing above.
+// continuous (quantitative/temporal) axes get the crowd-proofing above, and an
+// ordinal/band year axis gets its labels thinned to decades.
 function tidyAxis(channel: AnyRec | undefined, rows?: AnyRec[]): AnyRec | undefined {
   if (!channel || typeof channel !== 'object') return channel;
   if (isLogChannel(channel)) return tidyLogAxis(channel);
   if (channel.type === 'quantitative' || channel.type === 'temporal') {
     return tidyContinuousAxis(channel, rows);
+  }
+  if (channel.type === 'ordinal' || channel.type === 'nominal') {
+    return tidyOrdinalYearAxis(channel, rows);
   }
   return channel;
 }

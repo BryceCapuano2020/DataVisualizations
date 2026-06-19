@@ -236,6 +236,48 @@ describe('enhanceSpec — year/continuous axis hygiene', () => {
       for (const v of vals) expect(v).toBeLessThanOrEqual(hi);
     }
   });
+
+  it('thins a crowded ORDINAL/band year axis (heatmap columns) to decade labels', () => {
+    // 45 annual columns with the agent's every-5-year labels → a smear; thin them.
+    const rows = Array.from({ length: 45 }, (_, i) => ({ year: 1981 + i, station: 'A', swe: i }));
+    const spec = {
+      mark: 'rect',
+      encoding: {
+        x: { field: 'year', type: 'ordinal', axis: { values: [1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025], labelAngle: 0 } },
+        y: { field: 'station', type: 'nominal' },
+        color: { field: 'swe', type: 'quantitative' },
+      },
+    };
+    const ax = collectAxes(enhanceSpec(spec as VegaLiteSpec, rows), 'x')[0];
+    const vals = ax.values as number[];
+    expect(Array.isArray(vals)).toBe(true);
+    expect(vals.length).toBeLessThanOrEqual(8); // thinned from 9
+    expect(vals).toEqual([1990, 2000, 2010, 2020]); // round decades present in data
+  });
+
+  it('leaves an ordinal year axis alone when the author tick list is already sparse', () => {
+    const rows = Array.from({ length: 45 }, (_, i) => ({ year: 1981 + i, station: 'A', swe: i }));
+    const spec = {
+      mark: 'rect',
+      encoding: {
+        x: { field: 'year', type: 'ordinal', axis: { values: [1990, 2010] } },
+        y: { field: 'station', type: 'nominal' },
+        color: { field: 'swe', type: 'quantitative' },
+      },
+    };
+    const ax = collectAxes(enhanceSpec(spec as VegaLiteSpec, rows), 'x')[0];
+    expect(ax.values).toEqual([1990, 2010]); // untouched
+  });
+
+  it('does not thin a non-year ordinal axis (categories stay)', () => {
+    const rows = [{ region: 'North', v: 1 }, { region: 'South', v: 2 }, { region: 'East', v: 3 }];
+    const spec = {
+      mark: 'bar',
+      encoding: { x: { field: 'region', type: 'ordinal' }, y: { field: 'v', type: 'quantitative' } },
+    };
+    const ax = collectAxes(enhanceSpec(spec as VegaLiteSpec, rows), 'x')[0] ?? {};
+    expect(ax.values).toBeUndefined();
+  });
 });
 
 // ── Area chart gets hover interaction ──────────────────────────────────────
