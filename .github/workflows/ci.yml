@@ -55,6 +55,9 @@ jobs:
       - name: Test agents/market_research/tests
         run: python3 -m unittest discover -s agents/market_research/tests -p "test_*.py" -v
 
+      - name: Test agents/industry_forecaster/tests
+        run: python3 -m unittest discover -s agents/industry_forecaster/tests -p "test_*.py" -v
+
       - name: Test catalog/tests
         run: python3 -m unittest discover -s catalog/tests -p "test_*.py" -v
 
