@@ -538,6 +538,61 @@ integrity gate recomputes identical numbers.
   wording on a decomposition and fails the bundle.** Guardrails are FATAL: a near-zero
   unadjusted association (nothing to decompose) and a severely collinear adjustor set (VIF>10,
   the adjusted association is an artifact) both fail the gate.
+- **`screen.py --within <outcome_id> --predictors a,b,c [--entities X,Y,Z]` — the WITHIN /
+  FIXED-EFFECTS move; reach for it when a cross-section beta might just be cross-entity
+  confounding and you want to ask "WITHIN one entity over time, does the predictor still move
+  the outcome?"** Inner-joins the outcome + predictors on their shared `[entity, year]` key,
+  demeans every variable by its entity mean (absorbing time-invariant entity levels), refits,
+  and reports each predictor's WITHIN beta against its POOLED (between-entity) beta — **the
+  within-vs-between gap is the finding** (the Easterlin-type case where the two disagree). Sweep
+  the whole catalog for the starkest gaps with `screen.py --within-sweep [--top K]`. Ship it with
+  `BundleBuilder.add_within_regression(outcome_id, predictor_ids, entities=...)`, which ships the
+  RAW joined panel rows verbatim + a certified within `model` badge (`within: true`, `n_entities`)
+  and a demeaned within-transformation scatter by default. The integrity gate **recomputes the
+  within fit** (demean by the entity key, refit) from the shipped rows, so **never hand-type the
+  betas**; the parents are auto-added FULL (the whole time range, never year-trimmed — a within
+  fit needs every year). `add_within_regression_from_dataset(ds, entity=, outcome=, predictors=)`
+  is the fresh-data twin. (Core: `catalog.derive.within_regress`.)
+  ```
+  python3 catalog/screen.py --within life-satisfaction --predictors gdp-per-capita
+  ```
+- **`screen.py --change-point <id> --entity <key-or-label> [--value <col>]` — the CHANGE-POINT /
+  REGIME move; reach for it when one entity's time series is NOT a single slope and the break
+  itself is the story** ("the trend snaps into N segments"). Deterministically segments one
+  entity's series sliced from a panel (fixed binary segmentation, zero randomness); a multi-entity
+  panel REQUIRES `--entity`. Sweep the catalog for the sharpest breaks with
+  `screen.py --scan-change-points [--top K]`. Ship it with
+  `BundleBuilder.add_change_point(series_id, entity=..., value=...)`, which emits a derived dataset
+  whose only numeric columns are the raw value + a `fitted` piecewise trend, plus a string
+  `segment` label, and a layered line/scatter colored by segment — **no stats badge** (the
+  partition is certified by recompute, exactly like a typology). The integrity gate **recomputes
+  the same partition + fitted** from the shipped `(year, value)` floats, so **never hand-edit
+  `segment`/`fitted`** — let the builder compute them; the parent series is auto-added FULL.
+  `add_change_point_from_dataset(ds, value=, entity=)` is the fresh-data twin. (Core:
+  `catalog.derive.segment_series_from_rows`.)
+  ```
+  python3 catalog/screen.py --change-point co2-emissions --entity DEU
+  ```
+- **`catalog/derive.py categorical-decompose <id_outcome> <id_group>` — the CATEGORICAL
+  DECOMPOSITION / eta² move; reach for it when the question is how much of a continuous outcome's
+  spread a CATEGORICAL grouping accounts for** (region, income group, regime type, a typology's
+  own `cluster` label) — the "the average is a lie, the groups are the story" distribution beat.
+  Inner-joins the continuous outcome and the categorical grouping and reports **eta² = between-
+  group SS / total SS** (the variance share) + the group count k. *(No `screen.py` sweep mode —
+  pick the grouping yourself; a classifications-based region/income column or a shipped typology
+  `cluster` is the usual source.)* Ship it with
+  `BundleBuilder.add_categorical_decomposition(outcome_id, group_id, year=...)`, which ships the
+  RAW joined rows + a certified `categorical_decomposition` badge (eta², k) and a box plot of the
+  outcome by group. The integrity gate **recomputes eta² + k** from the shipped rows (via
+  `derive.eta_squared_from_rows`), so **never hand-type eta²**. **STRICTLY DESCRIPTIVE — a
+  variance-accounted-for fact, NOT evidence the grouping causes, drives, or determines the
+  outcome: the integrity gate's categorical-causal lint BANS that wording on this badge and
+  fails the bundle.** Guardrails are FATAL: a constant outcome or fewer than 2 groups (nothing
+  to decompose) won't certify. `add_categorical_decomposition_from_dataset(ds, outcome=, group=)`
+  is the fresh-data twin. (Core: `catalog.derive.eta_squared_from_rows`.)
+  ```
+  python3 catalog/derive.py categorical-decompose women-parliament-share region
+  ```
 - **`multi-join <id_a> <id_b> <id_c> …`** — inner-join 3+ datasets on the shared key (e.g.
   oil × GDP × CO₂), preserving the dup-key guard on every input.
 - **`per-capita <X> <pop>`**, **`ratio`/`per-dollar <X> <Y>`** (e.g. CO₂ per $ GDP — an
