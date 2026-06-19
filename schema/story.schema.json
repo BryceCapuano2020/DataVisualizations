@@ -72,7 +72,7 @@
     },
     "agent_type": {
       "type": "string",
-      "enum": ["journalist", "market-research"],
+      "enum": ["journalist", "market-research", "industry-forecaster"],
       "description": "OPTIONAL. Which agent genre produced this bundle. ABSENCE MEANS 'journalist' (the default value). The enum is intentionally extensible — a future genre (e.g. data-engineer) is added here. Never required: back-compat depends on existing bundles omitting it. 'journalist' is the grandfathered default (carries no payload sub-schema); 'market-research' is the first payload-bearing genre (its allOf block REQUIRES a `payload` validated by `#/$defs/MarketResearchPayload`). A non-default genre that needs a structured `payload` adds its enum value, a `<Genre>Payload` $def, and an allOf if/then block (see the scaffold comments below)."
     },
     "payload": {
@@ -101,6 +101,11 @@
         "required": ["payload"],
         "properties": { "payload": { "$ref": "#/$defs/MarketResearchPayload" } }
       }
+    },
+    {
+      "$comment": "INDUSTRY-FORECASTER is a forward-looking PAYLOAD-BEARING genre. Fires only when agent_type is explicitly \"industry-forecaster\"; `then` REQUIRES a top-level `payload` validated against #/$defs/IndustryForecasterPayload. The if.required:[agent_type] guard means an ABSENT agent_type never triggers this branch. Forward claims are ATTRIBUTED PROSE; datasets/visuals/stats remain the only sourced, recomputed surfaces — data-integrity rules are NOT relaxed.",
+      "if": { "required": ["agent_type"], "properties": { "agent_type": { "const": "industry-forecaster" } } },
+      "then": { "required": ["payload"], "properties": { "payload": { "$ref": "#/$defs/IndustryForecasterPayload" } } }
     }
   ],
 
@@ -205,6 +210,131 @@
           "type": "string",
           "minLength": 1,
           "description": "Honest limitations prose — what this explainer does NOT establish (no forecast, no advice, descriptive only)."
+        }
+      }
+    },
+
+    "IndustryForecasterPayload": {
+      "title": "IndustryForecasterPayload",
+      "description": "Genre payload for the industry-forecaster agent: forward-looking industry/sector analysis. Unlike market-research, forward-looking PROSE is ALLOWED — but ONLY when attributed via forward_claims[] (a forward statement in prose without a backing forward_claims entry is a fatal honesty-lint error). Causation and advice stay banned. Prose + structure live here; charts and stats reuse the shared top-level datasets/visuals, referenced by visual id — every NUMBER is still recomputed from shipped datasets/visuals (the data core is genre-blind), so projections are sourced attributions, never recomputed surfaces.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["as_of", "subject", "thesis", "coverage", "forward_claims", "sections", "limits"],
+      "properties": {
+        "as_of": {
+          "type": "string",
+          "format": "date-time",
+          "description": "RFC3339 timestamp the explainer's data/claims are current as of."
+        },
+        "subject": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "name", "source"],
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": ["industry", "sector", "technology", "market-segment", "company-cohort"],
+              "description": "What kind of subject the forecast covers."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Display name of the subject."
+            },
+            "ticker": {
+              "type": "string",
+              "description": "OPTIONAL. Ticker symbol, when the subject has one."
+            },
+            "source": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Provenance of the subject's primary data (e.g. 'FRED SP500', 'SEC EDGAR CIK320193')."
+            }
+          }
+        },
+        "thesis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The forward-looking throughline — the trajectory claim the analysis advances."
+        },
+        "coverage": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["covered", "gaps"],
+          "properties": {
+            "covered": {
+              "type": "array",
+              "items": { "type": "string" },
+              "description": "What the explainer DOES cover (datasets/angles fetched and verified)."
+            },
+            "gaps": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["what", "reason", "as_of"],
+                "properties": {
+                  "what": { "type": "string", "minLength": 1, "description": "The angle/dataset that could not be covered." },
+                  "reason": { "type": "string", "minLength": 1, "description": "Why it could not be fetched/verified." },
+                  "as_of": { "type": "string", "format": "date-time", "description": "RFC3339 timestamp the gap was assessed as of." }
+                }
+              },
+              "description": "Honest, dated coverage gaps — what could not be fetched/verified and why. Never fabricate to fill a gap."
+            }
+          }
+        },
+        "forward_claims": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["claim", "basis", "source"],
+            "properties": {
+              "claim": { "type": "string", "minLength": 1, "description": "The forward-looking statement." },
+              "basis": {
+                "type": "string",
+                "enum": ["analyst-projection", "company-guidance", "trend-extrapolation", "primary-projection", "survey"],
+                "description": "The kind of basis backing this forward claim."
+              },
+              "source": { "type": "string", "minLength": 1, "description": "The authoritative citation backing the claim." }
+            }
+          },
+          "description": "Forward-looking claims, each attributed to a cited source. A forward statement in prose without a backing entry here is a fatal honesty-lint error."
+        },
+        "sections": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "heading", "prose"],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": ["state-of-play", "trajectory", "drivers", "signals", "scenarios", "dissent", "limits"],
+                "description": "The forecast angle this section takes."
+              },
+              "heading": { "type": "string", "minLength": 1, "description": "Section heading." },
+              "prose": { "type": "string", "minLength": 1, "description": "Section body prose (forward prose allowed only when attributed via forward_claims)." },
+              "visual_ids": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Ids of visuals (from the top-level visuals[]) this section references."
+              }
+            }
+          },
+          "description": "Ordered forecast sections; prose + structure here, charts/stats by visual id."
+        },
+        "watch_items": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Forward-looking-but-non-predictive things to watch (NOT forecasts)."
+        },
+        "limits": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Honest limitations prose — what this forecast does NOT establish (no causal claims, no advice; projections are attributed, not proven)."
         }
       }
     },
