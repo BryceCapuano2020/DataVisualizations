@@ -35,6 +35,15 @@
       "projection": "equalEarth",
       "defaultHeight": 360,
       "singleStateZoom": false
+    },
+    "sf-neighborhoods": {
+      "url": "/geo/sf-neighborhoods-topo.json",
+      "feature": "neighborhoods",
+      "idKey": "nhood",
+      "idLabel": "SF Analysis Neighborhood name (e.g. 'Mission')",
+      "projection": "mercator",
+      "defaultHeight": 480,
+      "singleStateZoom": false
     }
   },
   "keyCandidates": ["m49", "fips", "iso_numeric", "iso3"],
