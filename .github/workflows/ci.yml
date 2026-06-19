@@ -34,7 +34,14 @@ jobs:
       - name: Test
         run: go test ./...
 
-  # ── Python: stdlib unittest suites (no third-party deps) ────────────
+  # ── Python: test suites ─────────────────────────────────────────────
+  # core/tests mixes unittest.TestCase classes with pure-pytest modules
+  # (top-level `def test_*`, `import pytest`), so it MUST run under pytest —
+  # `unittest discover` errors on the `import pytest` and would silently skip
+  # every bare `def test_*` function. pytest also collects the TestCase
+  # classes, so it covers the whole directory. The four agent/catalog suites
+  # are pure stdlib unittest (no pytest import, no bare test functions) and
+  # stay on `unittest discover`.
   python:
     name: Python
     runs-on: ubuntu-latest
@@ -46,8 +53,11 @@ jobs:
         with:
           python-version: "3.14"
 
+      - name: Install test deps
+        run: python3 -m pip install pytest
+
       - name: Test core/tests
-        run: python3 -m unittest discover -s core/tests -p "test_*.py" -v
+        run: python3 -m pytest core/tests -p no:randomly
 
       - name: Test agents/journalist/tests
         run: python3 -m unittest discover -s agents/journalist/tests -p "test_*.py" -v
