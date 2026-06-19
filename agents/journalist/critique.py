@@ -68,6 +68,18 @@ if _REPO_ROOT not in sys.path:
 # Claim-integrity layer (genre-neutral prose-vs-statistic lints), now a sibling under core/.
 from core import claim_lint
 
+# Adversarial confound-screen core (Check 11). We REUSE the shared, certified screen (which
+# itself reuses decompose_association_from_rows) rather than reimplement decomposition math, so
+# the editorial nudge rests on the same numbers the integrity gate would recompute. If the import
+# fails in the scheduled env, the check becomes a strict no-op (an editorial nudge must never
+# block a legitimate story just because a core could not load).
+try:
+    from catalog.derive import screen_confounds_from_rows as _screen_confounds_from_rows
+    from core.integrity import _numeric_value_columns as _numeric_value_columns
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _screen_confounds_from_rows = None
+    _numeric_value_columns = None
+
 _SCORING_MD = os.path.join(_REPO_ROOT, "agents", "journalist", "scoring.md")
 
 # ---------------------------------------------------------------------------
@@ -180,6 +192,7 @@ SEVERITY = {
     "circularity-candidate": "advisory",
     "low-synthesis": "advisory",
     "evergreen-no-peg": "advisory",
+    "available-confound": "advisory",     # a covariate already in the data dissolves the headline (coaching)
 }
 
 # ---------------------------------------------------------------------------
@@ -262,6 +275,23 @@ MIN_RESIDUAL_DF = 5
 #     generalize and are deliberately OUT OF SCOPE — those examples ship valid n=6 / n=9 badges.
 MIN_GENERALIZE_N = 10
 _GENERALIZE_RELATIONSHIPS = {"correlation", "regression", "within"}
+
+# ---------------------------------------------------------------------------
+# Adversarial-confound-screen threshold (Check 11). For a focal X–Y association whose outcome +
+# focal predictor are UNAMBIGUOUSLY resolvable, we screen every OTHER numeric column in that
+# badge's OWN shipped dataset as a candidate confound (catalog.derive.screen_confounds_from_rows,
+# which reuses the certified decomposition core). We emit an ADVISORY when the single strongest
+# available covariate accounts for MORE than this share of the focal association — i.e. controlling
+# for it leaves the headline association SUBSTANTIALLY attenuated. The copy is descriptive
+# anti-confirmation coaching: it names the covariate and that adjusting for it accounts for much of
+# the association, NEVER that the covariate is the real cause.
+#
+# Rationale for 0.5: at this boundary a SINGLE already-present covariate accounts for at least HALF
+# of the observed X–Y association — more than half of the headline is shared with that one variable.
+# Set conservatively (a clear majority, not a mere nudge) so the nudge fires only on a genuinely
+# strong, unconsidered dissolver and never false-alarms the shipped examples (whose headline
+# associations survive their own data's covariates). Advisory-tier: pure coaching, never promotable.
+CONFOUND_SHARE_THRESHOLD = 0.5
 
 # Stats `relationship` kinds that make a story a RELATIONSHIP story — the scope where the
 # synthesis-depth gate (single-source-no-mechanism) applies. A bundle exposing none of these
@@ -1258,6 +1288,154 @@ def _check_sample_adequacy(bundle, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 11: available-confound screen (the ANTI-CONFIRMATION mandate made structural —
+# attacks NON-CIRCULARITY / honesty, distinct from every existing lint).
+#
+# For a focal X–Y association whose outcome + focal predictor are UNAMBIGUOUSLY resolvable from
+# the badge, this screens every OTHER numeric column ALREADY PRESENT in that badge's own shipped
+# dataset as a candidate confound (catalog.derive.screen_confounds_from_rows, reusing the
+# certified decomposition core — no new math, no new data). If a SINGLE available covariate
+# accounts for more than CONFOUND_SHARE_THRESHOLD of the focal association, we emit an ADVISORY
+# naming it: controlling for that covariate substantially attenuates the headline association, so
+# the author should CONSIDER it. STRICTLY DESCRIPTIVE — it says "this covariate statistically
+# accounts for much of the association", NEVER "X is the real cause".
+#
+# DISTINCT from the existing confound/collinearity lints:
+#   * core/claim_lint single-winner-on-collinear (VIF) judges whether ONE beta is separately
+#     interpretable WITHIN an already-multivariate model — correlated predictors inside one fit.
+#   * core/claim_lint mediation/categorical-causal lints police causal PROSE on a decomposition.
+#   This check is the opposite direction: it takes a (deliberately bivariate-ish) headline and
+#   tests whether a THIRD variable the author did NOT put in the model dissolves it — surfacing an
+#   UNCONSIDERED covariate. It runs ONLY on a bivariate-ish focal (correlation, or a single-predictor
+#   regression); a multivariate model is OUT OF SCOPE (the author already adjusted — VIF owns that).
+#
+# ELIGIBILITY (conservative — NO-OP unless unambiguous):
+#   * correlation badge: relationship 'correlation' with exactly two value_columns -> the focal is
+#     the encoding's x field, the outcome its y field (read off the visual's vega_lite encoding so
+#     the direction matches what the chart headlines); both must be among the two value_columns.
+#   * single-predictor regression badge: model.outcome + exactly one model predictor.
+#   The badge's source dataset must resolve and ship rows. Candidates = the source dataset's OTHER
+#   numeric columns, excluding the outcome, the focal, and any column already in the model.
+# STRICT NO-OP otherwise: ambiguous fields, a multivariate model, no eligible candidates, an
+# unresolvable dataset, too few rows, or the screen core unavailable. Never mutates the bundle.
+# ---------------------------------------------------------------------------
+
+def _xy_fields_from_encoding(vis):
+    """The (x_field, y_field) a visual's vega_lite encoding plots, or (None, None). Used to
+    orient a correlation badge's focal (x) vs outcome (y) the way the CHART headlines them."""
+    if not isinstance(vis, dict):
+        return None, None
+    spec = vis.get("vega_lite")
+    enc = spec.get("encoding") if isinstance(spec, dict) else None
+    if not isinstance(enc, dict):
+        return None, None
+    def _field(channel):
+        ch = enc.get(channel)
+        return ch.get("field") if isinstance(ch, dict) and isinstance(ch.get("field"), str) else None
+    return _field("x"), _field("y")
+
+
+def _resolve_focal_association(vis, stats):
+    """Resolve a bivariate-ish focal association from a visual + its stats badge, CONSERVATIVELY.
+    Returns (outcome_field, focal_field, focal_transform, in_model_fields) when unambiguous, else
+    None. `in_model_fields` are columns already in the model (excluded as candidates).
+
+      * correlation: relationship 'correlation' + exactly two value_columns; the focal is the
+        encoding's x field and the outcome its y field, both of which must be the two
+        value_columns (in either order). Ambiguous orientation (missing/mismatched encoding) ->
+        None.
+      * single-predictor regression: model.outcome + exactly one predictor with a raw/log
+        transform. A MULTIVARIATE model (>1 predictor) is out of scope (already adjusted).
+    """
+    rel = stats.get("relationship")
+
+    # --- correlation: orient via the chart's x (focal) / y (outcome) encoding. ---
+    if rel == "correlation" or isinstance(stats.get("pearson_r"), (int, float)) \
+            and not isinstance(stats.get("pearson_r"), bool):
+        cols = stats.get("value_columns")
+        if not isinstance(cols, list) or len(cols) != 2:
+            return None
+        if not all(isinstance(c, str) for c in cols):
+            return None
+        xf, yf = _xy_fields_from_encoding(vis)
+        if xf is None or yf is None or {xf, yf} != set(cols):
+            return None  # encoding does not unambiguously orient the two value_columns.
+        return yf, xf, "raw", {xf, yf}
+
+    # --- single-predictor regression: outcome + exactly one predictor. ---
+    model = stats.get("model")
+    if isinstance(model, dict):
+        outcome = model.get("outcome")
+        preds = model.get("predictors")
+        if not isinstance(outcome, str) or not isinstance(preds, list) or len(preds) != 1:
+            return None  # multivariate (or malformed) -> out of scope.
+        p = preds[0]
+        if not isinstance(p, dict) or not isinstance(p.get("name"), str) \
+                or p.get("transform") not in ("raw", "log"):
+            return None
+        return outcome, p["name"], p["transform"], {outcome, p["name"]}
+
+    return None
+
+
+def _check_confound_screen(bundle, findings):
+    if _screen_confounds_from_rows is None or _numeric_value_columns is None:
+        return  # core unavailable -> strict no-op (an editorial nudge must never block).
+    for i, v in enumerate(_visuals(bundle)):
+        if not isinstance(v, dict):
+            continue
+        stats = v.get("stats")
+        if not isinstance(stats, dict):
+            continue
+        resolved = _resolve_focal_association(v, stats)
+        if resolved is None:
+            continue  # not an unambiguous bivariate-ish focal -> skip.
+        outcome_field, focal_field, focal_transform, in_model = resolved
+
+        src_id = stats.get("source_dataset_id")
+        ds = _dataset_by_id(bundle, src_id) if isinstance(src_id, str) and src_id else None
+        if not isinstance(ds, dict) or not isinstance(ds.get("rows"), list):
+            continue  # no resolvable source rows -> skip.
+
+        # Candidate confounds: the source dataset's OTHER numeric columns, minus the outcome,
+        # the focal, and anything already in the model. These are ALREADY in the shipped data —
+        # no new fetch.
+        numeric = _numeric_value_columns(ds)
+        candidates = [c for c in numeric if c not in in_model]
+        if not candidates:
+            continue  # nothing unconsidered to screen.
+
+        res = _screen_confounds_from_rows(ds["rows"], outcome_field, focal_field,
+                                          candidates, focal_transform=focal_transform)
+        if not isinstance(res, dict):
+            continue  # degenerate / too few rows -> strict no-op.
+        strongest = res.get("strongest")
+        if not isinstance(strongest, dict):
+            continue
+        share = strongest.get("share_accounted")
+        if not isinstance(share, (int, float)) or isinstance(share, bool):
+            continue
+        if share <= CONFOUND_SHARE_THRESHOLD:
+            continue  # no available covariate substantially attenuates the headline.
+
+        cov = strongest.get("field")
+        total_r = res.get("total_r")
+        adjusted_r = strongest.get("adjusted_r")
+        findings.append(Finding(
+            "available-confound", SEVERITY["available-confound"],
+            f"an available covariate, {cov!r} — ALREADY a column in this badge's own dataset — "
+            f"statistically accounts for {share * 100:.0f}% of the {focal_field}–{outcome_field} "
+            f"association (its Pearson r attenuates from {total_r:.2f} to {adjusted_r:.2f} after "
+            f"adjusting for {cov!r} alone). This is a DESCRIPTIVE attenuation, NOT evidence that "
+            f"{cov!r} is the cause — but a covariate already in the data that dissolves this much "
+            f"of the headline is an unconsidered confound a reader will raise. Consider adjusting "
+            f"for {cov!r} (a decomposition beat) and reporting whether the {focal_field}–"
+            f"{outcome_field} link SURVIVES, or explain why holding it constant is not warranted.",
+            f"visuals[{i}].stats",
+        ))
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -1278,6 +1456,7 @@ def run_critique_checks(bundle):
     _check_ci_fragility(bundle, findings)     # Novelty / honesty (certified-CI fragility)
     _check_robustness_fragility(bundle, findings)  # Novelty / honesty (certified leave-one-out fragility)
     _check_sample_adequacy(bundle, findings)  # Novelty / honesty (degrees-of-freedom / min-n adequacy)
+    _check_confound_screen(bundle, findings)  # Non-circularity / honesty (available-confound screen)
     return findings
 
 

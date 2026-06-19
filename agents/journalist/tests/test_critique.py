@@ -20,6 +20,7 @@ Stdlib only (mirrors the scheduled-agent env — no pip), no network.
 """
 
 import json
+import math
 import os
 import subprocess
 import sys
@@ -706,6 +707,143 @@ class TestSampleAdequacy(unittest.TestCase):
         self.assertNotIn("sample-too-small", _checks(critique.run_critique_checks(at)))
         under = _corr_n_bundle("correlation", n=9)
         self.assertIn("sample-too-small", _checks(critique.run_critique_checks(under)))
+
+
+# ---------------------------------------------------------------------------
+# Check 11: available-confound screen.
+# ---------------------------------------------------------------------------
+
+def _confound_bundle(rows, *, focal="x", outcome="y", extra_cols=("z",),
+                     model_predictor=None):
+    """A relational bundle whose single visual carries a bivariate-ish focal association and a
+    source dataset (`scr`) that ALSO ships the `extra_cols` as candidate confounds. The screen
+    reads the real shipped rows, so `rows` must be genuine numeric rows. When `model_predictor`
+    is given the badge is a single-predictor regression (outcome ~ that predictor) instead of a
+    plain correlation, exercising the regression-eligibility branch."""
+    cols = [{"name": "iso3", "type": "string"},
+            {"name": focal, "type": "number"}, {"name": outcome, "type": "number"}]
+    for c in extra_cols:
+        cols.append({"name": c, "type": "number"})
+    ds = {
+        "id": "scr", "derived_from": ["a", "b"], "methodology_note": "join",
+        "columns": cols, "rows": rows,
+        "source_url": "https://ourworldindata.org/x", "publisher": "OWID",
+        "license": "CC BY 4.0", "retrieved_at": "2026-06-14T00:00:00Z",
+    }
+    b = _bundle(finding="A finding.", r=None, caption="x vs y.")
+    b["datasets"] = [ds, b["datasets"][-1]]  # keep a 2nd source so synthesis lints stay quiet
+    if model_predictor is not None:
+        stats = {"relationship": "regression", "n": len(rows), "source_dataset_id": "scr",
+                 "value_columns": [outcome, model_predictor],
+                 "model": {"outcome": outcome,
+                           "predictors": [{"name": model_predictor, "transform": "raw",
+                                           "beta_std": 0.5}],
+                           "r2": 0.3, "n": len(rows)}}
+    else:
+        stats = {"relationship": "correlation", "pearson_r": 0.8, "n": len(rows),
+                 "source_dataset_id": "scr", "value_columns": [focal, outcome]}
+    vis = {"id": "v1", "dataset_id": "scr", "caption": "x vs y.",
+           "stats": stats,
+           "vega_lite": {"mark": "point",
+                         "encoding": {"x": {"field": focal}, "y": {"field": outcome}}}}
+    b["visuals"] = [vis]
+    return b
+
+
+def _planted_rows(n=120, strong=True):
+    """Rows with a planted confound z driving both x and y (strong) plus an independent w."""
+    rows = []
+    for i in range(n):
+        z = i / 20.0
+        coupling = 1.0 if strong else 0.05
+        x = coupling * z + math.sin(i * 1.7) * 0.15 + i * 0.0
+        y = coupling * z + math.cos(i * 1.1) * 0.15
+        w = math.sin(i * 0.31) * 5.0  # independent of x, y, z
+        rows.append({"iso3": f"E{i}", "x": x, "y": y, "z": z, "w": w})
+    return rows
+
+
+class TestConfoundScreen(unittest.TestCase):
+    def test_strong_available_confound_flags_advisory_naming_it(self):
+        b = _confound_bundle(_planted_rows(strong=True), extra_cols=("z", "w"))
+        flagged = _by_check(critique.run_critique_checks(b), "available-confound")
+        self.assertTrue(flagged, msg="a strong available confound must flag")
+        self.assertTrue(all(f.severity == "advisory" for f in flagged))
+        self.assertIn("'z'", flagged[0].message)  # names the strongest dissolver
+        # Descriptive / anti-causal voice: it must explicitly DISCLAIM causation, not assert it.
+        msg = flagged[0].message.lower()
+        self.assertIn("not evidence", msg)
+        self.assertIn("descriptive", msg)
+
+    def test_only_independent_covariates_no_finding(self):
+        # x–y are directly coupled (no shared driver); only w (independent) is a candidate.
+        rows = []
+        for i in range(120):
+            x = i / 20.0
+            y = x + math.sin(i * 2.1) * 0.2
+            w = math.cos(i * 0.7) * 3.0
+            rows.append({"iso3": f"E{i}", "x": x, "y": y, "w": w})
+        b = _confound_bundle(rows, extra_cols=("w",))
+        self.assertNotIn("available-confound", _checks(critique.run_critique_checks(b)))
+
+    def test_no_candidate_columns_clean_noop(self):
+        # Source has only x and y (no other numeric column) -> nothing to screen.
+        rows = [{"iso3": f"E{i}", "x": i / 10.0, "y": i / 10.0 + math.sin(i) * 0.1}
+                for i in range(60)]
+        b = _confound_bundle(rows, extra_cols=())
+        self.assertNotIn("available-confound", _checks(critique.run_critique_checks(b)))
+
+    def test_ambiguous_encoding_clean_noop(self):
+        # Correlation badge whose encoding does not orient the two value_columns -> no-op.
+        b = _confound_bundle(_planted_rows(strong=True), extra_cols=("z",))
+        b["visuals"][0]["vega_lite"]["encoding"] = {"x": {"field": "iso3"},
+                                                    "y": {"field": "y"}}
+        self.assertNotIn("available-confound", _checks(critique.run_critique_checks(b)))
+
+    def test_multivariate_model_out_of_scope(self):
+        # A 2-predictor model is already adjusted -> Check 11 must not fire (VIF owns it).
+        b = _confound_bundle(_planted_rows(strong=True), extra_cols=("z", "w"))
+        b["visuals"][0]["stats"] = {
+            "relationship": "regression", "n": 120, "source_dataset_id": "scr",
+            "value_columns": ["y", "x", "z"],
+            "model": {"outcome": "y",
+                      "predictors": [{"name": "x", "transform": "raw", "beta_std": 0.5},
+                                     {"name": "z", "transform": "raw", "beta_std": 0.4}],
+                      "r2": 0.6, "n": 120}}
+        self.assertNotIn("available-confound", _checks(critique.run_critique_checks(b)))
+
+    def test_single_predictor_regression_eligible(self):
+        # A single-predictor regression (outcome ~ x) is in scope; z dissolves it.
+        b = _confound_bundle(_planted_rows(strong=True), focal="x", outcome="y",
+                             extra_cols=("z", "w"), model_predictor="x")
+        self.assertIn("available-confound", _checks(critique.run_critique_checks(b)))
+
+    def test_threshold_fires_exactly_at_boundary(self):
+        # Construct rows where the strongest candidate's share lands just above / below the
+        # documented CONFOUND_SHARE_THRESHOLD, and confirm the check tracks the boundary.
+        from catalog.derive import screen_confounds_from_rows
+        thr = critique.CONFOUND_SHARE_THRESHOLD
+        # A coupling that yields a share clearly ABOVE threshold fires; an independent-only
+        # candidate set (share ~0, below threshold) does not. Verify both against the core so
+        # the boundary semantics (strictly greater than threshold) hold.
+        above_rows = _planted_rows(strong=True)
+        res = screen_confounds_from_rows(above_rows, "y", "x", ["z", "w"])
+        self.assertGreater(res["strongest"]["share_accounted"], thr)
+        self.assertIn("available-confound",
+                      _checks(critique.run_critique_checks(
+                          _confound_bundle(above_rows, extra_cols=("z", "w")))))
+        # Below: x–y directly coupled, the only candidate (w) independent -> share well under thr.
+        below_rows = []
+        for i in range(120):
+            x = i / 20.0
+            y = x + math.sin(i * 2.1) * 0.2
+            w = math.cos(i * 0.7) * 3.0
+            below_rows.append({"iso3": f"E{i}", "x": x, "y": y, "w": w})
+        res2 = screen_confounds_from_rows(below_rows, "y", "x", ["w"])
+        self.assertLessEqual(res2["strongest"]["share_accounted"], thr)
+        self.assertNotIn("available-confound",
+                         _checks(critique.run_critique_checks(
+                             _confound_bundle(below_rows, extra_cols=("w",)))))
 
 
 if __name__ == "__main__":

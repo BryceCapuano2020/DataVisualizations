@@ -1060,6 +1060,100 @@ def decompose_association_from_rows(rows, outcome_field, focal_spec, adjustor_sp
 
 
 # ---------------------------------------------------------------------------
+# Adversarial confound screen (the "does a variable ALREADY in this dataset dissolve the
+# headline X–Y association?" primitive). STRICTLY DESCRIPTIVE — for each candidate it reuses
+# decompose_association_from_rows to report the SHARE of the focal X–Y association that
+# candidate statistically accounts for; it asserts NO mechanism, pathway, or cause. It is the
+# anti-confirmation editor in code: surface an unconsidered covariate before a human sees it.
+# ---------------------------------------------------------------------------
+
+def screen_confounds_from_rows(rows, outcome_field, focal_field, candidate_fields,
+                               focal_transform="raw"):
+    """ADVERSARIAL CONFOUND SCREEN (deterministic, stdlib-only): given already-joined `rows`,
+    an `outcome_field` (Y) and a `focal_field` (X) whose bivariate-ish association is the
+    headline, test — one at a time — whether EACH covariate already present in the data
+    (`candidate_fields`) substantially dissolves the X–Y association. Each candidate is run as
+    the SINGLE adjustor of decompose_association_from_rows(Y, X, [candidate]) (the shared,
+    certified decomposition core — no new math), so its `share_accounted` is the fraction of
+    the focal association that controlling for that one covariate statistically accounts for.
+
+    STRICTLY DESCRIPTIVE. A high share means "this covariate statistically accounts for much of
+    the observed X–Y association"; it is NOT evidence the covariate is the cause or that X→Y is
+    mediated/spurious. The screen exists to SURFACE an unconsidered covariate, not to adjudicate.
+
+    Returns a dict (None under the empty/degenerate contract below)::
+
+        {
+          "outcome_field": str, "focal_field": str,
+          "focal_transform": "raw"|"log",
+          "total_r": float,                 # the UNADJUSTED Pearson(focal_t, outcome)
+          "n": int,                         # rows the decomposition fit on (== len(rows))
+          "candidates": [                   # one per SCREENABLE candidate, ranked (see below)
+            {"field": str, "share_accounted": float|None, "adjusted_r": float,
+             "vif": float|None},
+            ...
+          ],
+          "strongest": {<the candidates[0] entry>} | None,   # the single strongest dissolver
+        }
+
+    RANKING / TIE-BREAK (deterministic, order-independent): `candidates` is sorted by
+    share_accounted DESCENDING (the biggest dissolver first), with a None share sorted LAST;
+    ties (equal share, e.g. two identical covariates) break by field name ASCENDING. `strongest`
+    is candidates[0] when it has a numeric share_accounted, else None. Because the order depends
+    only on (share, field name) — never on candidate_fields' input order — the result is stable.
+
+    None / EMPTY contract (return None): no candidate_fields, OR every candidate is unscreenable
+    (the decomposition core returns None for ALL of them — too few rows n<=k+1, a constant/
+    degenerate focal or outcome, a singular adjusted fit, or a non-positive log focal). A
+    candidate equal to the outcome or focal field is skipped (self-adjustment is meaningless).
+    total_r itself is taken from the first candidate that screens (every candidate shares the
+    same Y, focal, and focal_transform, so total_r is identical across them).
+    """
+    if not candidate_fields:
+        return None
+    focal_spec = (focal_field, focal_transform)
+
+    results = []
+    total_r = None
+    for cand in candidate_fields:
+        if cand == outcome_field or cand == focal_field:
+            continue  # self-adjustment is meaningless — skip.
+        core = decompose_association_from_rows(rows, outcome_field, focal_spec, [(cand, "raw")])
+        if core is None:
+            continue  # this candidate is unscreenable (degenerate fit) — drop it.
+        if total_r is None:
+            total_r = core["total_r"]  # identical across candidates (same Y/X/transform).
+        adj = core["adjustors"][0] if core["adjustors"] else {}
+        results.append({
+            "field": cand,
+            "share_accounted": core["share_accounted"],
+            "adjusted_r": core["adjusted_r"],
+            "vif": adj.get("vif"),
+        })
+
+    if not results:
+        return None  # no candidate could be screened.
+
+    # Rank: share DESC (None last), ties broken by field name ASC. The first element of the
+    # sort key keeps numeric shares ahead of None; the negation orders larger shares first.
+    def _key(c):
+        s = c["share_accounted"]
+        return (0, -s, c["field"]) if isinstance(s, (int, float)) else (1, 0.0, c["field"])
+
+    results.sort(key=_key)
+    strongest = results[0] if isinstance(results[0]["share_accounted"], (int, float)) else None
+    return {
+        "outcome_field": outcome_field,
+        "focal_field": focal_field,
+        "focal_transform": (focal_transform if focal_transform == "log" else "raw"),
+        "total_r": total_r,
+        "n": len(rows),
+        "candidates": results,
+        "strongest": strongest,
+    }
+
+
+# ---------------------------------------------------------------------------
 # Descriptive between-group variance decomposition (the "how much of the spread in a
 # continuous outcome does a CATEGORICAL grouping account for?" primitive). STRICTLY
 # DESCRIPTIVE — it is the correlation-ratio eta-squared (share of variance accounted for),
