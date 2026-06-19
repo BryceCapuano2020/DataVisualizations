@@ -147,3 +147,25 @@ decision: note
 reason: The owner wants exhaustiveness and mechanism, not a lone tempting scatter — interrogate the whole field for an outcome and surface who breaks the rule rather than crowning one pair.
 lesson: When a pair looks interesting, do ONE of two things before it counts as a finding — never ship the raw scatter alone. (1) DECOMPOSE it: `control_for(id_outcome, id_predictor, confound_ids, year=)` partials a confound out in one call and returns the decomposition badge (total_r / adjusted_r / partial_r / share) + a lineage-carrying derived dataset — does the link survive the obvious driver or collapse? (2) SCAN THE UNIVERSE for who defies it: `screen_universe(outcome_id)` / `screen.py --universe <Y>` ranks every joinable candidate net of the wealth/size control, surfaces the top defiers by |residual_z|, and flags any Simpson's reversal touching the outcome — the exhaustive-scan-then-defier shape, where the exhaustiveness IS the authority. The defiers / decomposition / typology cut is the mechanism beat that lifts a relationship off the synthesis floor.
 ```
+
+### LESSON 2026-06-19-note-003
+
+```taste
+date: 2026-06-19
+slug: -
+topic: spine-first orchestration is the default for multi-source pieces; the join is the unit
+decision: note
+reason: An ambitious multi-source piece holds one voice on one throughline only when the lead editor commits the thesis and a beat skeleton FIRST, fans out one researcher per beat to return certified evidence, then JOINS sources answering the same beat into shared panels — never one chart per source.
+lesson: Spine-first orchestration is the DEFAULT for any ambitious multi-source piece. Commit the spine before deep research: a one-sentence thesis + an ordered beat skeleton where EACH BEAT IS A QUESTION the thesis must answer (3-5 beats), persisted via set_spine(thesis, beats). Then fan out one researcher subagent per beat (in parallel) with a tight brief — answer THIS beat's question: find/fetch the raw data, compute a CERTIFIED relationship via the catalog primitives, and return the dataset(s) + certified relationship + a one-line candidate claim; do NOT write narrative, do NOT submit. Researchers return EVIDENCE, not prose; the lead editor owns the single voice. Integrate by JOINING the sources that answer the same beat into ONE panel (join_sources / control_for / screen_universe) and attaching each surviving visual to its beat via beat_id — the unit is the JOIN (many sources → a few rich joined panels), never the source. The coherence gate (core/coherence.py, runs in submit when a spine is present) enforces this: coherence-dangling-beat is FATAL, and coherence-orphan-visual / coherence-empty-beat / coherence-orphan-source / coherence-thin-synthesis are WARNs to fix before submit.
+```
+
+### LESSON 2026-06-19-note-004
+
+```taste
+date: 2026-06-19
+slug: -
+topic: source/chart count is an outcome of the thesis, never a target — padding beats to inflate breadth is a reject
+decision: reject
+reason: Breadth-for-breadth's-sake is slop. A thesis that genuinely needs four sources ships four; padding the spine with off-thesis beats to inflate source/chart count manufactures filler that dilutes the throughline.
+lesson: Source/chart count is an OUTCOME of a genuinely multi-faceted thesis, never a target. A thesis that needs 4 sources ships 4 — do not pad the spine with extra beats to hit a number. Every beat must advance the ONE thesis; an interesting but off-thesis beat is CUT, not narrated, and a beat with no certified evidence is CUT, not narrated. Breadth-for-breadth's-sake is a reject (coherence-thin-synthesis flags many sources but nothing joined). The richness comes from JOINING sources on one spine (the JOIN is the unit), not from accumulating sources or charts.
+```

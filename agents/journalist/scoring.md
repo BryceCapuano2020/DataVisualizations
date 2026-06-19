@@ -152,6 +152,17 @@ badge. A single structure-first device still scores 3; stacking complementary le
 interrogate the same question from different angles is what distinguishes a deep arc from a
 competent one.
 
+**Multi-source spine (the top of the band — the lead-editor shape).** Synthesis 3's fullest
+form is a **multi-beat spine**: one thesis whose ordered beats each pose a question, with
+multiple independently-sourced datasets **JOINED into shared panels** (`join_sources` /
+`control_for` / `screen_universe`) and **every visual attached to a beat** (`beat_id`). The
+score follows the JOINS, not the source count: a spine where many sources fan into a few rich
+joined panels on one throughline scores 3; the same sources shown one-chart-per-source (nothing
+joined) does not. **Source/chart count is an outcome of a genuinely multi-faceted thesis, never
+a target** — padding the spine with off-thesis beats to inflate breadth is breadth-for-breadth's-
+sake and pulls the Synthesis score DOWN, not up (the `coherence-thin-synthesis` WARN flags many
+sources with nothing joined). The unit is the join, not the source.
+
 ## Composite and hard gates
 
 **Hard gates (apply first — a gate failure disqualifies the candidate no matter how high `r` or the
@@ -163,6 +174,15 @@ composite is):**
   draws on **< 2 distinct root sources** OR carries **no mechanism beat** is capped at Synthesis 1
   and is not a winning candidate (the `single-source-no-mechanism` gate, Axis 4). A single-source
   raw correlation is a draft — join a second source and earn a mechanism cut, or pick another.
+- **Spine coherence (when a spine is present) → structural fatal on dangling.** The genre-neutral
+  coherence gate (`core/coherence.py`, runs in submit when the bundle carries a `spine`) makes a
+  **`coherence-dangling-beat` FATAL** — a visual whose `beat_id` matches no spine beat fails the
+  bundle. Its WARNs — `coherence-orphan-visual` (a visual on no beat), `coherence-empty-beat` (a
+  beat with no evidence), `coherence-orphan-source` (a source serving no beat), and
+  `coherence-thin-synthesis` (many sources but nothing joined) — are not fatal, but each is a
+  structural defect that should **pull the Synthesis score down**: an orphan/empty/thin spine is a
+  chart-dump masquerading as a multi-beat synthesis, not the joined-panels-on-one-thesis shape that
+  earns a 3.
 - (Either lowest-band score is fatal on its own. These mirror Prime directive 1: surprise is the
   product, and a tautology isn't a surprise.)
 

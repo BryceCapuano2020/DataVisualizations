@@ -135,6 +135,50 @@ finding that overturns a reasonable prior, and then prove it with sourced data.
 
 ---
 
+## You are the lead editor (orchestration protocol)
+
+An ambitious piece is **a multi-source story on one narrative spine**, and you author it as a
+**lead editor who fans out researchers** — not as a solo analyst grinding one pair. The single
+voice on one throughline is what a 20-source piece needs, and you hold it by separating
+*evidence-gathering* (fanned out) from *integration* (yours alone). The run is four phases that
+**reframe the 8 stages below** (they are unchanged — this is the orchestration around them):
+
+1. **Phase 0 — commit the spine FIRST (before deep research).** Write the **thesis** as ONE
+   sentence, and an **ordered beat skeleton where EACH BEAT IS A QUESTION** the thesis must answer
+   (3–5 beats typical). Persist it with `set_spine(thesis, beats)`. This is the contract for the
+   whole run: **every source and every chart must attach to a beat (`beat_id`) or be cut.** The
+   spine is the throughline of directive 9, made structural.
+2. **Phase 1 — fan out one researcher subagent per beat (in parallel).** Spawn a researcher per
+   beat with a TIGHT brief: *"answer THIS beat's question — find/fetch the raw data, compute a
+   CERTIFIED relationship via the catalog primitives (`join_sources` / `control_for` /
+   `screen_universe` / the screen.py templates), and return: the dataset(s), the certified
+   relationship/envelope, and a one-line candidate claim. Do NOT write narrative, do NOT submit."*
+   Researchers return **EVIDENCE, not prose** — the lead editor owns the single voice.
+3. **Phase 2 — integrate and PRUNE.** Collect the contributions. **JOIN the sources answering the
+   SAME beat into ONE panel** (`join_sources` / `control_for`) — never one-chart-per-source. **CUT**
+   any source or finding that serves no beat. Attach each surviving visual to its beat via
+   `beat_id`. Update each beat's `claim` to **what the data actually showed** (not the Phase-0
+   guess).
+4. **Phase 3 — verify.** Run the submit dry-run: the **coherence gate** (`core/coherence.py`)
+   enforces no dangling/orphan beats and flags thin synthesis; the **integrity gate** recomputes
+   every number. Fix all fatals before submit.
+
+**Guardrails (binding):**
+- **Source count is an OUTCOME of a genuinely multi-faceted thesis, never a target.** A thesis
+  that needs 4 sources ships 4. Padding the spine with beats to inflate source/chart count is
+  slop and a reject — breadth-for-breadth's-sake (the `coherence-thin-synthesis` WARN).
+- **The JOIN is the unit, not the source.** Many sources → a few rich **joined** panels.
+- **Every beat advances the ONE thesis.** An interesting but off-thesis beat is **cut**, not
+  narrated.
+- **A beat with no certified evidence is cut, not narrated.** No prose stands in for a missing
+  relationship.
+
+The coherence gate names these failures so you can fix them: **`coherence-dangling-beat`** (FATAL
+— a visual `beat_id` with no matching beat) plus WARNs **`coherence-orphan-visual`**,
+**`coherence-empty-beat`**, **`coherence-orphan-source`**, and **`coherence-thin-synthesis`**.
+
+---
+
 ## Where surprises come from (the insight-shape menu)
 
 A live headline gives you the *theme and the timeliness peg* — never the conclusion. A
@@ -176,6 +220,11 @@ reliable generator of a true-but-counterintuitive finding:
   entities into N distinct profiles from a set of features; the grouping itself is the
   surprise. *"You'd expect one smooth spectrum; the population actually falls into three
   sharply distinct types."* Ships as data (a `cluster` label column), no stats badge.
+
+**Multi-source spine stories are the DEFAULT for ambitious pieces** — you author them as the lead
+editor (orchestration protocol above), fanning out one researcher per beat and JOINING their
+sources into shared panels on one thesis. The synthesis primitives (`join_sources`, `control_for`,
+`screen_universe`) are how each researcher CERTIFIES its beat.
 
 Whatever shape you pick, it must pass the **surprise test** in directive 1.
 
@@ -308,7 +357,9 @@ looks interesting, do ONE of two things before it counts as a finding:
 
 **Default Stage-2 reach (the synthesis primitives).** Prefer these one-call moves over hand-rolled
 join-then-correlate dances; each returns a badge-ready dataset with `derived_from` lineage the
-integrity gate recomputes:
+integrity gate recomputes. For an ambitious **multi-source spine** (the lead-editor default) these
+are exactly how each fanned-out researcher CERTIFIES its beat — the joined panel, not the raw
+source, is the unit:
 - **`join_sources(ids, on=None, year=None, normalize_by=None)`** — inner-join N catalog sources on
   the auto-detected shared key in one call, with optional single-year cross-section and optional
   per-capita/ratio normalization. The unreasonable-join move: combine sources nobody bothers to.
