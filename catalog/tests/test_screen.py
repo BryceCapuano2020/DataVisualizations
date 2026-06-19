@@ -217,6 +217,22 @@ class TestJsonOutput(unittest.TestCase):
             # pair round-trips as a 2-element sequence.
             self.assertEqual(len(rec["pair"]), 2)
 
+    def test_n_pairs_tested_surfaces_true_pair_count(self):
+        """screen() reports n_pairs_tested = the actual unordered candidate pairs
+        evaluated (C(n_candidates, 2)), distinct from the series count n_candidates."""
+        with tempfile.TemporaryDirectory() as td:
+            n = 40
+            iso = [f"C{i:03d}" for i in range(n)]
+            control = {iso[i]: float(i) for i in range(n)}
+            # Four non-control candidate series -> C(4, 2) = 6 pairs.
+            for s in range(4):
+                _series(td, f"s{s}", {iso[i]: float((i * (s + 1)) % 17) for i in range(n)})
+            _series(td, "control", control)
+
+            res = screen(["control"], year="auto", min_n=10, data_dir=td)
+            self.assertEqual(res["n_candidates"], 4)        # series count
+            self.assertEqual(res["n_pairs_tested"], 6)      # C(4, 2)
+
 
 class TestHelpers(unittest.TestCase):
 

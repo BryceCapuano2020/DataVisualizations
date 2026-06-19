@@ -305,9 +305,11 @@ def screen(controls, year="auto", min_n=20, data_dir=None):
 
     records = []
     skipped = []  # (pair, control, reason) for the footer note.
+    n_pairs_tested = 0  # actual unordered candidate pairs evaluated in the sweep.
 
     for i in range(len(candidates)):
         for j in range(i + 1, len(candidates)):
+            n_pairs_tested += 1
             a, b = candidates[i], candidates[j]
             ha, ra = cache[a]
             hb, rb = cache[b]
@@ -331,7 +333,8 @@ def screen(controls, year="auto", min_n=20, data_dir=None):
 
     records.sort(key=_rank_key, reverse=True)
     return {"records": records, "skipped": skipped,
-            "controls": list(controls), "n_candidates": len(candidates)}
+            "controls": list(controls), "n_candidates": len(candidates),
+            "n_pairs_tested": n_pairs_tested}
 
 
 def _screen_one(a, ha, ra, b, hb, rb, ctrl, hc, rc, year, min_n):
@@ -826,9 +829,12 @@ def _auto_k_summary(global_block, nontrivial_block):
 
 
 def _silhouette(points, labels, k):
-    """Mean silhouette score of a labeling over standardized `points` (squared-Euclidean
-    via _sq_dist; the relative ordering is what the k-pick uses). Returns None if any
-    cluster is a singleton or empty (silhouette undefined there). Deterministic."""
+    """Mean silhouette score of a labeling over standardized `points`, using TRUE
+    Euclidean distances (sqrt of _sq_dist at each pairwise call) so the reported
+    coefficient is on the same scale as the Kaufman–Rousseeuw verbal bands. The
+    relative k-pick ordering is preserved (it would survive squared distance too).
+    Returns None if any cluster is a singleton or empty (silhouette undefined there).
+    Deterministic."""
     n = len(points)
     members = [[] for _ in range(k)]
     for i, lab in enumerate(labels):
@@ -839,14 +845,14 @@ def _silhouette(points, labels, k):
     for i in range(n):
         ci = labels[i]
         # a(i): mean distance to other points in the same cluster.
-        a = sum(_sq_dist(points[i], points[j]) for j in members[ci] if j != i) \
+        a = sum(_sq_dist(points[i], points[j]) ** 0.5 for j in members[ci] if j != i) \
             / (len(members[ci]) - 1)
         # b(i): the smallest mean distance to points in any OTHER cluster.
         b = None
         for c in range(k):
             if c == ci:
                 continue
-            mean_c = sum(_sq_dist(points[i], points[j]) for j in members[c]) \
+            mean_c = sum(_sq_dist(points[i], points[j]) ** 0.5 for j in members[c]) \
                 / len(members[c])
             if b is None or mean_c < b:
                 b = mean_c
@@ -2274,7 +2280,8 @@ def main():
     print("CATALOG SCREEN — which links survive the wealth/development confound?")
     print(f"  controls held constant: {', '.join(controls)}")
     print(f"  cross-section year:     {yr_label}     min n: {min_n}")
-    print(f"  pairs swept:            {result['n_candidates']} series -> "
+    print(f"  pairs swept:            {result['n_candidates']} series "
+          f"({result['n_pairs_tested']} pairs tested) -> "
           f"{len(records)} scored records ({len(result['skipped'])} skipped)")
     print("  ranking: real raw link (|r|>=%.1f) that KEEPS a meaningful partial after "
           "the control" % MEANINGFUL_R)
