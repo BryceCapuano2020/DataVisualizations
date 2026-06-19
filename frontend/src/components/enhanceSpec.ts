@@ -14,6 +14,7 @@ import {
   unitTitleSuffix,
   type UnitSpec,
 } from '../lib/format';
+import { matchGeometry, SINGLE_STATE_HEIGHT } from '../lib/geometries';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRec = Record<string, any>;
@@ -1549,12 +1550,12 @@ function enhanceHeatmap(spec: AnyRec): AnyRec {
 // ocean/background) but receding next to the colored, data-bearing regions.
 const NO_DATA_FILL = '#39414f';
 
-// A full-width world map is ~2:1, so ~360px tall avoids the large vertical
-// dead-band a taller box leaves (the projection fits to width, then centers).
-const WORLD_HEIGHT = 360;
-// A single US state (esp. tall/narrow ones like California) fits better in a
-// taller box once we zoom the projection to that state alone.
-const SINGLE_STATE_HEIGHT = 520;
+// Fallback height for an UNKNOWN geometry (one not in the registry). A known
+// geometry's height comes from its registry entry's defaultHeight. A full-width
+// world map is ~2:1, so ~360px tall avoids the large vertical dead-band a taller
+// box leaves (the projection fits to width, then centers). The zoomed single-
+// state height comes from the registry (SINGLE_STATE_HEIGHT).
+const FALLBACK_HEIGHT = 360;
 
 // singleStateCountyFips decides whether this is a single-state COUNTY choropleth
 // and, if so, returns the 2-digit state FIPS prefix to zoom to; else undefined.
@@ -1566,12 +1567,10 @@ function singleStateCountyFips(spec: AnyRec, rows?: AnyRec[]): string | undefine
   const explicit = spec?.singleStateFips;
   if (typeof explicit === 'string' && /^\d{2}$/.test(explicit)) return explicit;
 
-  // AUTO-DETECT only for a COUNTY geometry (us-atlas counties feature).
-  const url: unknown = spec?.data?.url;
-  const feature: unknown = spec?.data?.format?.feature;
-  const isCounty =
-    (typeof url === 'string' && /counties/i.test(url)) || feature === 'counties';
-  if (!isCounty) return undefined;
+  // AUTO-DETECT only for a geometry whose registry entry opts into single-state
+  // zoom (today: us-atlas counties). The registry is the single source of truth
+  // for which geometries support this, replacing the old url/feature sniff.
+  if (!matchGeometry(spec)?.singleStateZoom) return undefined;
 
   // The dataset's join key is named in the lookup transform's from.key.
   const transforms: AnyRec[] = Array.isArray(spec?.transform) ? spec.transform : [];
@@ -1620,6 +1619,10 @@ function enhanceGeoshape(spec: AnyRec, rows?: AnyRec[]): AnyRec {
     ? [...transforms, { filter: `isValid(datum[${JSON.stringify(colorField)}])` }]
     : transforms;
 
+  // Registry entry for this geometry (undefined if unknown) drives the default
+  // projection, default height, and single-state-zoom gating.
+  const geometry = matchGeometry(spec);
+
   // Single-state county detection. When set, the full-US geometry would render
   // the chosen state's counties as a postage stamp inside a grey nationwide map
   // (albersUsa fits the whole US, and the base layer floods every county). Fix:
@@ -1650,26 +1653,31 @@ function enhanceGeoshape(spec: AnyRec, rows?: AnyRec[]): AnyRec {
     },
   };
 
-  // Projection: for a single state, albersUsa is a composite tuned to frame the
-  // whole US and WON'T zoom to a sub-region, so swap to plain mercator (which
-  // auto-fits the filtered geometry). Only override when there's no projection
-  // or it's albersUsa — if the agent already chose a different fitting one, keep
-  // it. Non-single-state path leaves the projection in `rest` untouched.
+  // Projection: when the agent set none, default to the registry's projection
+  // for this geometry (equalEarth / albersUsa). For a single state, albersUsa is
+  // a composite tuned to frame the whole US and WON'T zoom to a sub-region, so
+  // swap to plain mercator (which auto-fits the filtered geometry). Only override
+  // a single-state projection when it's absent or albersUsa — if the agent chose
+  // a different fitting one, keep it.
   const existingProjection: AnyRec | undefined = rest.projection;
-  let projection = existingProjection;
+  let projection = existingProjection
+    ?? (geometry ? { type: geometry.projection } : undefined);
   if (stateFips) {
-    const projType = existingProjection?.type;
-    if (!existingProjection || projType === 'albersUsa') {
-      projection = { ...(existingProjection ?? {}), type: 'mercator' };
+    const projType = projection?.type;
+    if (!projection || projType === 'albersUsa') {
+      projection = { ...(projection ?? {}), type: 'mercator' };
     }
   }
+
+  // Agent-set heights win. A known geometry uses its registry defaultHeight; a
+  // zoomed single state gets the registry's taller SINGLE_STATE_HEIGHT; an
+  // unknown geometry falls back to FALLBACK_HEIGHT.
+  const baseHeight = geometry ? geometry.defaultHeight : FALLBACK_HEIGHT;
 
   return {
     ...rest,
     ...(projection !== undefined ? { projection } : {}),
-    // Agent-set heights win. A full-width world map is ~2:1, so WORLD_HEIGHT
-    // avoids a tall vertical dead-band; a zoomed single state gets a taller box.
-    height: spec.height ?? (stateFips ? SINGLE_STATE_HEIGHT : WORLD_HEIGHT),
+    height: spec.height ?? (stateFips ? SINGLE_STATE_HEIGHT : baseHeight),
     layer: [baseLayer, dataLayer],
   };
 }

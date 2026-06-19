@@ -15,13 +15,17 @@
 
 import { loader as vegaLoaderFactory } from 'vega';
 import type { Loader } from 'vega';
+import { geometryHosts } from '../lib/geometries';
 
 /**
  * Hosts that may be fetched by Vega for geometry (topojson) data.
- * Extend only when a new verified CDN host is needed for choropleth maps.
+ * Geometry CDN hosts are derived from the canonical registry (geometries.json),
+ * so adding a map there allowlists its host automatically. The extra set holds
+ * non-geometry hosts (Vega sample datasets in docs/examples) — keep it in sync
+ * by hand. To allowlist a new map CDN, add the geometry to the registry.
  */
 export const GEOMETRY_HOSTS = new Set<string>([
-  'cdn.jsdelivr.net',
+  ...geometryHosts(),
   'vega.github.io',
 ]);
 
