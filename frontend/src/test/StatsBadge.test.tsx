@@ -201,12 +201,33 @@ describe('StatsBadge', () => {
     expect(screen.getByText('90th percentile')).toBeInTheDocument();
     const spanIs = (val: string) => (content: string, el: Element | null) =>
       el?.tagName === 'SPAN' && content === val;
-    expect(screen.getByText(spanIs('3.20'))).toBeInTheDocument(); // observed (fmt → 2dp)
+    // observed: a "daily_return" move with values > 1 reads as already-percent.
+    expect(screen.getByText(spanIs('3.2%'))).toBeInTheDocument();
     expect(screen.getByText(spanIs('250'))).toBeInTheDocument(); // n
     expect(screen.getByText(/not a prediction/i)).toBeInTheDocument();
     // It must not present itself as another badge.
     expect(screen.queryByText('Period return')).not.toBeInTheDocument();
     expect(screen.queryByText('Correlation')).not.toBeInTheDocument();
+  });
+
+  it('reads a percent-unit move (values > 1) as a percent in observed and range', () => {
+    const stats: VisualStats = {
+      relationship: 'historical_percentile',
+      historical_percentile: {
+        // The used-vehicle case: yoy_pct already in percent units (45.24 = 45.24%).
+        move_field: 'yoy_pct',
+        observed: 45.2384,
+        percentile_rank: 1,
+        n: 869,
+        min: -19.08,
+        max: 45.2384,
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    const spanIs = (val: string) => (content: string, el: Element | null) =>
+      el?.tagName === 'SPAN' && content === val;
+    expect(screen.getByText(spanIs('45.2%'))).toBeInTheDocument(); // observed, not "45.24"
+    expect(screen.getByText(/−19\.1%, 45\.2%/)).toBeInTheDocument(); // range reads as percent too
   });
 
   it('renders a regression badge without crashing when predictors are missing fields', () => {
@@ -259,6 +280,7 @@ describe('StatsBadge', () => {
     };
     render(<StatsBadge stats={stats} />);
     expect(screen.getByText('11th percentile')).toBeInTheDocument();
-    expect(screen.getByText('7311')).toBeInTheDocument();
+    // No false percent coercion — a plain level, but now with a thousands separator.
+    expect(screen.getByText('7,311')).toBeInTheDocument();
   });
 });

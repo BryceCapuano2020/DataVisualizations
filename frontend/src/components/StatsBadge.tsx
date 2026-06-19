@@ -9,6 +9,7 @@ import type {
   HistoricalPercentile,
 } from '../types/story';
 import { site } from '../content/site';
+import { formatValue, formatFixed } from '../lib/format';
 
 interface StatsBadgeProps {
   stats: VisualStats;
@@ -20,10 +21,9 @@ function fmt(n: number): string {
   return s.replace(/\.00$/, '');
 }
 
-/** Signed standardized beta, e.g. "+0.42" / "-0.18". */
+/** Signed standardized beta, e.g. "+0.42" / "−0.18" — a coefficient convention (2dp). */
 function fmtBeta(n: number): string {
-  const s = Math.abs(n).toFixed(2);
-  return `${n < 0 ? '−' : '+'}${s}`;
+  return formatFixed(n, 2, true);
 }
 
 const VIF_COLLINEAR = 5;
@@ -145,9 +145,9 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
   );
 };
 
-/** Signed r, e.g. "+0.72" / "−0.01". */
+/** Signed r, e.g. "+0.72" / "−0.01" — a coefficient convention (2dp). */
 function fmtR(n: number): string {
-  return `${n < 0 ? '−' : '+'}${Math.abs(n).toFixed(2)}`;
+  return formatFixed(n, 2, true);
 }
 
 /**
@@ -277,12 +277,6 @@ const CategoricalDecompositionBadge: React.FC<{
   );
 };
 
-/** Signed percent from a fraction, e.g. 0.21 → "+21.0%", -0.034 → "−3.4%". */
-function fmtSignedPct(fraction: number): string {
-  const pct = (Math.abs(fraction) * 100).toFixed(1);
-  return `${fraction < 0 ? '−' : '+'}${pct}%`;
-}
-
 /**
  * DESCRIPTIVE realized period-return badge. Shows the total return over the window as a
  * signed percent, the window (first→last period when present), and the number of periods.
@@ -301,7 +295,9 @@ const PeriodReturnBadge: React.FC<{ stats: VisualStats; ret: PeriodReturn }> = (
         </span>
         <span className="font-serif text-[15px] text-ink">
           return&nbsp;=&nbsp;
-          <span className="font-semibold tabular-nums">{fmtSignedPct(ret.total_return)}</span>
+          <span className="font-semibold tabular-nums">
+            {formatValue(ret.total_return, { unitSpec: { kind: 'fraction' }, signed: true })}
+          </span>
         </span>
         {hasWindow && (
           <span className="font-serif text-[15px] text-ink-light tabular-nums">
@@ -343,18 +339,6 @@ function fmtPercentile(fraction: number): string {
   return `${ordinal(Math.round(fraction * 100))} percentile`;
 }
 
-// A move_field is a fraction/return when its NAME says so AND every value in hand
-// is a fraction in [-1, 1] — then the observed value and range read far better as
-// percents (-0.0264 → "−2.6%") than as raw decimals ("-0.03"). Same guard as the
-// axis percent-format, kept local so the badge needs no extra payload field.
-const RATIO_NAME_RE = /(return|pct|percent|share|rate|ratio|growth|change|chg)/i;
-function looksFractionalRatio(field: string | undefined, ...values: Array<number | undefined>): boolean {
-  if (!field || !RATIO_NAME_RE.test(field)) return false;
-  const nums = values.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
-  if (!nums.length) return false;
-  return nums.every((v) => Math.abs(v) <= 1) && nums.some((v) => Math.abs(v) < 1);
-}
-
 /**
  * DESCRIPTIVE historical-percentile badge. Shows the observed value, where it sits in its
  * own history as a percentile, n, and the historical range when present. STRICTLY
@@ -366,9 +350,12 @@ const HistoricalPercentileBadge: React.FC<{
   hp: HistoricalPercentile;
 }> = ({ hp }) => {
   const hasRange = typeof hp.min === 'number' && typeof hp.max === 'number';
-  // Show a fractional-return move as a percent; otherwise a plain number.
-  const asPct = looksFractionalRatio(hp.move_field, hp.observed, hp.min, hp.max);
-  const fmtVal = (v: number): string => (asPct ? fmtSignedPct(v) : fmt(v));
+  // The observed value and range are DATA values: the central formatter resolves
+  // their unit from move_field + the values in hand (a fraction move → "−2.6%", a
+  // percent-unit move → "45.2%", a plain level → "7,311"), so the badge reads in
+  // the same unit the chart axis does — no local fraction guard needed.
+  const sample = [hp.observed, hp.min, hp.max].filter((v): v is number => typeof v === 'number');
+  const fmtVal = (v: number): string => formatValue(v, { field: hp.move_field, values: sample });
   return (
     <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
