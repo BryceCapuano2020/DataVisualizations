@@ -311,6 +311,51 @@ export interface MarketResearchPayload {
   limits: string;
 }
 
+/**
+ * The industry-forecaster genre's `payload`: a forward-looking explainer built
+ * around a single throughline `thesis` and a set of `forward_claims`, each
+ * ATTRIBUTED to a cited source (never the site's own prediction). Mirrors
+ * schema/story.schema.json#/$defs/IndustryForecasterPayload and
+ * agents/industry_forecaster/genre.py. Like the market-research payload, prose +
+ * structure live here; charts/stats reuse the shared top-level datasets/visuals,
+ * referenced by visual id.
+ */
+export interface IndustryForecasterPayload {
+  /** RFC3339 timestamp the explainer's data/claims are current as of. */
+  as_of: string;
+  /** What the explainer covers — name + kind + data provenance. */
+  subject: {
+    kind: string;
+    name: string;
+    ticker?: string;
+    source: string;
+  };
+  /** The forward throughline — the report's central forward-looking statement. */
+  thesis: string;
+  /** What was covered, plus honest dated gaps for what could not be. */
+  coverage: {
+    covered: string[];
+    gaps: Array<{ what: string; reason: string; as_of: string }>;
+  };
+  /**
+   * Attributed forward-looking claims. Each is a projection sourced to a named
+   * basis (analyst-projection | company-guidance | trend-extrapolation |
+   * primary-projection | survey) and a cited source — NOT the site's own forecast.
+   */
+  forward_claims: Array<{ claim: string; basis: string; source: string }>;
+  /** Ordered explainer sections; prose + structure here, charts by visual id. */
+  sections: Array<{
+    kind: string;
+    heading: string;
+    prose: string;
+    visual_ids?: string[];
+  }>;
+  /** OPTIONAL forward-looking-but-non-predictive things to watch. */
+  watch_items?: string[];
+  /** Honest limits prose — what this explainer does NOT establish. */
+  limits: string;
+}
+
 export interface Story {
   slug: string;
   title: string;
@@ -337,7 +382,7 @@ export interface Story {
    * market-research genre carries a `MarketResearchPayload`; other genres (and
    * the loose journalist back-compat case) carry an unconstrained object.
    */
-  payload?: MarketResearchPayload | Record<string, unknown>;
+  payload?: MarketResearchPayload | IndustryForecasterPayload | Record<string, unknown>;
 }
 
 /**

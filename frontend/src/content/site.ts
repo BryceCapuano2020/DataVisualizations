@@ -186,6 +186,22 @@ export const site = {
     honestLimits: 'Honest limits',
   },
 
+  /** Section labels in the industry-forecaster (forward explainer) renderer. */
+  industryForecaster: {
+    covers: 'Covers',
+    /** Eyebrow above the lead thesis statement. */
+    thesisLabel: 'Thesis',
+    coverageGaps: 'Coverage gaps',
+    /** Heading on the attributed-forecasts block (the genre's signature). */
+    forwardClaims: 'Forward claims',
+    /** Disclaimer making clear these are attributed projections, not the site's own. */
+    forwardClaimsNote: 'Forward-looking claims, each attributed to a cited source — not predictions made by this publication.',
+    whatToWatch: 'What to watch',
+    /** Disclaimer beneath the watch-items list. */
+    watchNote: 'Things to keep an eye on — descriptive markers, not predictions.',
+    honestLimits: 'Honest limits',
+  },
+
   /**
    * Operator-facing review tooling (NOT public publication chrome, but still
    * static editable UI prose — kept here so there is one place for all copy).
