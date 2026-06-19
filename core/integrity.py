@@ -78,6 +78,15 @@ PERIOD_RETURN_TOLERANCE = 0.02
 # or the claimed observed moves the rank by much more.
 HISTORICAL_PERCENTILE_TOLERANCE = 0.01
 
+# Check 1h (stats.ci badge): recomputed bootstrap point/low/high may differ from the claimed value
+# by at most this, ABSOLUTE. The bootstrap is DETERMINISTIC — catalog.derive.bootstrap_ci seeds its
+# resampler purely from a SHA-256 of the shipped rows + (level, iterations), so identical rows yield
+# a BYTE-IDENTICAL interval. The gate recomputes with the SAME core at the badge's own level/
+# iterations, so a clean badge matches to full float precision; this tiny band is only a JSON
+# serialize/parse roundtrip guard (the same spirit as RESIDUAL_ABS_TOL), NOT a fudge factor — a
+# genuinely forged/edited bound moves FAR more than this and is caught.
+CI_TOLERANCE = 1e-6
+
 # Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are
 # JOURNALISM-EDITORIAL checks — they enforce the data-journalist genre's editorial guardrails,
 # not a universal property of a number. Their phrase constants and check logic now live in
@@ -269,6 +278,18 @@ try:
 except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _historical_percentile_from_rows = None
     _HISTORICAL_PERCENTILE_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
+
+# Same discipline for the bootstrap-CI core. bootstrap_ci recomputes a stats.ci badge's
+# DETERMINISTIC percentile-bootstrap interval (point/low/high) around the HEADLINE scalar of the
+# visual's certified statistic. We IMPORT and call it (never reimplement the resampling/seeding) so
+# the shipped interval matches by construction; if the import fails a ci badge is treated as
+# unverifiable (a stat-linkage failure), exactly like the per-relationship cores above.
+try:
+    from catalog.derive import bootstrap_ci as _bootstrap_ci
+    _BOOTSTRAP_CI_CORE_SOURCE = "catalog.derive (bootstrap_ci)"
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _bootstrap_ci = None
+    _BOOTSTRAP_CI_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
 
 def _pearson(xs, ys):
@@ -530,6 +551,14 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     if (isinstance(stats.get("historical_percentile"), dict)
             or stats.get("relationship") == "historical_percentile"):
         _verify_historical_percentile(bundle, stats, where, findings)
+
+    # --- Check 1h: bootstrap-CI badge — recompute & certify the DETERMINISTIC percentile-bootstrap
+    # interval around the headline scalar of whatever certified statistic this badge carries. Fires
+    # only when stats.ci is present (a NO-OP otherwise — absent CI never fails a story). The gate
+    # resolves the statistic via the SAME relationship/badge dispatch the other checks use, rebuilds
+    # that callable over the shipped rows, and recomputes the interval via catalog.derive.bootstrap_ci.
+    if isinstance(stats.get("ci"), dict):
+        _verify_ci(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
     # This is the LEGACY heuristic for bivariate correlation badges WITHOUT explicit
@@ -2296,6 +2325,287 @@ def _verify_heuristic(bundle, stats, claimed_r, claimed_n, where, findings):
             where,
         ))
     # else: verified clean — no finding (silence == pass).
+
+
+def _ci_statistic_for_badge(bundle, stats):
+    """Resolve, from a stats badge, the (rows, statistic, headline) triple a stats.ci certifies.
+
+    Determines which certified statistic the badge carries (the SAME relationship/badge dispatch
+    the per-check verifiers use), resolves the badge's source dataset, and builds a `statistic`
+    callable `rows -> scalar | None` that recomputes the HEADLINE scalar of that statistic over an
+    arbitrary row list — EXACTLY what catalog.derive.bootstrap_ci resamples. This is the one place
+    the badge -> statistic mapping lives, so the CI recompute reuses each relationship's existing
+    core (no math is rewritten here):
+
+        correlation (pearson_r)        -> Pearson r over the two value_columns
+        regression (model)             -> r2 (within_regress_from_rows when model.within, else
+                                          regress_from_rows), using the badge's predictor specs
+        decomposition                  -> the focal's adjusted_r (decompose_association_from_rows)
+        concentration                  -> gini (gini_from_rows)
+        categorical_decomposition      -> eta^2 (eta_squared_from_rows)
+        period_return                  -> total_return (period_return_from_rows)
+        historical_percentile          -> percentile_rank of the badge's observed
+                                          (historical_percentile_from_rows)
+
+    Returns (rows, statistic, headline_label) on success, or (None, None, reason) when the badge
+    carries no recomputable statistic to attach a CI to (a forged/orphan CI — the caller turns the
+    reason into a fatal finding). `rows` is the source dataset's raw shipped rows; each core applies
+    its own drop-missing discipline, so the callable can be handed any resample verbatim."""
+    rel = stats.get("relationship")
+    src_id = stats.get("source_dataset_id")
+    ds = _dataset_by_id(bundle, src_id) if isinstance(src_id, str) and src_id else None
+
+    # --- correlation: Pearson r over the two named value_columns. ---
+    if isinstance(stats.get("pearson_r"), (int, float)) and not isinstance(stats.get("pearson_r"), bool):
+        cols = stats.get("value_columns")
+        if ds is None or not isinstance(cols, list) or len(cols) != 2:
+            return None, None, "the correlation badge has no resolvable source_dataset_id + value_columns"
+        col_a, col_b = cols[0], cols[1]
+
+        def _stat(rows, _a=col_a, _b=col_b):
+            xs, ys = [], []
+            for r in rows:
+                if not isinstance(r, dict):
+                    continue
+                a = _coerce_number(r.get(_a))
+                b = _coerce_number(r.get(_b))
+                if a is None or b is None:
+                    continue
+                xs.append(a)
+                ys.append(b)
+            return _pearson(xs, ys)
+        return ds["rows"], _stat, f"pearson_r ({col_a} vs {col_b})"
+
+    # --- regression: r2 via the shared OLS core (within when model.within). ---
+    if isinstance(stats.get("model"), dict) or rel == "regression":
+        model = stats.get("model")
+        if not isinstance(model, dict) or ds is None or _regress_from_rows is None:
+            return None, None, "the regression badge has no resolvable model + source dataset"
+        outcome = model.get("outcome")
+        preds = model.get("predictors")
+        if not isinstance(outcome, str) or not isinstance(preds, list) or not preds:
+            return None, None, "the regression badge model is missing outcome/predictors"
+        specs = []
+        for p in preds:
+            if not isinstance(p, dict) or not isinstance(p.get("name"), str) \
+                    or p.get("transform") not in ("raw", "log"):
+                return None, None, "the regression badge has an invalid predictor spec"
+            specs.append((p["name"], p["transform"]))
+        within = model.get("within") is True
+        entity_field = None
+        if within:
+            if _within_regress_from_rows is None:
+                return None, None, "the within-entity core is unavailable to recompute the CI"
+            declared = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+            cands = [k for k in ("iso3", "fips", "m49") if k in declared]
+            if len(cands) != 1:
+                return None, None, "the within regression badge has no unambiguous entity key"
+            entity_field = cands[0]
+
+        def _stat(rows, _o=outcome, _s=specs, _w=within, _e=entity_field):
+            try:
+                if _w:
+                    rec = _within_regress_from_rows(rows, _e, _o, _s)
+                else:
+                    rec = _regress_from_rows(rows, _o, _s)
+            except Exception:  # pragma: no cover - cores are defensive
+                return None
+            if not isinstance(rec, dict):
+                return None
+            return rec.get("r2")
+        return ds["rows"], _stat, "model.r2"
+
+    # --- decomposition: the focal's adjusted_r via the shared decomposition core. ---
+    if isinstance(stats.get("decomposition"), dict) or rel == "decomposition":
+        dec = stats.get("decomposition")
+        if not isinstance(dec, dict) or ds is None or _decompose_from_rows is None:
+            return None, None, "the decomposition badge has no resolvable object + source dataset"
+        outcome = dec.get("outcome")
+        focal = dec.get("focal")
+        adjustors = dec.get("adjustors")
+        if not isinstance(outcome, str) or not isinstance(focal, dict) \
+                or focal.get("transform") not in ("raw", "log") \
+                or not isinstance(focal.get("name"), str) or not isinstance(adjustors, list):
+            return None, None, "the decomposition badge is malformed"
+        focal_spec = (focal["name"], focal["transform"])
+        adj_specs = []
+        for a in adjustors:
+            if not isinstance(a, dict) or not isinstance(a.get("name"), str) \
+                    or a.get("transform") not in ("raw", "log"):
+                return None, None, "the decomposition badge has an invalid adjustor spec"
+            adj_specs.append((a["name"], a["transform"]))
+
+        def _stat(rows, _o=outcome, _f=focal_spec, _a=adj_specs):
+            try:
+                rec = _decompose_from_rows(rows, _o, _f, _a)
+            except Exception:  # pragma: no cover - core is defensive
+                return None
+            return rec.get("adjusted_r") if isinstance(rec, dict) else None
+        return ds["rows"], _stat, "decomposition.adjusted_r"
+
+    # --- concentration: gini via the shared concentration core. ---
+    if isinstance(stats.get("concentration"), dict) or rel == "concentration":
+        conc = stats.get("concentration")
+        if not isinstance(conc, dict) or ds is None or _gini_from_rows is None:
+            return None, None, "the concentration badge has no resolvable object + source dataset"
+        value_column = conc.get("value_column")
+        if not isinstance(value_column, str) or not value_column:
+            return None, None, "the concentration badge has no value_column"
+
+        def _stat(rows, _v=value_column):
+            return _gini_from_rows(rows, _v)
+        return ds["rows"], _stat, f"concentration.gini ({value_column})"
+
+    # --- categorical_decomposition: eta^2 via the shared eta-squared core. ---
+    if isinstance(stats.get("categorical_decomposition"), dict) or rel == "categorical_decomposition":
+        cd = stats.get("categorical_decomposition")
+        if not isinstance(cd, dict) or ds is None or _eta_squared_from_rows is None:
+            return None, None, "the categorical-decomposition badge has no resolvable object + source dataset"
+        outcome = cd.get("outcome")
+        group = cd.get("group")
+        if not isinstance(outcome, str) or not outcome or not isinstance(group, str) or not group:
+            return None, None, "the categorical-decomposition badge is missing outcome/group"
+
+        def _stat(rows, _o=outcome, _g=group):
+            rec = _eta_squared_from_rows(rows, _o, _g)
+            return rec.get("eta_squared") if isinstance(rec, dict) else None
+        return ds["rows"], _stat, f"categorical_decomposition.eta_squared ({outcome}~{group})"
+
+    # --- period_return: total_return via the shared period-return core. ---
+    if isinstance(stats.get("period_return"), dict) or rel == "period_return":
+        pr = stats.get("period_return")
+        if not isinstance(pr, dict) or ds is None or _period_return_from_rows is None:
+            return None, None, "the period-return badge has no resolvable object + source dataset"
+        price_field = pr.get("price_field")
+        period_field = pr.get("period_field")
+        if not isinstance(price_field, str) or not price_field \
+                or not isinstance(period_field, str) or not period_field:
+            return None, None, "the period-return badge is missing price_field/period_field"
+
+        def _stat(rows, _p=price_field, _pe=period_field):
+            rec = _period_return_from_rows(rows, _p, _pe)
+            return rec.get("total_return") if isinstance(rec, dict) else None
+        return ds["rows"], _stat, f"period_return.total_return ({price_field})"
+
+    # --- historical_percentile: percentile_rank of the badge's observed. ---
+    if isinstance(stats.get("historical_percentile"), dict) or rel == "historical_percentile":
+        hp = stats.get("historical_percentile")
+        if not isinstance(hp, dict) or ds is None or _historical_percentile_from_rows is None:
+            return None, None, "the historical-percentile badge has no resolvable object + source dataset"
+        move_field = hp.get("move_field")
+        observed = hp.get("observed")
+        if not isinstance(move_field, str) or not move_field \
+                or not isinstance(observed, (int, float)) or isinstance(observed, bool):
+            return None, None, "the historical-percentile badge is missing move_field/observed"
+
+        def _stat(rows, _m=move_field, _obs=float(observed)):
+            rec = _historical_percentile_from_rows(rows, _m, observed=_obs)
+            return rec.get("percentile_rank") if isinstance(rec, dict) else None
+        return ds["rows"], _stat, f"historical_percentile.percentile_rank ({move_field})"
+
+    return None, None, "the badge carries no certified statistic a CI can attach to"
+
+
+def _verify_ci(bundle, stats, where, findings):
+    """Recompute & certify a stats.ci badge: a DETERMINISTIC percentile-bootstrap confidence interval
+    around the HEADLINE scalar of whatever certified statistic this visual carries.
+
+    Resolves the statistic via _ci_statistic_for_badge (the badge->statistic dispatch, reusing each
+    relationship's existing recompute core), then recomputes the interval with the SAME core
+    catalog.derive.bootstrap_ci at the badge's OWN level/iterations. Because the bootstrap is
+    deterministic (seeded by a SHA-256 of the shipped rows + knobs), a clean badge matches the
+    recomputed point/low/high to full float precision; a real mismatch (> CI_TOLERANCE) is a fatal
+    stat-verification finding (a forged CI is indistinguishable from a fabricated stat). A CI present
+    on a badge with no recomputable statistic, or that the core cannot reproduce, is a fatal
+    stat-linkage finding (an unverifiable interval is treated like a fabricated one)."""
+    ci = stats.get("ci")
+    if not isinstance(ci, dict):
+        return  # defensive — caller only dispatches on an isinstance(dict) ci.
+
+    if _bootstrap_ci is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.ci is present but the shared bootstrap core (catalog.derive.bootstrap_ci) "
+            "could not be imported, so the interval cannot be recomputed and certified.",
+            where,
+        ))
+        return
+
+    # The claimed interval + its knobs (point/low/high/level/iterations are schema-required).
+    claimed_point = ci.get("point")
+    claimed_low = ci.get("low")
+    claimed_high = ci.get("high")
+    level = ci.get("level")
+    iterations = ci.get("iterations")
+    for key, val in (("point", claimed_point), ("low", claimed_low), ("high", claimed_high),
+                     ("level", level)):
+        if not isinstance(val, (int, float)) or isinstance(val, bool):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.ci.{key} must be a number to verify the bootstrap interval.", where,
+            ))
+            return
+    if not isinstance(iterations, int) or isinstance(iterations, bool) or iterations < 1:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.ci.iterations must be a positive integer (the bootstrap is recomputed with "
+            "exactly this many resamples — it is folded into the deterministic seed).", where,
+        ))
+        return
+    if not (0.0 < float(level) < 1.0):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.ci.level={float(level)} must be in (0, 1) to recompute the interval.", where,
+        ))
+        return
+
+    # Resolve which certified statistic the CI is for, and the callable that recomputes its headline.
+    rows, statistic, headline = _ci_statistic_for_badge(bundle, stats)
+    if statistic is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.ci is present but {headline}. A confidence interval must attach to a certified "
+            "statistic the gate can recompute (a CI you cannot reproduce is indistinguishable from "
+            "a fabricated one) — drop stats.ci or fix the badge it certifies.",
+            where,
+        ))
+        return
+
+    # Recompute the interval with the SAME deterministic core at the badge's OWN level/iterations.
+    try:
+        rec = _bootstrap_ci(rows, statistic, level=float(level), iterations=int(iterations))
+    except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.ci ({headline}) could not be recomputed: the shared bootstrap core raised "
+            f"{type(e).__name__}: {e}.",
+            where,
+        ))
+        return
+    if not isinstance(rec, dict):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.ci ({headline}) could not be recomputed from the shipped rows: the statistic "
+            "is undefined on the full sample or degenerates on too many resamples for a stable "
+            "interval. A CI the gate cannot reproduce is treated like a fabricated one.",
+            where,
+        ))
+        return
+
+    for key, claimed, actual in (("point", float(claimed_point), rec["point"]),
+                                 ("low", float(claimed_low), rec["low"]),
+                                 ("high", float(claimed_high), rec["high"])):
+        if abs(actual - claimed) > CI_TOLERANCE:
+            findings.append(Finding(
+                "stat-verification", SEVERITY["stat-verification"],
+                f"stats.ci.{key}={claimed:+.6f} does NOT match the value recomputed by the "
+                f"deterministic bootstrap over the shipped rows ({headline}): actual "
+                f"{key}={actual:+.6f} (|Δ|={abs(actual - claimed):.6g} > tol {CI_TOLERANCE:g}). "
+                "The bootstrap is deterministic, so a clean interval matches to float precision — "
+                "a number you did not compute is prose. Fix stats.ci or the rows.",
+                where,
+            ))
+    # else (point/low/high all within tolerance): verified clean — silence == pass.
 
 
 # Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are

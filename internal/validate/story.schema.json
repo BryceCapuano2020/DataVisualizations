@@ -918,6 +918,52 @@
             }
           }
         },
+        "ci": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["point", "low", "high", "level", "iterations", "method"],
+          "description": "OPTIONAL (additive, backward-compatible). A DETERMINISTIC percentile-bootstrap confidence interval around the HEADLINE scalar of this visual's certified statistic (the badge's pearson_r / beta_std / r2 / eta_squared / gini / top_k_share / total_return / percentile_rank, per its relationship). STRICTLY DESCRIPTIVE — a sampling-variability fact about that one number, NOT a significance test or causal claim. Ship it EXACTLY as catalog/derive.py::bootstrap_ci returns it. When present, the integrity gate determines which certified statistic this badge carries, rebuilds the SAME callable over the shipped rows, recomputes the interval with catalog.derive.bootstrap_ci at the badge's own level/iterations (the bootstrap is deterministic — identical rows yield a byte-identical interval), and FAILS on a mismatch in point/low/high (> tolerance) or when the badge carries no recomputable statistic to attach a CI to.",
+          "properties": {
+            "point": {
+              "type": "number",
+              "description": "The statistic's point estimate on the FULL shipped sample (no resampling). The gate recomputes it."
+            },
+            "low": {
+              "type": "number",
+              "description": "Lower bound of the central confidence interval (the (1-level)/2 percentile of the bootstrap distribution). The gate recomputes it; low <= high."
+            },
+            "high": {
+              "type": "number",
+              "description": "Upper bound of the central confidence interval (the (1+level)/2 percentile of the bootstrap distribution). The gate recomputes it; high >= low."
+            },
+            "level": {
+              "type": "number",
+              "exclusiveMinimum": 0,
+              "exclusiveMaximum": 1,
+              "description": "Central confidence level in (0, 1) (e.g. 0.95). The gate recomputes the interval at THIS level, so it must match what was shipped."
+            },
+            "iterations": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Number of bootstrap resamples used (e.g. 1000). The gate recomputes the interval with THIS many iterations; it is folded into the deterministic seed, so it must match what was shipped."
+            },
+            "n_resamples_ok": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "OPTIONAL. Number of resamples whose statistic was a finite scalar (context)."
+            },
+            "n": {
+              "type": "integer",
+              "minimum": 3,
+              "description": "OPTIONAL. Sample size resampled (len(rows)) — at least 3 for a bootstrap (context)."
+            },
+            "method": {
+              "type": "string",
+              "enum": ["percentile_bootstrap"],
+              "description": "The CI method; only the deterministic percentile bootstrap is certifiable."
+            }
+          }
+        },
         "pearson_r": {
           "type": "number",
           "minimum": -1,
