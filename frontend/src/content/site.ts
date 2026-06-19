@@ -64,14 +64,8 @@ export const site = {
 
   /** The footer band — the "how we work" / methodology blurbs. */
   footer: {
-    /** Mission blurb beneath the footer wordmark. */
+    /** Mission blurb beside the footer wordmark. */
     about: 'A data-storytelling project built on one rule: every statistic is recomputed from the raw rows it ships before publishing, and anything that fails to reproduce is rejected.',
-    /** "The publication" nav column. */
-    publicationHeading: 'The publication',
-    publicationLinks: ['The throughline standard', 'Methodology', 'Sources & licensing'],
-    /** "How we work" nav column. */
-    practiceHeading: 'How we work',
-    practiceLinks: ['Every number is traceable', 'Findings before forecasts', 'Limits stated plainly'],
     /** Bottom strip. `copyright` weaves in the current year. */
     copyright: (year: number): string => `© ${year} ${site.brand.name}`,
     /** Credibility promise beside the copyright (the standard tagline). */

@@ -171,30 +171,13 @@ export const HomeFeed: React.FC = () => {
       </main>
 
       {/* ── Footer band ────────────────────────────────────────────────────── */}
+      {/* Mirrors the masthead lockup: wordmark left, the mission line right. */}
       <footer className="mt-8 border-t border-surface-border bg-surface-raised/40">
-        <div className={`${CONTAINER} grid gap-10 py-12 sm:grid-cols-[1.4fr_1fr_1fr] sm:py-14`}>
-          <div>
-            <Wordmark as="span" size="md" />
-            <p className="mt-5 max-w-xs font-serif text-sm leading-relaxed text-ink-muted">
-              {site.footer.about}
-            </p>
-          </div>
-          <nav aria-label="About">
-            <h3 className="kicker mb-3.5">{site.footer.publicationHeading}</h3>
-            <ul className="space-y-2.5 font-serif text-[15px] text-ink-light">
-              {site.footer.publicationLinks.map(label => (
-                <li key={label}>{label}</li>
-              ))}
-            </ul>
-          </nav>
-          <nav aria-label="Practice">
-            <h3 className="kicker mb-3.5">{site.footer.practiceHeading}</h3>
-            <ul className="space-y-2.5 font-serif text-[15px] text-ink-light">
-              {site.footer.practiceLinks.map(label => (
-                <li key={label}>{label}</li>
-              ))}
-            </ul>
-          </nav>
+        <div className={`${CONTAINER} flex flex-col gap-7 py-12 sm:flex-row sm:items-end sm:justify-between sm:py-14`}>
+          <Wordmark as="span" size="md" />
+          <p className="max-w-md font-serif text-sm leading-relaxed text-ink-muted sm:text-right">
+            {site.footer.about}
+          </p>
         </div>
         <div className="border-t border-surface-border">
           <div className={`${CONTAINER} flex flex-col gap-1.5 py-5 sm:flex-row sm:items-center sm:justify-between`}>
