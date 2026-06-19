@@ -125,3 +125,25 @@ decision: note
 reason: A count/total outcome (e.g. acres burned) correlated with — or shown as NOT correlated with — a driver is a size artifact until size is held constant; the "does the null survive?" check must be the default, not an afterthought.
 lesson: Before you ship a relationship OR a null whose outcome is a COUNT / TOTAL / EXTENT (acres, deaths, cases, total emissions), control for the obvious SIZE / EXPOSURE confound — land area, population, the denominator, time at risk. Bigger units have more of everything, so a raw count-vs-driver correlation AND a raw "no relationship" null are both size artifacts until you hold size constant. Run the control by DEFAULT: residualize/normalize on the size variable and read the partial r — on catalog ids `catalog/derive.py residualize`, on fresh/in-bundle rows `add_regression_from_dataset(ds, outcome=Y, predictors=[size, predictor])` (read the predictor's certified partial_r; ≈0 ⇒ it was size, the null survives; still substantial ⇒ a genuine finding). A null shipped WITHOUT this control is the textbook trap, not a finding. The certified analytical helpers now run on fresh-fetched / hand-built rows too (add_fresh_dataset + the add_*_from_dataset twins), so there is no excuse to skip the control just because the data isn't a catalog id. When the real story is how UNEVENLY a quantity is spread (a few units carry most of the total), ship the certified add_concentration badge (Gini + top-k share, recomputed from rows) rather than an uncertified caption number.
 ```
+
+### LESSON 2026-06-19-note-001
+
+```taste
+date: 2026-06-19
+slug: -
+topic: a single-source bare correlation is a draft, not a finding (synthesis floor)
+decision: note
+reason: A relationship story whose whole throughline traces to one root source and shows nothing but a raw bivariate scatter is thin synthesis; the value is in the join nobody computed and the mechanism cut, not the correlation itself.
+lesson: A bare bivariate correlation off ONE root source is a DRAFT, never a finding. A relationship throughline must clear two structural bars (the `single-source-no-mechanism` gate, scoring.md Axis 4): >= 2 DISTINCT ROOT SOURCES (publisher + source_url, traced through derived_from; a derived join folds its second source in and counts) AND >= 1 MECHANISM BEAT (a decomposition / categorical-eta² / concentration / within-entity fixed-effects / defiers-residual / typology cut — a plain `correlation` or ordinary `regression` is NOT a mechanism). A single-source raw-correlation display fails both and caps at Synthesis 1 — it cannot win. Prefer the one-call synthesis primitives: `join_sources(ids, year=, normalize_by=)` for the unreasonable join (combine sources nobody bothers to put together), `control_for(outcome, predictor, confounds, year=)` to partial out a confound (the mechanism beat for a tempting pair), `screen_universe(outcome)` / `screen.py --universe` to scan the whole field for what survives and who defies it.
+```
+
+### LESSON 2026-06-19-note-002
+
+```taste
+date: 2026-06-19
+slug: -
+topic: when a pair looks interesting, decompose it or scan the universe for its defiers
+decision: note
+reason: The owner wants exhaustiveness and mechanism, not a lone tempting scatter — interrogate the whole field for an outcome and surface who breaks the rule rather than crowning one pair.
+lesson: When a pair looks interesting, do ONE of two things before it counts as a finding — never ship the raw scatter alone. (1) DECOMPOSE it: `control_for(id_outcome, id_predictor, confound_ids, year=)` partials a confound out in one call and returns the decomposition badge (total_r / adjusted_r / partial_r / share) + a lineage-carrying derived dataset — does the link survive the obvious driver or collapse? (2) SCAN THE UNIVERSE for who defies it: `screen_universe(outcome_id)` / `screen.py --universe <Y>` ranks every joinable candidate net of the wealth/size control, surfaces the top defiers by |residual_z|, and flags any Simpson's reversal touching the outcome — the exhaustive-scan-then-defier shape, where the exhaustiveness IS the authority. The defiers / decomposition / typology cut is the mechanism beat that lifts a relationship off the synthesis floor.
+```

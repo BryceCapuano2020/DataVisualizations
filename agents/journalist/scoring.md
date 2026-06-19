@@ -80,16 +80,34 @@ countries have more ports", "countries with more cars have more car traffic", "h
 countries have high GDP per capita", "populous countries have large total X". If you can derive the
 finding from the *definitions* of the variables without any data, score 0.
 
-### 4. Synthesis depth — weighted
+### 4. Synthesis depth — weighted, with a FLOOR for relationship stories
 Is this a **derived, multi-source, or confounder-controlled** insight, or a single known series
 displayed?
 
 | Score | Meaning |
 |---|---|
 | 0 | A single, already-famous series shown as-is (one chart of a number everyone has seen). |
-| 1 | One series with light reframing (a normalization or a single annotation). |
-| 2 | A genuine cross-source join or a normalization flip that re-ranks a famous leaderboard. |
+| 1 | One series with light reframing (a normalization or a single annotation), **or a bare bivariate `correlation`/`regression` between two metrics from a SINGLE root source** — a raw scatter with no second source and no mechanism cut. |
+| 2 | A genuine cross-source join (>= 2 distinct root sources) or a normalization flip that re-ranks a famous leaderboard. |
 | 3 | Derived insight that *controls for or exposes a confounder* — e.g. the relationship survives after partialling out the obvious driver, the per-capita/per-dollar cut reverses the raw one, **or a structure-first insight on a multivariate system: a typology (the population falls into N distinct profiles), the defiers of a certified joint model (residuals-as-subject), or a joint model honestly reported on collinear data.** |
+
+**Synthesis FLOOR for any relationship throughline (the `single-source-no-mechanism` gate).** A
+relationship story — one whose spine is a `correlation` / `regression` / `decomposition` /
+`concentration` / categorical-eta² / `within` badge — must clear TWO structural bars before it can
+win, mirroring the WARN-tier `single-source-no-mechanism` editorial gate (`critique.py`):
+1. **>= 2 DISTINCT ROOT SOURCES.** Source identity is `publisher + source_url`, traced through
+   `derived_from` lineage; a derived join folds its second input in and **counts as the second
+   source** (the canonical "GDP joined onto mortality" shape). A whole throughline that traces to
+   ONE root source is below the bar.
+2. **>= 1 MECHANISM BEAT.** At least one beat must be a decomposition / categorical-eta² /
+   concentration / within-entity fixed-effects / defiers-residual / typology cut. **A bare
+   bivariate `correlation` (or ordinary `regression`) is NOT a mechanism** — it is a draft, not a
+   finding.
+A single-source raw-correlation display fails both and **caps at Synthesis 1** — it cannot be a
+winning candidate. The fix is structural: JOIN a second independently-sourced metric (`join_sources`)
+AND earn a mechanism beat — `control_for` to partial out a confounder, or `screen_universe` /
+`--universe` to scan the whole field for who defies the relationship. (One source-join with a
+mechanism beat earns 2; a confounder-controlled or structure-first cut earns 3.)
 
 **Obvious-confound control for a relationship OR a null (required before either scores).** Before
 a relationship or a null counts as a derived finding you must hold the OUTCOME's obvious confound
@@ -140,6 +158,11 @@ competent one.
 composite is):**
 - **Novelty == 0 → disqualified.** A textbook/canonical pattern is never a valid pick.
 - **Non-circularity == 0 → disqualified.** A true-by-construction finding is never a valid pick.
+- **Synthesis floor on a relationship throughline → cannot win.** A relationship story (stats
+  spine: correlation / regression / decomposition / concentration / categorical-eta² / within) that
+  draws on **< 2 distinct root sources** OR carries **no mechanism beat** is capped at Synthesis 1
+  and is not a winning candidate (the `single-source-no-mechanism` gate, Axis 4). A single-source
+  raw correlation is a draft — join a second source and earn a mechanism cut, or pick another.
 - (Either lowest-band score is fatal on its own. These mirror Prime directive 1: surprise is the
   product, and a tautology isn't a surprise.)
 

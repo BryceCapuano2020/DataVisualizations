@@ -154,10 +154,19 @@ reliable generator of a true-but-counterintuitive finding:
   distribution. *"The 'average' is true of almost no one."*
 - **Perception gap.** Pair a "what people believe / search / fear" proxy against the
   verified number. *"The thing we Google as rising is falling."*
-- **Cross-domain collision (highest value).** Join two datasets from *different domains* on
-  a shared key and test whether a relationship most people assume exists actually does — or
-  whether one nobody expects does. The catalog (below) exists for exactly this. *"Does X
-  really track Y?"* — and the answer surprises.
+- **Cross-domain collision / the unreasonable join (highest value).** Join two datasets from
+  *different domains* on a shared key and test whether a relationship most people assume exists
+  actually does — or whether one nobody expects does. The catalog (below) exists for exactly this.
+  *"Does X really track Y?"* — and the answer surprises. The richest version is **the unreasonable
+  join: combine sources nobody bothers to put together** (`join_sources` over 2-3 catalog ids in
+  one call) — the value is in the pairing no one has computed. A bare bivariate correlation off ONE
+  source is the *weakest* version (it trips the `single-source-no-mechanism` gate); the join is what
+  makes it a finding.
+- **Exhaustive-scan-then-defier.** Don't eyeball one pair — scan the WHOLE field for an outcome
+  (`screen_universe` / `screen.py --universe <Y>`) to rank every joinable candidate net of the
+  wealth/size control, surface the entities that most DEFY the joint model, and flag any Simpson's
+  reversal touching the outcome. *"Across everything that could explain Y, here is what survives —
+  and here are the five entities that break the rule."* The exhaustiveness IS the authority.
 - **Structure & defiers (honest on collinear data).** Fit a joint model of one outcome on
   several predictors, then headline the **entities that break it** — who sits far above or
   below what the model predicts (largest |residual_z|). The fit is the backdrop; the defiers
@@ -281,6 +290,32 @@ below — pick the one the theme fits. **The collinearity-honesty rule (directiv
 between the single-winner and structure-first framings:** if the candidate predictors are
 collinear (high VIF), you may NOT headline one beta — reach for a structure template (4 or 5)
 instead.
+
+**A bare bivariate correlation is a DRAFT, not a finding (the synthesis floor).** A raw scatter
+of two metrics off ONE source trips the `single-source-no-mechanism` gate and caps at Synthesis 1
+(`scoring.md`) — it can never win. A relationship throughline must clear two structural bars:
+**>= 2 distinct root sources** (a derived join folds its second source in and counts) **AND >= 1
+mechanism beat** (a decomposition / categorical-eta² / concentration / within-entity / defiers-
+residual / typology cut — a plain `correlation`/`regression` is NOT a mechanism). So when a pair
+looks interesting, do ONE of two things before it counts as a finding:
+- **Decompose it** — `control_for(outcome, predictor, confounds, year=...)` partials a confound out
+  in one call and returns the decomposition badge (total_r / adjusted_r / partial_r / share) plus a
+  badge-ready derived dataset with lineage. Does the link survive the obvious driver, or collapse?
+- **Scan the universe for who defies it** — `screen_universe(outcome)` / `screen.py --universe <Y>`
+  ranks every joinable candidate net of the wealth/size control, surfaces the top defiers
+  (|residual_z|), and flags any Simpson's reversal touching the outcome — the
+  exhaustive-scan-then-defier shape.
+
+**Default Stage-2 reach (the synthesis primitives).** Prefer these one-call moves over hand-rolled
+join-then-correlate dances; each returns a badge-ready dataset with `derived_from` lineage the
+integrity gate recomputes:
+- **`join_sources(ids, on=None, year=None, normalize_by=None)`** — inner-join N catalog sources on
+  the auto-detected shared key in one call, with optional single-year cross-section and optional
+  per-capita/ratio normalization. The unreasonable-join move: combine sources nobody bothers to.
+- **`control_for(id_outcome, id_predictor, confound_ids, year="auto")`** — one-call descriptive
+  decomposition of a focal predictor net of confounds (the mechanism beat for a tempting pair).
+- **`screen_universe(outcome_id)`** / **`screen.py --universe <id>`** — one pass over an outcome:
+  ranked candidates net of the wealth/size control + top defiers + Simpson's reversals.
 
 1. **Strongest independent driver** *(only when predictors are NOT collinear — low VIF)* —
    "among several plausible causes of Y, which still predicts it once the others **and**
