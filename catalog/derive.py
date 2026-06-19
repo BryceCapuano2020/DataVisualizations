@@ -2674,6 +2674,152 @@ def bootstrap_ci(rows, statistic, level=BOOTSTRAP_LEVEL, iterations=BOOTSTRAP_IT
 
 
 # ---------------------------------------------------------------------------
+# Deterministic leave-one-out (jackknife) influence (the "does it hinge on ONE point?"
+# primitive). The sibling of bootstrap_ci: same generic `statistic: rows -> scalar|None`
+# contract, but instead of resampling it recomputes the headline scalar with each single
+# observation (or entity) removed and characterizes ROBUSTNESS — the worst-case shift, which
+# point caused it, and whether the SIGN survives dropping any one observation. Exhaustive and
+# order-independent => no seed needed; pure stdlib. STRICTLY DESCRIPTIVE — a sensitivity fact,
+# never a causal or significance claim. Project precedent: a cross-country correlation that
+# REVERSED on the >1M-population subset — findings really do flip on one point.
+# ---------------------------------------------------------------------------
+
+def leave_one_out_influence(rows, statistic, entity_key=None):
+    """DETERMINISTIC leave-one-out (jackknife) influence recompute core (the integrity-gate
+    target): a generic wrapper that measures how much the HEADLINE scalar of ANY certified
+    statistic depends on a single observation. `statistic` is the SAME callable bootstrap_ci
+    takes — a list of rows -> that scalar (or None when the subset degenerates), e.g.::
+
+        leave_one_out_influence(rows, lambda rs: (lambda c: c and c["eta_squared"])(
+            eta_squared_from_rows(rs, "y", "g")))
+
+    It recomputes `statistic` on the full sample (the POINT estimate) and then once per
+    leave-out UNIT with that unit's rows removed, then summarizes:
+      * max_abs_shift          — the largest |loo - point| over all valid leave-outs;
+      * most_influential_index — the leave-out unit that produced it (see the index rule below);
+      * sign_stable            — True iff EVERY valid loo recompute keeps point's sign (the
+                                 direction-survives-dropping-any-one-point signal);
+      * loo_min / loo_max      — the range the scalar spans across the leave-outs.
+
+    LEAVE-OUT UNIT (`entity_key`): by default each UNIT is a single row (drop row i). For
+    within-entity / panel statistics, dropping one of an entity's many rows is not the
+    meaningful unit — pass `entity_key` (a callable row -> hashable group id) to instead drop a
+    whole ENTITY at a time. The reported `most_influential_index` is then that ENTITY's id, and
+    `n_units` is the entity count; otherwise it is the row's 0-based position. The number of
+    leave-out recomputes is `n_units`, not `n` rows.
+
+    DETERMINISM CONTRACT (the whole point — the gate recomputes THIS exact summary): the
+    jackknife is EXHAUSTIVE (every unit left out once) and order-independent, so NO seed/RNG is
+    involved. To keep the result invariant to row order, ties on max_abs_shift break toward the
+    SMALLEST unit identifier: per-entity that is the smallest entity id (sorted), per-row the
+    smallest 0-based position (stable, since positions are fixed within a call). Same rows + same
+    statistic => byte-identical summary.
+
+    WHICH FIELDS ARE MEANINGFUL PER STATISTIC KIND:
+      * SIGNED statistics (pearson r, a regression beta — can be + or -): `sign_stable` is the
+        headline robustness signal (does the DIRECTION survive?), and max_abs_shift quantifies
+        the worst wobble.
+      * MAGNITUDE-ONLY statistics (gini, eta^2, r^2, a percentile rank — always >= 0):
+        `sign_stable` is trivially True and NOT meaningful; read max_abs_shift /
+        most_influential_index / loo range instead (how much does the magnitude move, and on
+        which point). The returned `sign_meaningful` flag records this DATA-DRIVENLY: it is True
+        iff a NEGATIVE value is actually reachable for this statistic — i.e. the point estimate or
+        any leave-out came out negative. A magnitude-only statistic never goes negative, so the
+        flag is False; for it, sign_stable is uninformative. (We can't know the statistic's domain
+        a priori, so we report what the recomputes revealed rather than guessing.)
+
+    Returns a dict (None under the guards):
+
+        {
+          "point": float,                 # statistic(rows) on the full sample
+          "n": int,                       # row count
+          "n_units": int,                 # leave-out units (entities if entity_key else rows)
+          "n_loo_ok": int,                # leave-outs whose statistic was non-None & finite
+          "max_abs_shift": float,         # max |loo - point| over valid leave-outs
+          "most_influential_index": int|hashable,  # row position, or entity id if entity_key
+          "loo_min": float, "loo_max": float,      # range of the loo recomputes
+          "sign_stable": bool,            # every loo keeps point's sign (meaningful iff signed)
+          "sign_meaningful": bool,        # a negative value was reached => sign_stable informs
+          "method": "leave_one_out",
+        }
+
+    Guards (return None — 'nothing to certify'): fewer than 3 rows / fewer than 3 leave-out
+    units (with <3 units a single drop is too coarse to characterize influence), a point
+    estimate that is None or non-finite, or FEWER THAN TWO valid leave-out recomputes (can't
+    summarize a range from one)."""
+    n = len(rows)
+    if n < 3:
+        return None
+
+    point = statistic(rows)
+    if point is None or not math.isfinite(point):
+        return None
+
+    # Build the leave-out units: a list of (unit_id, set-of-row-positions-to-drop). Per-row each
+    # unit is one position; per-entity each unit is all positions sharing an entity id. Entity
+    # ids are sorted so iteration (and thus tie-breaking) is order-independent.
+    if entity_key is None:
+        units = [(i, (i,)) for i in range(n)]
+    else:
+        groups = {}
+        for i, r in enumerate(rows):
+            groups.setdefault(entity_key(r), []).append(i)
+        units = [(gid, tuple(groups[gid])) for gid in sorted(groups)]
+
+    if len(units) < 3:
+        return None
+
+    point_pos = point > 0
+    point_neg = point < 0
+
+    best_shift = -1.0
+    best_unit = None
+    loo_vals = []
+    any_neg = point_neg          # was a negative value ever observed? (point or any loo)
+    sign_stable = True
+    n_ok = 0
+    for unit_id, drop in units:
+        drop_set = set(drop)
+        subset = [r for j, r in enumerate(rows) if j not in drop_set]
+        s = statistic(subset)
+        if s is None or not math.isfinite(s):
+            continue
+        n_ok += 1
+        loo_vals.append(s)
+        if s < 0:
+            any_neg = True
+        # Sign survives iff this loo shares point's sign (zero never matches a non-zero point).
+        if (point_pos and s <= 0) or (point_neg and s >= 0):
+            sign_stable = False
+        shift = abs(s - point)
+        # Strictly-greater keeps the FIRST (smallest-id, since units are sorted) unit on ties.
+        if shift > best_shift:
+            best_shift = shift
+            best_unit = unit_id
+
+    if n_ok < 2:
+        return None
+
+    return {
+        "point": point,
+        "n": n,
+        "n_units": len(units),
+        "n_loo_ok": n_ok,
+        "max_abs_shift": best_shift,
+        "most_influential_index": best_unit,
+        "loo_min": min(loo_vals),
+        "loo_max": max(loo_vals),
+        "sign_stable": sign_stable,
+        # sign_stable carries information only when a negative value is actually reachable for
+        # this statistic — i.e. the point or some loo recompute came out negative. An
+        # always-non-negative magnitude (gini/eta^2/r^2/percentile) never trips this, so its
+        # trivially-True sign_stable is correctly flagged uninformative.
+        "sign_meaningful": any_neg,
+        "method": "leave_one_out",
+    }
+
+
+# ---------------------------------------------------------------------------
 # CLI.
 # ---------------------------------------------------------------------------
 
