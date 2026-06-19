@@ -7,6 +7,7 @@ import { buildTheme } from './chartTheme';
 import { enhanceSpec, usesGeoshape } from './enhanceSpec';
 import { annotateSpec } from './annotateSpec';
 import { restrictedLoader } from './vegaLoader';
+import '../lib/vegaFormat'; // registers the `dataviz` custom format type before any embed compiles
 
 interface ChartProps {
   dataset: Dataset;
@@ -176,6 +177,8 @@ export const Chart: React.FC<ChartProps> = ({ dataset, spec, annotations }) => {
       config: {
         ...theme,
         ...(composed.config ?? {}),
+        // Vega-Lite only emits a custom `formatType` (our `dataviz`) when this is on.
+        customFormatTypes: composed.config?.customFormatTypes ?? true,
         axis: { ...theme.axis, ...(composed.config?.axis ?? {}) },
         title: { ...theme.title, ...(composed.config?.title ?? {}) },
         legend: { ...theme.legend, ...(composed.config?.legend ?? {}) },

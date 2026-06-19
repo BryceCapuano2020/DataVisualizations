@@ -14,6 +14,7 @@ import {
   unitTitleSuffix,
   type UnitSpec,
 } from '../lib/format';
+import { datavizFormat } from '../lib/vegaFormat';
 import { matchGeometry, SINGLE_STATE_HEIGHT } from '../lib/geometries';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -747,7 +748,7 @@ function enhanceArea(spec: AnyRec): AnyRec {
 // than no label (the y-axis already conveys magnitude).
 const VALUE_LABEL_CAP = 12;
 
-function enhanceBar(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+function enhanceBar(spec: AnyRec, rows?: AnyRec[], unitOf?: UnitResolver): AnyRec {
   const enc: AnyRec = spec.encoding ?? {};
   const color = seriesColor(spec, palette().accent);
   const tooltip = enc.tooltip;
@@ -809,7 +810,13 @@ function enhanceBar(spec: AnyRec, rows?: AnyRec[]): AnyRec {
       },
       encoding: {
         ...labelEnc,
-        text: { field: valueField, type: 'quantitative', format: '~s' },
+        // Value label via the central formatter (`dataviz`), not d3 `~s` — same
+        // engine + unit as the badge, no 6-sig-fig false precision.
+        text: {
+          field: valueField,
+          type: 'quantitative',
+          ...datavizFormat(unitOf ? unitOf(valueField) : ({ kind: 'plain' } as UnitSpec)),
+        },
         tooltip,
       },
     });
@@ -1070,7 +1077,7 @@ function distinctValues(rows: AnyRec[] | undefined, field: string): unknown[] {
 // the plot, instead of only when the pointer is dead-on the 1px rule. Building
 // that explicit tooltip array needs the series names, which we enumerate from the
 // sourced `rows`. If rows aren't available we fall back to a single-point tooltip.
-function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[], unitOf?: UnitResolver): AnyRec {
   const enc: AnyRec = spec.encoding ?? {};
   const xField = enc.x?.field;
   const yField = enc.y?.field;
@@ -1116,7 +1123,10 @@ function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
     };
     // One tooltip row for x, then one per series (value column from the pivot).
     const xIsQuant = enc.x?.type === 'quantitative';
-    const yFmt = enc.y?.axis?.format;
+    // Each pivoted series column carries the Y field's unit; route it through the
+    // central formatter (`dataviz`) instead of the raw y-axis d3 format, so the
+    // hovered value reads like the badge — no 6-sig-fig `~s` noise.
+    const yValueFmt = datavizFormat(unitOf ? unitOf(yField) : ({ kind: 'plain' } as UnitSpec));
     const tipArray: AnyRec[] = [
       {
         field: xField,
@@ -1132,7 +1142,7 @@ function enhanceMultiSeriesLine(spec: AnyRec, rows?: AnyRec[]): AnyRec {
         // which would no longer match the color-scale domain value the tooltip
         // swatch is keyed on, leaving that row swatch-less.
         title: String(v),
-        ...(yFmt ? { format: yFmt } : {}),
+        ...yValueFmt,
       })),
     ];
     // Emphasize the point on EVERY series at the hovered x (not just the nearest).
@@ -1837,12 +1847,13 @@ function titleTooltipEntry(t: AnyRec, unitOf?: UnitResolver, rows?: AnyRec[]): A
       isYearLikeChannel({ type: 'quantitative', field: t.field }, rows)) {
     return { ...next, format: 'd' };
   }
-  // Give a quantitative tooltip value the unit's d3 format (fraction → "45.2%",
-  // currency → "$3.40", large counts → "21k") when the author set none, so the
-  // hovered number reads in the same unit as the axis and badge.
-  if (unitOf && t.format === undefined && t.type === 'quantitative') {
-    const fmt = axisFormatString(unitOf(t.field), fieldExtent(rows, t.field));
-    if (fmt) next = next === t ? { ...t, format: fmt } : { ...next, format: fmt };
+  // Route the hovered value through the central formatter (the `dataviz` custom
+  // format type) so the tooltip reads in the SAME unit + precision as the badge —
+  // and never inherits d3 `s`'s 6-sig-fig noise (127601 → "127,601", not
+  // "127.601k"). Only when the author set neither a format nor a formatType.
+  if (unitOf && t.format === undefined && t.formatType === undefined && t.type === 'quantitative') {
+    const fragment = datavizFormat(unitOf(t.field));
+    next = next === t ? { ...t, ...fragment } : { ...next, ...fragment };
   }
   return next;
 }
@@ -2175,7 +2186,7 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows: AnyRec[] | undefined, unitOf:
     if (series && isSlopeChart(responsive)) {
       return makeResponsive(enhanceSlopeChart(responsive));
     }
-    return makeResponsive(series ? enhanceMultiSeriesLine(responsive, rows) : enhanceLine(responsive, rows));
+    return makeResponsive(series ? enhanceMultiSeriesLine(responsive, rows, unitOf) : enhanceLine(responsive, rows));
   }
   if (mt === 'area') {
     // Single-series area: keep the agent's gradient, add crosshair + tooltip on
@@ -2184,7 +2195,7 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows: AnyRec[] | undefined, unitOf:
     return makeResponsive(series ? responsive : enhanceArea(responsive));
   }
   if (mt === 'bar') {
-    return makeResponsive(series ? enhanceMultiSeriesBar(responsive) : enhanceBar(responsive, rows));
+    return makeResponsive(series ? enhanceMultiSeriesBar(responsive) : enhanceBar(responsive, rows, unitOf));
   }
   if (mt === 'point' || mt === 'circle' || mt === 'square') {
     // One categorical + one quantitative axis ⇒ a strip/beeswarm distribution;

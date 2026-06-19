@@ -377,7 +377,7 @@ describe('enhanceSpec — line hover is nearest-by-x (not 2-D)', () => {
     expect(JSON.stringify(enhanced)).not.toContain('"name":"hover"');
   });
 
-  it('formats a year tooltip value as an integer ("2026", not "2,026")', () => {
+  it('formats a year tooltip value as an integer ("2026", not "2,026"), with NO dataviz', () => {
     const spec = {
       mark: 'line',
       encoding: { x: { field: 'year', type: 'quantitative' }, y: { field: 'temp', type: 'quantitative' } },
@@ -387,6 +387,23 @@ describe('enhanceSpec — line hover is nearest-by-x (not 2-D)', () => {
     const tip = (sel!.encoding as AnyRec).tooltip as AnyRec[];
     const yearEntry = tip.find(t => t.field === 'year');
     expect(yearEntry?.format).toBe('d');
+    expect(yearEntry?.formatType).toBeUndefined(); // years keep d3 'd', never dataviz
+  });
+
+  it('routes a large-magnitude (non-year) quantitative tooltip value through the central formatter', () => {
+    const spec = {
+      mark: 'line',
+      encoding: {
+        x: { field: 'year', type: 'quantitative' },
+        y: { field: 'income', type: 'quantitative' },
+      },
+    };
+    const rows = Array.from({ length: 30 }, (_, i) => ({ year: 1997 + i, income: 120000 + i * 1000 }));
+    const sel = findSelector(enhanceSpec(spec as VegaLiteSpec, rows));
+    const tip = (sel!.encoding as AnyRec).tooltip as AnyRec[];
+    const incomeEntry = tip.find(t => t.field === 'income');
+    expect(incomeEntry?.formatType).toBe('dataviz'); // not d3 — kills 6-sig-fig "~s" noise
+    expect(incomeEntry?.format).not.toBe('~s');
   });
 });
 
@@ -718,6 +735,10 @@ describe('enhanceSpec — multi-series line shared tooltip', () => {
     const africa = tip.find(t => t.field === 'Sub-Saharan Africa');
     expect(africa).toBeTruthy();
     expect((africa as Record<string, unknown>).title).toBe('Sub-Saharan Africa');
+    // Each series value row routes through the central formatter, not the raw
+    // y-axis d3 format — so the hovered value reads like the badge.
+    expect((africa as Record<string, unknown>).formatType).toBe('dataviz');
+    expect((africa as Record<string, unknown>).format).not.toBe('~s');
   });
 
   it('labels each series at its final x in place of a color legend', () => {
@@ -1558,7 +1579,7 @@ describe('enhanceSpec — units on axis titles (carried from backend columns)', 
     }
   });
 
-  it('formats a quantitative tooltip value in the field unit', () => {
+  it('routes a quantitative tooltip value through the central formatter with the field unit', () => {
     const spec = {
       mark: { type: 'circle' },
       encoding: {
@@ -1591,8 +1612,14 @@ describe('enhanceSpec — units on axis titles (carried from backend columns)', 
     walk(enhanced);
     expect(tt).toBeDefined();
     const byField = (f: string) => (tt as AnyRec[]).find(e => e.field === f) as AnyRec;
-    expect(byField('gas_price').format).toBe('$,.2f'); // currency
-    expect(byField('rate').format).toBe('.1%'); // fraction → percent
+    // Tooltip values now render via the `dataviz` custom format type carrying the
+    // resolved unit spec — the same engine as the badge, no d3 false precision.
+    const gas = byField('gas_price');
+    expect(gas.formatType).toBe('dataviz');
+    expect(gas.format).toEqual({ unitSpec: { kind: 'currency', label: '/gal' } });
+    const rate = byField('rate');
+    expect(rate.formatType).toBe('dataviz');
+    expect(rate.format).toEqual({ unitSpec: { kind: 'fraction' } });
   });
 });
 
