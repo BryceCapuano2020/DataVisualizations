@@ -2081,15 +2081,21 @@ class BundleBuilder:
             raise ValueError(f"dataset id {new_id!r} already in this bundle; pass ds_id=.")
 
         has_year = "year" in columns
+        # Catalog rows carry a human `label`; fresh rows carry `country` only when the source
+        # declared one. Ship the country column ONLY when at least one row actually has a value
+        # (else the fresh path would emit an all-empty, spurious country column).
+        has_country = any((r.get("label") or r.get("country")) for r in rows)
 
-        # --- Assemble shipped rows: entity key (string) + year (string) + country (string)
-        # + the RAW outcome and predictor values (float, verbatim). NO residual columns. ---
+        # --- Assemble shipped rows: entity key (string) + year (string) + country (string,
+        # when present) + the RAW outcome and predictor values (float, verbatim). NO residual
+        # columns. ---
         out_rows = []
         for r in rows:
             nr = {entity_field: r[entity_field]}
             if has_year and "year" in r:
                 nr["year"] = r["year"]
-            nr["country"] = r.get("label", "")
+            if has_country:
+                nr["country"] = r.get("label") or r.get("country") or ""
             nr[outcome_field] = float(r[outcome_field])
             for f in pred_fields:
                 nr[f] = float(r[f])
@@ -2098,7 +2104,8 @@ class BundleBuilder:
         out_columns = [{"name": entity_field, "type": "string"}]
         if has_year:
             out_columns.append({"name": "year", "type": "string"})
-        out_columns.append({"name": "country", "type": "string"})
+        if has_country:
+            out_columns.append({"name": "country", "type": "string"})
         u = self._unit_for(outcome_field, derived_from)
         out_columns.append({"name": outcome_field, "type": "number",
                             **({"unit": u} if u else {})})
@@ -2172,6 +2179,9 @@ class BundleBuilder:
         if not has_year:
             # Drop the year tooltip entry when year is not a shipped column.
             tooltip_default = [t for t in tooltip_default if t["field"] != "year"]
+        if not has_country:
+            # Drop the country tooltip entry when country is not a shipped column.
+            tooltip_default = [t for t in tooltip_default if t["field"] != "country"]
         spec = {
             "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
             "transform": transform,
