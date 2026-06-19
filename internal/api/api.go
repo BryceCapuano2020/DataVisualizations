@@ -33,10 +33,28 @@ type Store interface {
 	Close() error
 }
 
+// defaultAllowedOrigin is the local frontend dev origin. CORS allows it unless
+// the caller supplies an explicit allowlist (see Handler / CORS_ALLOWED_ORIGIN).
+const defaultAllowedOrigin = "http://localhost:5173"
+
 // Handler returns the fully-configured http.Handler (router + middleware).
-func Handler(st Store, authToken string) http.Handler {
+//
+// allowedOrigins is the CORS allowlist; if empty, it defaults to the local
+// frontend dev origin (http://localhost:5173). Origins are matched exactly —
+// no wildcards — so the security posture is preserved for real deployments.
+func Handler(st Store, authToken string, allowedOrigins ...string) http.Handler {
 	if authToken == "" {
 		log.Fatal("AUTH_TOKEN is not set; refusing to start with unprotected write endpoints")
+	}
+
+	if len(allowedOrigins) == 0 {
+		allowedOrigins = []string{defaultAllowedOrigin}
+	}
+	originSet := make(map[string]struct{}, len(allowedOrigins))
+	for _, o := range allowedOrigins {
+		if o != "" {
+			originSet[o] = struct{}{}
+		}
 	}
 
 	mux := http.NewServeMux()
@@ -54,15 +72,16 @@ func Handler(st Store, authToken string) http.Handler {
 	mux.Handle("GET /api/admin/drafts", auth(handleListDrafts(st)))
 	mux.Handle("GET /api/admin/drafts/{id}", auth(handleGetDraft(st)))
 
-	return recoverMiddleware(loggingMiddleware(corsMiddleware(mux)))
+	return recoverMiddleware(loggingMiddleware(corsMiddleware(originSet, mux)))
 }
 
-// corsMiddleware adds permissive-but-explicit CORS headers for the frontend
-// dev origin and handles pre-flight OPTIONS requests.
-func corsMiddleware(next http.Handler) http.Handler {
+// corsMiddleware adds explicit CORS headers for origins in the allowlist and
+// handles pre-flight OPTIONS requests. Matching is exact (no wildcards), so an
+// unknown origin receives no Access-Control-Allow-Origin header.
+func corsMiddleware(allowed map[string]struct{}, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		origin := r.Header.Get("Origin")
-		if origin == "http://localhost:5173" {
+		if _, ok := allowed[origin]; ok && origin != "" {
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
 			w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")

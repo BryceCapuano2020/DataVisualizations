@@ -7,9 +7,17 @@ Environment variables
   DATABASE    Path to the SQLite database file (default: dataviz.db)
   AUTH_TOKEN  Bearer token required for write/admin endpoints. If unset,
               the server refuses to start.
+  CORS_ALLOWED_ORIGIN
+              Comma-separated allowlist of browser origins permitted by CORS
+              (exact match, no wildcards). If unset, defaults to the local
+              frontend dev origin http://localhost:5173.
 
 Running locally
   AUTH_TOKEN=secret PORT=8080 DATABASE=./dataviz.db go run ./cmd/server
+
+Deploying
+  Set CORS_ALLOWED_ORIGIN to your frontend origin, e.g.
+  CORS_ALLOWED_ORIGIN=https://app.example.com (or a comma-separated list).
 
 Smoke-testing
   See scripts/seed.sh for a curl example that POSTs the example story.
@@ -27,6 +35,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -41,6 +50,7 @@ func run() error {
 	port := envOr("PORT", "8080")
 	dsn := envOr("DATABASE", "dataviz.db")
 	authToken := os.Getenv("AUTH_TOKEN")
+	allowedOrigins := parseOrigins(os.Getenv("CORS_ALLOWED_ORIGIN"))
 
 	st, err := store.New(dsn)
 	if err != nil {
@@ -48,7 +58,7 @@ func run() error {
 	}
 	defer st.Close()
 
-	handler := api.Handler(st, authToken)
+	handler := api.Handler(st, authToken, allowedOrigins...)
 
 	srv := &http.Server{
 		Addr:              ":" + port,
@@ -93,4 +103,17 @@ func envOr(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// parseOrigins splits a comma-separated CORS origin list, trimming whitespace
+// and dropping empties. Returns nil when the input is empty so api.Handler
+// applies its localhost dev default.
+func parseOrigins(raw string) []string {
+	var origins []string
+	for _, part := range strings.Split(raw, ",") {
+		if o := strings.TrimSpace(part); o != "" {
+			origins = append(origins, o)
+		}
+	}
+	return origins
 }

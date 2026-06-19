@@ -377,3 +377,26 @@ func TestCORSNonFrontendOriginBlocked(t *testing.T) {
 		t.Error("should not set CORS header for unknown origin")
 	}
 }
+
+func TestCORSCustomAllowlist(t *testing.T) {
+	h := Handler(newFakeStore(), "testtoken", "https://app.example.com", "https://admin.example.com")
+
+	// A configured origin is allowed.
+	r := httptest.NewRequest("GET", "/api/healthz", nil)
+	r.Header.Set("Origin", "https://admin.example.com")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "https://admin.example.com" {
+		t.Errorf("expected configured origin echoed, got %q", got)
+	}
+
+	// The default localhost origin is NOT implicitly allowed once an
+	// allowlist is supplied.
+	r = httptest.NewRequest("GET", "/api/healthz", nil)
+	r.Header.Set("Origin", "http://localhost:5173")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if got := w.Header().Get("Access-Control-Allow-Origin"); got != "" {
+		t.Errorf("localhost should not be allowed under custom allowlist, got %q", got)
+	}
+}
