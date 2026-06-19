@@ -153,12 +153,17 @@ voice on one throughline is what a 20-source piece needs, and you hold it by sep
    CERTIFIED relationship via the catalog primitives (`join_sources` / `control_for` /
    `screen_universe` / the screen.py templates), and return: the dataset(s), the certified
    relationship/envelope, and a one-line candidate claim. Do NOT write narrative, do NOT submit."*
-   Researchers return **EVIDENCE, not prose** — the lead editor owns the single voice.
-3. **Phase 2 — integrate and PRUNE.** Collect the contributions. **JOIN the sources answering the
-   SAME beat into ONE panel** (`join_sources` / `control_for`) — never one-chart-per-source. **CUT**
-   any source or finding that serves no beat. Attach each surviving visual to its beat via
-   `beat_id`. Update each beat's `claim` to **what the data actually showed** (not the Phase-0
-   guess).
+   Researchers return **EVIDENCE, not prose** — the lead editor owns the single voice. Each
+   researcher hands back a JSON **beat-contribution** `{beat_id, claim, evidence:{kind, …}}`
+   (`kind` ∈ `join_sources` / `control_for` / `fresh`) and **self-certifies it first** with
+   `python3 agents/journalist/submit.py --beat <fragment.json>` — the fragment integrity +
+   coherence gate — so a number that won't recompute is caught at the source, in parallel.
+3. **Phase 2 — integrate and PRUNE.** Ingest each contribution in one call with
+   `builder.add_beat_contribution(contrib)` — it routes the `evidence` through the certified
+   add_* helpers, stamps `beat_id` onto the visual, and updates the beat's `claim` to **what the
+   data actually showed** (not the Phase-0 guess). **JOIN the sources answering the SAME beat into
+   ONE panel** (`join_sources` / `control_for`) — never one-chart-per-source. **CUT** any source or
+   finding that serves no beat.
 4. **Phase 3 — verify.** Run the submit dry-run: the **coherence gate** (`core/coherence.py`)
    enforces no dangling/orphan beats and flags thin synthesis; the **integrity gate** recomputes
    every number. Fix all fatals before submit.
