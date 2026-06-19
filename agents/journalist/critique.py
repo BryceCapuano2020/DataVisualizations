@@ -172,6 +172,8 @@ SEVERITY = {
     "single-source-no-mechanism": "warn",  # raw-correlation display: one root source + no mechanism
     "ci-straddles-zero": "warn",      # signed CI includes 0 — directional claim unlicensed (mirrors overclaim-weak-r)
     "ci-imprecise": "advisory",       # interval barely constrains the estimate — coaching only
+    "robustness-sign-flips": "warn",  # dropping one point reverses the sign (mirrors ci-straddles-zero)
+    "robustness-single-point": "advisory",  # one point materially moves the estimate (mirrors ci-imprecise)
     "circularity-candidate": "advisory",
     "low-synthesis": "advisory",
     "evergreen-no-peg": "advisory",
@@ -206,6 +208,24 @@ _SIGNED_CI_RELATIONSHIPS = {"correlation", "period_return"}
 # an honest "no effect" finding, not an imprecise one.
 CI_IMPRECISE_RATIO = 1.0
 CI_POINT_FLOOR = 1e-9  # |point| at/below this is treated as exactly zero (ratio undefined → skip)
+
+# ---------------------------------------------------------------------------
+# Certified leave-one-out ROBUSTNESS fragility thresholds (Check 9). Each visual's
+# stats.robustness is ALREADY recompute-certified by the integrity gate (catalog/derive
+# leave_one_out_influence) — TRUSTED here. We do NOT re-run the leave-outs; we read the
+# record as an honesty signal, exactly as Check 8 reads the certified CI.
+#
+# The MAGNITUDE-fragility rule mirrors ci-imprecise's posture: ONE principled, documented
+# measure for ANY badge — how far the single most-influential leave-out moves the estimate
+# (max_abs_shift) relative to |point|. A shift as large as |point| itself means dropping ONE
+# observation/entity moves the estimate by ~100% of its value: the finding rests on that one
+# point. We fire at max_abs_shift >= ROBUSTNESS_INFLUENCE_RATIO·|point|. Rationale for 1.0:
+# at that boundary one observation accounts for a 100%-of-estimate swing — the natural
+# "sensitive to a single point" line, deliberately matched to CI_IMPRECISE_RATIO so the two
+# fragility lints share one defensible scale. We GUARD with a floor on |point| (reusing
+# CI_POINT_FLOOR) so a legitimately stable near-zero estimate (e.g. eta²≈0 that barely moves)
+# is never flagged just because dividing by a tiny point inflates the ratio.
+ROBUSTNESS_INFLUENCE_RATIO = 1.0
 
 # Stats `relationship` kinds that make a story a RELATIONSHIP story — the scope where the
 # synthesis-depth gate (single-source-no-mechanism) applies. A bundle exposing none of these
@@ -1044,6 +1064,82 @@ def _check_ci_fragility(bundle, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 9: single-point-driven (fragile) finding (reads the certified stats.robustness
+# leave-one-out record as an honesty signal — attacks NOVELTY / honesty, same axis as
+# overclaim-weak-r and ci-fragility).
+#
+# The integrity gate already recompute-certified each stats.robustness via
+# catalog/derive.leave_one_out_influence, so by the time we run the record is TRUSTED. We do
+# NOT re-run the leave-outs and do NOT mutate the bundle — we only JUDGE what a trusted
+# leave-one-out record implies about the claim:
+#
+#   * robustness-sign-flips (WARN, mirrors ci-straddles-zero): for a SIGNED finding
+#     (sign_meaningful True — a negative value was actually in play) whose direction does NOT
+#     survive dropping one observation/entity (sign_stable False), the most-influential point
+#     is doing the work — removing it reverses the sign, so the directional claim rests on a
+#     single observation. Gated on sign_meaningful so MAGNITUDE statistics (gini/eta²/r2, always
+#     ≥0, sign_meaningful False) never trip it.
+#   * robustness-single-point (ADVISORY): for ANY badge, if max_abs_shift is as large as |point|
+#     itself (>= ROBUSTNESS_INFLUENCE_RATIO·|point|, guarded by CI_POINT_FLOOR), one observation
+#     materially moves the estimate — the finding is sensitive to a single point. Pure coaching.
+#
+# STRICT NO-OP when stats.robustness is absent: it is legitimately omitted for small-n /
+# degenerate fits, and an absent record must never block — we simply skip the visual.
+# ---------------------------------------------------------------------------
+
+def _check_robustness_fragility(bundle, findings):
+    for i, v in enumerate(_visuals(bundle)):
+        if not isinstance(v, dict):
+            continue
+        stats = v.get("stats")
+        if not isinstance(stats, dict):
+            continue
+        rob = stats.get("robustness")
+        if not isinstance(rob, dict):
+            continue  # STRICT no-op: absent robustness record never blocks.
+        point = rob.get("point")
+        if not isinstance(point, (int, float)) or isinstance(point, bool):
+            continue  # malformed record — integrity owns its arithmetic; we don't pile on.
+        point = float(point)
+        where = f"visuals[{i}].stats.robustness"
+        rel = stats.get("relationship")
+        n = rob.get("n", stats.get("n", "?"))
+        influential = rob.get("most_influential_index", "?")
+
+        # --- sign-flip (signed findings only) ---
+        # sign_stable is informative ONLY when sign_meaningful is True (a negative value was
+        # reachable); for a ≥0 magnitude it is trivially True and must never trip the rule.
+        if rob.get("sign_meaningful") is True and rob.get("sign_stable") is False:
+            findings.append(Finding(
+                "robustness-sign-flips", SEVERITY["robustness-sign-flips"],
+                f"the certified leave-one-out check shows the SIGN of the {rel or 'estimate'} "
+                f"({point:.3g}) does NOT survive dropping a single observation (sign_stable=False, "
+                f"most influential unit {influential!r}, loo range "
+                f"[{rob.get('loo_min', '?')}, {rob.get('loo_max', '?')}]) — removing that one "
+                f"point reverses the direction. A directional claim that rests on a single "
+                f"observation is not licensed. State the effect as direction-fragile, or drop the "
+                f"directional framing.",
+                where,
+            ))
+
+        # --- single-point influence (any badge): shift as large as the point estimate ---
+        shift = rob.get("max_abs_shift")
+        if isinstance(shift, (int, float)) and not isinstance(shift, bool):
+            shift = float(shift)
+            if abs(point) > CI_POINT_FLOOR and shift >= ROBUSTNESS_INFLUENCE_RATIO * abs(point):
+                findings.append(Finding(
+                    "robustness-single-point", SEVERITY["robustness-single-point"],
+                    f"the certified leave-one-out check shows ONE observation materially moves the "
+                    f"{rel or 'estimate'} ({point:.3g}): dropping the single most-influential unit "
+                    f"({influential!r}) shifts it by {shift:.3g} — at least "
+                    f"{ROBUSTNESS_INFLUENCE_RATIO:g}× |point| (n={n}). The finding is sensitive to a "
+                    f"single point; treat the magnitude as a rough signal, not a sharp headline, or "
+                    f"strengthen n.",
+                    where,
+                ))
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -1062,6 +1158,7 @@ def run_critique_checks(bundle):
     _check_evergreen_no_peg(bundle, findings) # Timeliness
     _check_single_winner_on_collinear(bundle, findings)  # Synthesis / honesty (directive 7)
     _check_ci_fragility(bundle, findings)     # Novelty / honesty (certified-CI fragility)
+    _check_robustness_fragility(bundle, findings)  # Novelty / honesty (certified leave-one-out fragility)
     return findings
 
 

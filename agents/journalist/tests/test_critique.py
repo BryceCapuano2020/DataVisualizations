@@ -116,6 +116,25 @@ def _ci_bundle(relationship="correlation", *, point, low, high, n=90):
     return b
 
 
+def _robustness_bundle(relationship="correlation", *, point, max_abs_shift,
+                       sign_stable, sign_meaningful, n=90,
+                       most_influential_index=0, loo_min=None, loo_max=None):
+    """A minimal relational bundle whose single visual carries a certified stats.robustness
+    leave-one-out record on the given relationship. The record is treated as ALREADY
+    integrity-certified (the critique layer trusts it), so the rows need not actually
+    reproduce it — Check 9 only judges the record, never re-runs the leave-outs."""
+    stats = {"relationship": relationship, "n": n,
+             "robustness": {"point": point, "n": n, "max_abs_shift": max_abs_shift,
+                            "most_influential_index": most_influential_index,
+                            "loo_min": point if loo_min is None else loo_min,
+                            "loo_max": point if loo_max is None else loo_max,
+                            "sign_stable": sign_stable, "sign_meaningful": sign_meaningful,
+                            "method": "leave_one_out"}}
+    b = _bundle(finding="A finding.", r=None, caption="x vs y.")
+    b["visuals"][0]["stats"] = stats
+    return b
+
+
 # ---------------------------------------------------------------------------
 # Check 1: overclaim on a weak r.
 # ---------------------------------------------------------------------------
@@ -508,6 +527,73 @@ class TestCIFragility(unittest.TestCase):
         # CI_POINT_FLOOR/ratio guard must keep it clean even though |point| is tiny.
         b = _ci_bundle("categorical_decomposition", point=0.01, low=0.008, high=0.012)
         self.assertNotIn("ci-imprecise", _checks(critique.run_critique_checks(b)))
+
+
+# ---------------------------------------------------------------------------
+# Check 9: single-point-driven (fragile) finding from the certified leave-one-out record.
+# ---------------------------------------------------------------------------
+
+class TestRobustnessFragility(unittest.TestCase):
+    def test_signed_finding_whose_sign_flips_blocks(self):
+        # A signed correlation whose direction does NOT survive one leave-out -> WARN.
+        b = _robustness_bundle("correlation", point=0.30, max_abs_shift=0.05,
+                               sign_stable=False, sign_meaningful=True,
+                               loo_min=-0.10, loo_max=0.30)
+        flagged = _by_check(critique.run_critique_checks(b), "robustness-sign-flips")
+        self.assertTrue(flagged, msg="a sign that flips on one leave-out must flag")
+        self.assertTrue(all(f.severity == "warn" for f in flagged))
+
+    def test_signed_finding_sign_stable_not_flagged(self):
+        # Same signed badge but the sign survives every leave-out -> no sign finding.
+        b = _robustness_bundle("correlation", point=0.60, max_abs_shift=0.05,
+                               sign_stable=True, sign_meaningful=True,
+                               loo_min=0.55, loo_max=0.66)
+        self.assertNotIn("robustness-sign-flips", _checks(critique.run_critique_checks(b)))
+
+    def test_magnitude_badge_never_triggers_sign_rule(self):
+        # gini/eta² are ≥0 magnitudes -> sign_meaningful False; the sign rule must not fire
+        # even when sign_stable is reported False.
+        for rel in ("concentration", "categorical_decomposition"):
+            b = _robustness_bundle(rel, point=0.20, max_abs_shift=0.01,
+                                   sign_stable=False, sign_meaningful=False,
+                                   loo_min=0.19, loo_max=0.21)
+            self.assertNotIn("robustness-sign-flips",
+                             _checks(critique.run_critique_checks(b)), msg=rel)
+
+    def test_single_point_dominates_magnitude_triggers_advisory(self):
+        # max_abs_shift far larger than |point| -> imprecision/single-point advisory
+        # (a magnitude badge, so no sign noise).
+        b = _robustness_bundle("concentration", point=0.20, max_abs_shift=0.50,
+                               sign_stable=True, sign_meaningful=False,
+                               loo_min=0.20, loo_max=0.70)
+        flagged = _by_check(critique.run_critique_checks(b), "robustness-single-point")
+        self.assertTrue(flagged, msg="a shift far larger than |point| must flag single-point")
+        self.assertTrue(all(f.severity == "advisory" for f in flagged))
+
+    def test_absent_robustness_is_clean_noop(self):
+        # No robustness key at all -> neither robustness finding fires (and no crash).
+        b = _bundle(finding="A plain finding.", r=0.6, caption="x vs y (r = 0.6, n = 90).")
+        checks = _checks(critique.run_critique_checks(b))
+        self.assertNotIn("robustness-sign-flips", checks)
+        self.assertNotIn("robustness-single-point", checks)
+
+    def test_influence_rule_fires_exactly_at_the_documented_boundary(self):
+        # Boundary: max_abs_shift == ROBUSTNESS_INFLUENCE_RATIO * |point| fires (>=). With
+        # point=0.20 and ratio 1.0, shift must be 0.20.
+        at = _robustness_bundle("concentration", point=0.20, max_abs_shift=0.20,
+                                sign_stable=True, sign_meaningful=False)
+        self.assertIn("robustness-single-point", _checks(critique.run_critique_checks(at)))
+        # Just inside the boundary (shift slightly under |point|) does NOT fire.
+        under = _robustness_bundle("concentration", point=0.20, max_abs_shift=0.199,
+                                   sign_stable=True, sign_meaningful=False)
+        self.assertNotIn("robustness-single-point", _checks(critique.run_critique_checks(under)))
+
+    def test_stable_near_zero_magnitude_not_flagged_single_point(self):
+        # eta²≈0 with a tiny shift is an honest "no effect", not single-point fragility: the
+        # CI_POINT_FLOOR/ratio guard must keep it clean even though |point| is tiny.
+        b = _robustness_bundle("categorical_decomposition", point=1e-12, max_abs_shift=1e-13,
+                               sign_stable=True, sign_meaningful=False)
+        self.assertNotIn("robustness-single-point", _checks(critique.run_critique_checks(b)))
 
 
 if __name__ == "__main__":
