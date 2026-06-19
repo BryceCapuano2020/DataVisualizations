@@ -1561,26 +1561,35 @@ function humanizeField(name: string): string {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 }
 
-function titleTooltipEntry(t: AnyRec): AnyRec {
-  if (t && typeof t === 'object' && t.field && t.title === undefined && !t.aggregate) {
-    return { ...t, title: humanizeField(String(t.field)) };
+function titleTooltipEntry(t: AnyRec, unitOf?: UnitResolver, rows?: AnyRec[]): AnyRec {
+  if (!t || typeof t !== 'object' || !t.field || t.aggregate) return t;
+  let next = t;
+  if (t.title === undefined) next = { ...next, title: humanizeField(String(t.field)) };
+  // Give a quantitative tooltip value the unit's d3 format (fraction → "45.2%",
+  // currency → "$3.40", large counts → "21k") when the author set none, so the
+  // hovered number reads in the same unit as the axis and badge.
+  if (unitOf && t.format === undefined && t.type === 'quantitative') {
+    const fmt = axisFormatString(unitOf(t.field), fieldExtent(rows, t.field));
+    if (fmt) next = next === t ? { ...t, format: fmt } : { ...next, format: fmt };
   }
-  return t;
+  return next;
 }
 
-function humanizeTooltips(spec: AnyRec): AnyRec {
+function humanizeTooltips(spec: AnyRec, unitOf?: UnitResolver, rows?: AnyRec[]): AnyRec {
   if (!spec || typeof spec !== 'object') return spec;
   let next = spec;
   const tt = spec.encoding?.tooltip;
   if (tt !== undefined) {
-    const titled = Array.isArray(tt) ? tt.map(titleTooltipEntry) : titleTooltipEntry(tt);
+    const titled = Array.isArray(tt)
+      ? tt.map(e => titleTooltipEntry(e, unitOf, rows))
+      : titleTooltipEntry(tt, unitOf, rows);
     next = { ...spec, encoding: { ...spec.encoding, tooltip: titled } };
   }
   for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
     const arr = (next as AnyRec)[key];
-    if (Array.isArray(arr)) next = { ...next, [key]: arr.map(humanizeTooltips) };
+    if (Array.isArray(arr)) next = { ...next, [key]: arr.map(s => humanizeTooltips(s, unitOf, rows)) };
   }
-  if ((next as AnyRec).spec) next = { ...next, spec: humanizeTooltips((next as AnyRec).spec) };
+  if ((next as AnyRec).spec) next = { ...next, spec: humanizeTooltips((next as AnyRec).spec, unitOf, rows) };
   return next;
 }
 
@@ -1824,20 +1833,19 @@ function enhanceDistributionStrips(spec: AnyRec, rows?: AnyRec[], unitOf?: UnitR
 }
 
 export function enhanceSpec(spec: VegaLiteSpec, rows?: AnyRec[], columns?: Column[]): VegaLiteSpec {
-  return humanizeTooltips(enhanceSpecCore(spec, rows, columns) as AnyRec) as VegaLiteSpec;
+  // Resolve each field's unit once (backend column unit → inference → plain) and
+  // share it across the core transforms and the final tooltip humanizer.
+  const unitOf = buildUnitResolver(rows, columns);
+  return humanizeTooltips(enhanceSpecCore(spec, rows, unitOf) as AnyRec, unitOf, rows) as VegaLiteSpec;
 }
 
-function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[], columns?: Column[]): VegaLiteSpec {
+function enhanceSpecCore(spec: VegaLiteSpec, rows: AnyRec[] | undefined, unitOf: UnitResolver): VegaLiteSpec {
   // Guard: non-object specs (null, string, number, array) cannot be enhanced;
   // return a safe empty object so downstream renders show Vega's own error
   // rather than a JS crash that would blank the whole page.
   if (!spec || typeof spec !== 'object' || Array.isArray(spec)) {
     return {};
   }
-
-  // Resolve each field's unit once (backend column unit → inference → plain) and
-  // thread it to the transforms that surface units (axes, the histogram rule label).
-  const unitOf = buildUnitResolver(rows, columns);
 
   // Axis hygiene first, so it reaches BOTH the simple views we enhance below and
   // the hand-authored layered/faceted specs that pass straight through. Unit

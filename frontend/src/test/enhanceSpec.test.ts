@@ -1403,4 +1403,41 @@ describe('enhanceSpec — units on axis titles (carried from backend columns)', 
       if (typeof ax.title === 'string') expect(ax.title).not.toMatch(/\(%\)/);
     }
   });
+
+  it('formats a quantitative tooltip value in the field unit', () => {
+    const spec = {
+      mark: { type: 'circle' },
+      encoding: {
+        x: { field: 'gas_price', type: 'quantitative' },
+        y: { field: 'rate', type: 'quantitative' },
+        tooltip: [
+          { field: 'gas_price', type: 'quantitative' },
+          { field: 'rate', type: 'quantitative' },
+        ],
+      },
+    };
+    const rows = [{ gas_price: 3.4, rate: 0.04 }];
+    const cols = [
+      { name: 'gas_price', type: 'number' as const, unit: '$/gal' },
+      { name: 'rate', type: 'number' as const, unit: 'fraction' },
+    ];
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows, cols) as AnyRec;
+    // The scatter enhancer layers the spec; find the tooltip array in the tree.
+    let tt: AnyRec[] | undefined;
+    const walk = (s: unknown) => {
+      if (!s || typeof s !== 'object') return;
+      const rec = s as AnyRec;
+      const t = rec.encoding?.tooltip;
+      if (Array.isArray(t) && t.some((e: AnyRec) => e.field === 'gas_price')) tt = t as AnyRec[];
+      for (const k of ['layer', 'concat', 'hconcat', 'vconcat']) {
+        if (Array.isArray(rec[k])) rec[k].forEach(walk);
+      }
+      if (rec.spec) walk(rec.spec);
+    };
+    walk(enhanced);
+    expect(tt).toBeDefined();
+    const byField = (f: string) => (tt as AnyRec[]).find(e => e.field === f) as AnyRec;
+    expect(byField('gas_price').format).toBe('$,.2f'); // currency
+    expect(byField('rate').format).toBe('.1%'); // fraction → percent
+  });
 });
