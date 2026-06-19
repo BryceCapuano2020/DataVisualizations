@@ -41,7 +41,10 @@ const PLAIN: UnitSpec = { kind: 'plain' };
 // ---------------------------------------------------------------------------
 
 const RATIO_NAME_RE = /(^|[_\s])(return|returns|pct|percent|share|rate|ratio|growth|change|chg)([_\s]|$)/i;
-const CURRENCY_NAME_RE = /(price|cost|income|revenue|sales_usd|gdp|wage|salary|usd|dollars?)/i;
+// Deliberately narrow: only names that are reliably a per-unit dollar amount.
+// Aggregate-money fields (income, revenue, gdp) are usually in billions/millions,
+// where a bare "$" prefix misleads — those need an explicit backend unit.
+const CURRENCY_NAME_RE = /(price|cost|\busd\b|dollars?)/i;
 
 /** Map a backend free-text unit string to a structured spec. */
 export function parseUnit(raw: string | undefined): UnitSpec | undefined {

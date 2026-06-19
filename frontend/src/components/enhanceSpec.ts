@@ -5,11 +5,58 @@
 // simple single-view specs we recognize; anything exotic passes through with
 // just responsive sizing applied.
 
-import type { VegaLiteSpec } from '../types/story';
+import type { VegaLiteSpec, Column } from '../types/story';
 import { hexToRgba, palette } from './chartTheme';
+import {
+  resolveUnit,
+  formatValue,
+  axisFormatString,
+  unitTitleSuffix,
+  type UnitSpec,
+} from '../lib/format';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyRec = Record<string, any>;
+
+// A unit resolver closes over the dataset's columns + rows: an explicit backend
+// `unit` on the column wins; otherwise the unit is inferred from the field name
+// and values (degrading to a plain number). Built once per spec in enhanceSpecCore
+// and threaded to the few transforms that surface units (axes, tooltips, the
+// histogram rule label) so the renderer reads units the same way the badge does.
+type UnitResolver = (field: unknown) => UnitSpec;
+
+function buildUnitResolver(rows?: AnyRec[], columns?: Column[]): UnitResolver {
+  const unitByField = new Map<string, string | undefined>();
+  for (const c of columns ?? []) {
+    if (c && typeof c.name === 'string') unitByField.set(c.name, c.unit);
+  }
+  const cache = new Map<string, UnitSpec>();
+  return (field: unknown): UnitSpec => {
+    if (typeof field !== 'string') return { kind: 'plain' };
+    const hit = cache.get(field);
+    if (hit) return hit;
+    const spec = resolveUnit(unitByField.get(field), field, rows);
+    cache.set(field, spec);
+    return spec;
+  };
+}
+
+// Max magnitude of a field across the rows — tunes the d3 axis-format choice
+// (thousands separators vs compact vs default).
+function fieldExtent(rows: AnyRec[] | undefined, field: unknown): number | undefined {
+  if (!rows || typeof field !== 'string') return undefined;
+  let max = 0;
+  let seen = false;
+  for (const r of rows) {
+    const v = r?.[field];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      seen = true;
+      const a = Math.abs(v);
+      if (a > max) max = a;
+    }
+  }
+  return seen ? max : undefined;
+}
 
 function markType(spec: AnyRec): string | null {
   const m = spec.mark;
@@ -211,6 +258,94 @@ function tidyAxesInView(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   }
   if ((next as AnyRec).spec) {
     const inner = tidyAxesInView((next as AnyRec).spec, rows);
+    if (inner !== (next as AnyRec).spec) next = { ...next, spec: inner };
+  }
+  return next;
+}
+
+// Would a unit suffix on this (humanized) title be redundant — the title already
+// says "%", "$", "price", etc.? Avoids ugly "Yoy pct (%)" / "Gas price ($)".
+function titleConveysUnit(title: string, spec: UnitSpec): boolean {
+  const t = title.toLowerCase();
+  switch (spec.kind) {
+    case 'percent':
+    case 'fraction':
+      return /%|percent|\bpct\b/.test(t);
+    case 'currency':
+      return /\$|price|cost|usd|dollar/.test(t);
+    case 'multiple':
+      return /×|multiple/.test(t);
+    case 'temperature':
+      return /°|celsius|fahrenheit|temp/.test(t);
+    default:
+      return false;
+  }
+}
+
+// UNIT HYGIENE on a positional quantitative channel: (a) set a d3 axis format
+// derived from the unit when none is set (currency "$,.0f", large counts "~s"),
+// and (b) when the axis title is BARE (the author wrote none, so Vega would show
+// the humanized field name), append the unit — "Gas price ($/gal)", "Used CPI
+// (index 2000-01=100)". An author-written title (which usually already embeds the
+// unit) is never touched, and a redundant suffix is suppressed. Mostly inert until
+// the backend stamps explicit units; correct and ready the moment it does.
+function applyUnitToChannel(channel: AnyRec | undefined, unitOf: UnitResolver, rows?: AnyRec[]): AnyRec | undefined {
+  if (!channel || typeof channel !== 'object' || channel.type !== 'quantitative') return channel;
+  const field = channel.field;
+  if (typeof field !== 'string') return channel;
+  const spec = unitOf(field);
+  const axis: AnyRec = { ...(channel.axis ?? {}) };
+  let changed = false;
+  if (axis.format === undefined) {
+    const fmt = axisFormatString(spec, fieldExtent(rows, field));
+    if (fmt) {
+      axis.format = fmt;
+      changed = true;
+    }
+  }
+  const authorTitle = channel.title ?? axis.title;
+  if (authorTitle === undefined) {
+    const suffix = unitTitleSuffix(spec);
+    if (suffix) {
+      const base = humanizeField(field);
+      // Suppress a suffix that adds nothing — but a currency qualifier ("/gal")
+      // is new information even when the name already implies dollars ("price").
+      const redundant = titleConveysUnit(base, spec) && !(spec.kind === 'currency' && spec.label);
+      if (!redundant) {
+        axis.title = `${base} ${suffix}`;
+        changed = true;
+      }
+    }
+  }
+  return changed ? { ...channel, axis } : channel;
+}
+
+// Apply unit hygiene to every positional channel in a spec tree (recurses through
+// layer/concat/facet subtrees, like tidyAxesInView).
+function applyUnitsInView(spec: AnyRec, unitOf: UnitResolver, rows?: AnyRec[]): AnyRec {
+  if (!spec || typeof spec !== 'object') return spec;
+  let next = spec;
+  const enc: AnyRec | undefined = spec.encoding;
+  if (enc) {
+    let encNext = enc;
+    for (const ch of ['x', 'y'] as const) {
+      const tidied = applyUnitToChannel(enc[ch], unitOf, rows);
+      if (tidied !== enc[ch]) {
+        if (encNext === enc) encNext = { ...enc };
+        encNext[ch] = tidied;
+      }
+    }
+    if (encNext !== enc) next = { ...next, encoding: encNext };
+  }
+  for (const key of ['layer', 'concat', 'hconcat', 'vconcat'] as const) {
+    const arr = (next as AnyRec)[key];
+    if (Array.isArray(arr)) {
+      const mapped = arr.map(s => applyUnitsInView(s, unitOf, rows));
+      if (mapped.some((s, i) => s !== arr[i])) next = { ...next, [key]: mapped };
+    }
+  }
+  if ((next as AnyRec).spec) {
+    const inner = applyUnitsInView((next as AnyRec).spec, unitOf, rows);
     if (inner !== (next as AnyRec).spec) next = { ...next, spec: inner };
   }
   return next;
@@ -1600,32 +1735,21 @@ function binDistributionStrips(spec: AnyRec, rows?: AnyRec[]): AnyRec {
   return next;
 }
 
-// Signed percent label for a fraction, e.g. 0.45238 → "+45.2%", -0.19 → "−19.1%".
-function signedPctLabel(v: number): string {
-  return `${v < 0 ? '−' : '+'}${(Math.abs(v) * 100).toFixed(1)}%`;
-}
-
-// Plain numeric label, rounded to mirror the StatsBadge readout (two decimals,
-// trailing ".00" trimmed) so the in-chart "you are here" annotation never shows a
-// raw float like "45.2384" / "0.419" while the badge beside it reads "45.24" / "0.42".
-function roundedLabel(v: number): string {
-  return v.toFixed(2).replace(/\.00$/, '');
-}
-
 // A bare reference rule (mark:'rule', one axis is a datum, no field) layered over
 // the new histogram is the "you are here" marker for the observed value. As the
 // agent ships it — a bold, solid, full-height firebrick line — it reads like a
 // stray artifact, especially when the marked value is an extreme sitting alone
 // past the last bar. Refine it into a clear annotation: a thinner dashed line
-// plus a small value label at the top, positioned to stay inside the plot.
-function refineHistogramRules(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+// plus a small value label at the top, positioned to stay inside the plot. The
+// label is formatted in the value field's UNIT (via the central formatter), so it
+// reads exactly like the StatsBadge beside it — "45.2%", "0.42", "$3.40".
+function refineHistogramRules(spec: AnyRec, rows?: AnyRec[], unitOf?: UnitResolver): AnyRec {
   const layers: AnyRec[] = Array.isArray(spec.layer) ? spec.layer : [];
   if (!layers.length) return spec;
 
-  // Learn the histogram's value channel (the binned one) and whether it's percent.
+  // Learn the histogram's value channel (the binned one).
   let axisCh: 'x' | 'y' | null = null;
   let valueField: string | undefined;
-  let isPct = false;
   for (const l of layers) {
     if (markType(l) !== 'bar' || !l.encoding) continue;
     for (const ch of ['x', 'y'] as const) {
@@ -1633,11 +1757,11 @@ function refineHistogramRules(spec: AnyRec, rows?: AnyRec[]): AnyRec {
       if (c && typeof c === 'object' && c.bin) {
         axisCh = ch;
         valueField = typeof c.field === 'string' ? c.field : undefined;
-        isPct = (c.axis && (c.axis as AnyRec).format) === '~%';
       }
     }
   }
   if (!axisCh) return spec;
+  const unitSpec = unitOf ? unitOf(valueField) : ({ kind: 'plain' } as UnitSpec);
 
   // Data extent of the marked axis → place the label so it doesn't spill past the
   // plot edge: anchor it inward when the rule sits near a boundary.
@@ -1679,7 +1803,7 @@ function refineHistogramRules(spec: AnyRec, rows?: AnyRec[]): AnyRec {
       encoding: {
         [ch]: { datum, type: 'quantitative' },
         y: { value: 0 },
-        text: { value: isPct ? signedPctLabel(datum) : roundedLabel(datum) },
+        text: { value: formatValue(datum, { unitSpec }) },
       },
     });
     changed = true;
@@ -1690,20 +1814,20 @@ function refineHistogramRules(spec: AnyRec, rows?: AnyRec[]): AnyRec {
 // Convert distribution strips and, when any conversion happened, give the chart a
 // height (a tick strip has none, so the new histogram would otherwise collapse)
 // and refine any reference rule into a labeled annotation.
-function enhanceDistributionStrips(spec: AnyRec, rows?: AnyRec[]): AnyRec {
+function enhanceDistributionStrips(spec: AnyRec, rows?: AnyRec[], unitOf?: UnitResolver): AnyRec {
   const converted = binDistributionStrips(spec, rows);
   if (converted === spec) return converted;
   let out = converted;
   if ((out as AnyRec).height === undefined) out = { ...out, height: STRIP_HISTOGRAM_HEIGHT };
-  out = refineHistogramRules(out, rows);
+  out = refineHistogramRules(out, rows, unitOf);
   return out;
 }
 
-export function enhanceSpec(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
-  return humanizeTooltips(enhanceSpecCore(spec, rows) as AnyRec) as VegaLiteSpec;
+export function enhanceSpec(spec: VegaLiteSpec, rows?: AnyRec[], columns?: Column[]): VegaLiteSpec {
+  return humanizeTooltips(enhanceSpecCore(spec, rows, columns) as AnyRec) as VegaLiteSpec;
 }
 
-function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
+function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[], columns?: Column[]): VegaLiteSpec {
   // Guard: non-object specs (null, string, number, array) cannot be enhanced;
   // return a safe empty object so downstream renders show Vega's own error
   // rather than a JS crash that would blank the whole page.
@@ -1711,9 +1835,14 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
     return {};
   }
 
+  // Resolve each field's unit once (backend column unit → inference → plain) and
+  // thread it to the transforms that surface units (axes, the histogram rule label).
+  const unitOf = buildUnitResolver(rows, columns);
+
   // Axis hygiene first, so it reaches BOTH the simple views we enhance below and
-  // the hand-authored layered/faceted specs that pass straight through.
-  let responsive = tidyAxesInView(makeResponsive(spec as AnyRec), rows);
+  // the hand-authored layered/faceted specs that pass straight through. Unit
+  // hygiene (axis-title units + unit-derived formats) layers on right after.
+  let responsive = applyUnitsInView(tidyAxesInView(makeResponsive(spec as AnyRec), rows), unitOf, rows);
 
   // 1-D distribution strips (a `tick`/bare-point rug on a single quantitative
   // axis) smear into an unreadable line; convert them to a binned histogram so
@@ -1722,7 +1851,7 @@ function enhanceSpecCore(spec: VegaLiteSpec, rows?: AnyRec[]): VegaLiteSpec {
   // bare strip. A bare strip becomes a finished histogram bar: return it directly
   // rather than re-running the bar enhancer (which would relayout for value labels
   // an aggregate-count bar can't place).
-  const binned = enhanceDistributionStrips(responsive, rows);
+  const binned = enhanceDistributionStrips(responsive, rows, unitOf);
   if (binned !== responsive) {
     responsive = binned;
     if (isSimpleView(responsive)) return makeResponsive(addLayerTooltips(responsive));

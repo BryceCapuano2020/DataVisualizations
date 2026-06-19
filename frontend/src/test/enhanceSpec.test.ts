@@ -1275,14 +1275,15 @@ describe('enhanceSpec — histogram robustness (blank channel, ticks, rule, tool
     // A text label layer carrying the formatted datum was added.
     const label = layers.find(l => (l.mark as AnyRec)?.type === 'text') as AnyRec;
     expect(label).toBeTruthy();
-    expect(((label.encoding as AnyRec).text as AnyRec).value).toBe('+45.2%');
+    // The fraction move reads as a percent, matching the StatsBadge (unsigned).
+    expect(((label.encoding as AnyRec).text as AnyRec).value).toBe('45.2%');
   });
 });
 
-describe('enhanceSpec — histogram rule label rounds a non-percent datum', () => {
+describe('enhanceSpec — histogram rule label reads in the value field unit', () => {
   // A distribution already expressed in PERCENT UNITS (yoy_pct in -19..45, |v|>1 so
-  // it is NOT a fraction): the rule datum must read as a rounded number that matches
-  // the StatsBadge ("45.24"), never the raw float "45.2384".
+  // it is NOT a fraction): the rule datum reads as a percent that matches the
+  // StatsBadge ("45.2%"), never the raw float "45.2384".
   const pctUnitStrip = {
     layer: [
       {
@@ -1294,11 +1295,11 @@ describe('enhanceSpec — histogram rule label rounds a non-percent datum', () =
   };
   const rows = Array.from({ length: 400 }, (_, i) => ({ yoy_pct: -19.08 + (i / 399) * (45.2384 + 19.08) }));
 
-  it('labels the rule "45.24", not the raw "45.2384"', () => {
+  it('labels a percent-unit move as "45.2%", not the raw "45.2384"', () => {
     const layers = (enhanceSpec(pctUnitStrip as VegaLiteSpec, rows) as AnyRec).layer as AnyRec[];
     const label = layers.find(l => (l.mark as AnyRec)?.type === 'text') as AnyRec;
     expect(label).toBeTruthy();
-    expect(((label.encoding as AnyRec).text as AnyRec).value).toBe('45.24');
+    expect(((label.encoding as AnyRec).text as AnyRec).value).toBe('45.2%');
   });
 
   it('rounds a sub-1 ratio datum to two decimals ("0.42", not "0.419")', () => {
@@ -1351,6 +1352,55 @@ describe('enhanceSpec — continuous-axis crowd guard (temporal + wide quantitat
     for (const ax of xAxes) {
       expect(typeof ax.tickCount).toBe('number');
       expect(ax.tickCount as number).toBeLessThanOrEqual(8);
+    }
+  });
+});
+
+describe('enhanceSpec — units on axis titles (carried from backend columns)', () => {
+  const scatter = (xField: string, xAxis?: AnyRec) => ({
+    mark: { type: 'circle' },
+    encoding: {
+      x: { field: xField, type: 'quantitative', ...(xAxis ? { axis: xAxis } : {}) },
+      y: { field: 'share', type: 'quantitative' },
+    },
+  });
+
+  it('appends an explicit backend unit (with qualifier) to a bare axis title', () => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({ gas_price: 2 + i * 0.1, share: i }));
+    const cols = [
+      { name: 'gas_price', type: 'number' as const, unit: '$/gal' },
+      { name: 'share', type: 'number' as const },
+    ];
+    const xAxes = collectAxes(enhanceSpec(scatter('gas_price') as VegaLiteSpec, rows, cols), 'x');
+    const titled = xAxes.find(a => typeof a.title === 'string');
+    expect(titled?.title).toBe('Gas price ($/gal)');
+    // The currency format is derived from the same unit spec (sub-100 extent → cents).
+    expect(titled?.format).toBe('$,.2f');
+  });
+
+  it('appends a percent unit to a bare ratio axis title from the backend column', () => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({ jobless: 3 + i * 0.2, share: i }));
+    const cols = [{ name: 'jobless', type: 'number' as const, unit: '%' }];
+    const xAxes = collectAxes(enhanceSpec(scatter('jobless') as VegaLiteSpec, rows, cols), 'x');
+    expect(xAxes.find(a => typeof a.title === 'string')?.title).toBe('Jobless (%)');
+  });
+
+  it('never overrides an author-supplied axis title', () => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({ gas_price: 2 + i * 0.1, share: i }));
+    const cols = [{ name: 'gas_price', type: 'number' as const, unit: '$/gal' }];
+    const spec = scatter('gas_price', { title: 'Regular gasoline price ($/gal)' });
+    const xAxes = collectAxes(enhanceSpec(spec as VegaLiteSpec, rows, cols), 'x');
+    for (const ax of xAxes) {
+      if (typeof ax.title === 'string') expect(ax.title).toBe('Regular gasoline price ($/gal)');
+    }
+  });
+
+  it('suppresses a redundant label-less suffix (name already says "pct")', () => {
+    const rows = Array.from({ length: 20 }, (_, i) => ({ yoy_pct: i, share: i }));
+    // No backend unit; inferred percent. "Yoy pct (%)" would be redundant.
+    const xAxes = collectAxes(enhanceSpec(scatter('yoy_pct') as VegaLiteSpec, rows), 'x');
+    for (const ax of xAxes) {
+      if (typeof ax.title === 'string') expect(ax.title).not.toMatch(/\(%\)/);
     }
   });
 });

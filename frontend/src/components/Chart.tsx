@@ -124,8 +124,9 @@ export const Chart: React.FC<ChartProps> = ({ dataset, spec, annotations }) => {
 
   const theme = buildTheme();
   // Pass the sourced rows so enhancers that need to enumerate categories (e.g. the
-  // multi-series line's all-values shared tooltip) can read the actual series.
-  const enhanced = enhanceSpec(spec, dataset.rows as Record<string, unknown>[]);
+  // multi-series line's all-values shared tooltip) can read the actual series, and
+  // the columns so unit hygiene can read each field's backend-stamped unit.
+  const enhanced = enhanceSpec(spec, dataset.rows as Record<string, unknown>[], dataset.columns);
   // Compose literal annotation layers AFTER enhanceSpec, reusing the ORIGINAL
   // spec's x/y field+scale so annotations land on the base chart's axes.
   // Maps (geoshape) have no planar x/y axes, so annotations are skipped there.
