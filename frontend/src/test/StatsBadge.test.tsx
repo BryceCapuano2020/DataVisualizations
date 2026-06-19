@@ -151,6 +151,23 @@ describe('StatsBadge', () => {
     expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
   });
 
+  it('keeps sub-1% precision on a tiny eta² (never rounds a real share down to "0%")', () => {
+    const stats: VisualStats = {
+      relationship: 'categorical_decomposition',
+      categorical_decomposition: {
+        outcome: 'apr1_swe',
+        group: 'enso_phase',
+        eta_squared: 0.006892, // the Tahoe ENSO case — 0.69%, not "1%" and not "0%"
+        k: 3,
+        n: 45,
+      },
+    };
+    render(<StatsBadge stats={stats} />);
+    expect(screen.getByText('0.7%')).toBeInTheDocument();
+    expect(screen.queryByText('1%')).not.toBeInTheDocument();
+    expect(screen.queryByText('0%')).not.toBeInTheDocument();
+  });
+
   it('renders a period-return badge with the total return, window and a not-a-forecast line', () => {
     const stats: VisualStats = {
       relationship: 'period_return',

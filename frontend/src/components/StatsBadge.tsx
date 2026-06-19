@@ -26,6 +26,18 @@ function fmtBeta(n: number): string {
   return formatFixed(n, 2, true);
 }
 
+/**
+ * A variance-share / proportion as a percent. Integer above 1% ("65%"), but keeps a
+ * decimal below 1% ("0.7%") and never rounds a small-but-nonzero share down to a
+ * misleading "0%" ("<0.1%"). Generalizable to any 0–1 share badge.
+ */
+function fmtSharePct(fraction: number): string {
+  const pct = fraction * 100;
+  if (pct >= 1) return `${Math.round(pct)}%`;
+  if (pct >= 0.05) return `${pct.toFixed(1)}%`;
+  return pct <= 0 ? '0%' : '<0.1%';
+}
+
 const VIF_COLLINEAR = 5;
 
 /**
@@ -260,7 +272,7 @@ const CategoricalDecompositionBadge: React.FC<{
         <span className="font-serif text-[15px] text-ink">
           η²&nbsp;=&nbsp;
           <span className="font-semibold tabular-nums">
-            {Math.round(cat.eta_squared * 100)}%
+            {fmtSharePct(cat.eta_squared)}
           </span>
         </span>
         <span className="font-serif text-[15px] text-ink-light">
