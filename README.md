@@ -1,26 +1,123 @@
-# DataViz
+# Throughline
 
-A lightweight, beautiful data-visualization site for **data-only storytelling**. A shared,
-genre-neutral platform hosts multiple **agent genres** on common data, stats, integrity, and
-publishing rails. Each genre, run on demand, builds a sourced **Story bundle** and
-submits it to a review queue; a human approves and the story goes public. Two genres ship today:
+> **I don't trust the model — I recompute its claims.**
 
-- **journalist** — finds a **true-but-surprising** finding in well-sourced open data (the
-  surprise test, structure-first shapes) and builds it into a sourced story.
-- **market-research** — produces a single, focused, **on-demand market explainer** of a
-  genuinely recent move (what happened, how unusual it is against the move's own history, how it
-  co-moved with macro context). **Strictly descriptive, as-of dated — never forecasts,
-  recommends, or assigns a cause.**
+**Throughline** is a data-journalism platform where an autonomous LLM agent *proposes* a data
+story and an **independent integrity gate recomputes every statistic from the raw rows shipped in
+the bundle**, rejecting anything it can't reproduce — plus anything that overclaims cause,
+forecasts, or asserts a number with no source. The agent is treated as an untrusted author; the
+gate is the thing you trust.
 
-The differentiator isn't "AI makes charts." It's **trustworthy, traceable data**: every plotted
-number traces back to a committed, sourced dataset and is **recomputed from the raw rows** before
-submit, and the API rejects anything unsourced. There is **no agent-authored editorial prose
-that isn't gated** — the page speaks through visuals, factual captions, dataset provenance, and
-(for market-research) a descriptive, honesty-linted explainer payload. Editorial judgment belongs
-to the human reviewer.
+- **What** — An agent discovers a finding in open data, builds a self-contained **Story bundle**
+  (datasets + Vega-Lite charts), and submits it. A deterministic gate re-derives every load-bearing
+  number from the exact rows in that bundle. A human reviews what survives and publishes.
+- **Why** — LLMs hallucinate statistics, overclaim causation, and crown a single "driver" on
+  collinear data. "I built an AI app" is easy; *an AI app whose every number is mechanically
+  verified before it can publish* is the hard, interesting part. This project is built around the
+  **AI failure modes**, not around the model.
+- **How** — The agent never hand-writes a stat. A builder computes each one from the rows it
+  ships; the gate re-runs the **same deterministic math cores** on those rows and fails on any
+  mismatch beyond floating-point tolerance. A fabricated `r`, `R²`, `β`, Gini, return, or
+  percentile is fatal **by construction**.
+
+> **Precise self-claim (this is a verification project, so the claim must itself be exact):** the
+> gate recomputes every *shipped statistic* from the *raw rows carried in the bundle* (those rows
+> carry source provenance and are sample-checked against the catalog CSV they cite). It does **not**
+> independently re-fetch from the original publisher, and a statistic stated only in *prose* — with
+> no machine-readable badge — is *not* recomputed. Closing that prose gap is exactly what the
+> badge-everything discipline below is for.
+
+📍 **Live:** _(deployment placeholder — not yet public)_
+🖼️ **Screenshots:** _(add `docs/screenshots/*.png` here — home masthead, a published story, the
+review queue)_
+
+---
+
+## Verification in practice — the gate in action
+
+Every example below is **code-enforced and test-backed** (file references included), not
+aspirational.
+
+- **Recompute mismatch → fatal.** When a bundle claims a `pearson_r` / `R²` / `β` that doesn't
+  match the value re-derived from its own rows, the gate fails with `stat-verification` and the
+  message *"A number you did not compute is prose — fix stats.pearson_r or the rows."*
+  ([`core/integrity.py:710`](core/integrity.py)). A real instance: the deleted
+  `comparison-story.json` example shipped a caption claiming Pearson r = −0.93 with **no stats
+  badge** (so the gate never checked it) while the real r on its rows was −0.958 — caught in human
+  review and removed (commit `2ea7364`). That gap is precisely why every load-bearing number must
+  live in a recomputed badge, not prose.
+- **Forecast / advice language → fatal.** The market-research honesty lint rejects forward-looking
+  and recommendation constructions: `mr-forecast` and `mr-advice` are fatal, so *"The index will
+  rise next week."* and *"We recommend buying the dip."* are blocked, while descriptive past-tense
+  prose ("sold off", "fell") passes by design
+  ([`agents/market_research/editorial_market_research.py`](agents/market_research/editorial_market_research.py),
+  tested in [`.../tests/test_editorial_market_research.py`](agents/market_research/tests/test_editorial_market_research.py)).
+- **Causal overclaim on a descriptive stat → fatal.** A variance-decomposition may only be
+  described, never causalized: `mediation-language` (banned: *"mediates"*, *"operates through"*,
+  *"channel"*) and `categorical-causal-language` (banned: *"drives"*, *"determines"*, *"responsible
+  for"*) are fatal. *"x operates through z … the channel that mediates it"* is rejected; the honest
+  rewrite *"about 47% of the association is accounted for by z"* passes
+  ([`core/claim_lint.py`](core/claim_lint.py), before/after in
+  [`core/tests/test_mediation_lint.py`](core/tests/test_mediation_lint.py)).
+- **Single-winner on collinear data → flagged.** Crowning one predictor ("the main driver") when
+  the model's VIF signals collinearity fires `single-winner-on-collinear`
+  ([`core/claim_lint.py:320`](core/claim_lint.py)); a decomposition built on a severely collinear
+  adjustor set is **fatal** (`decomposition-collinear`, [`core/integrity.py`](core/integrity.py)) —
+  the agent cannot present an unstable artifact as a finding.
+- **Out-of-enum relationship → rejected before the gate even runs.** The schema whitelists exactly
+  seven descriptive relationship types; an unknown or aspirational badge type is rejected at JSON
+  Schema validation ([`schema/story.schema.json:582`](schema/story.schema.json)).
+
+## The threat model (named explicitly)
+
+The platform is designed against four specific ways an LLM data story goes wrong:
+
+| Failure mode | What it looks like | Defense |
+|---|---|---|
+| **Hallucinated statistics** | A confidently-stated `r`/`R²`/return that isn't in the data | Recompute every badge from the shipped rows; mismatch is fatal |
+| **Causal overclaim** | "X drives Y" from an observational association | Causal-language bans (broad journalist ban + `mediation`/`categorical` claim-lints) |
+| **Single-winner-on-collinear** | Crowning one "driver" when predictors are collinear | VIF-gated single-winner lint; collinear decompositions fatal |
+| **Stale data** | A "recent" market move quietly months out of date | `as_of` (RFC3339) required + `mr-as-of` fatal on undated market explainers |
+
+## How it works
+
+```mermaid
+flowchart LR
+    A["Autonomous agent<br/>proposes a story"] --> B["Story bundle<br/>datasets + Vega-Lite visuals"]
+    B --> C{"Integrity gate<br/>recompute every stat<br/>from the raw rows"}
+    C -- "mismatch / overclaim / unsourced" --> R["❌ Rejected"]
+    C -- "reproduces cleanly" --> D["Human review"]
+    D --> E["✅ Publish"]
+```
+
+A **genre-neutral core** (data, stats, integrity, publishing rails) hosts multiple **agent
+genres** on common rails; the certified data core stays genre-blind. Three genres are implemented —
+**journalist** (true-but-surprising findings), **market-research** (descriptive, as-of-dated market
+explainers — never forecasts/advises/causalizes), and **industry-forecaster** (attributed-or-data-
+grounded forward claims) — registered through a four-seam genre registry so a new genre slots in
+without touching the data core. (The platform-as-product framing is intentionally kept light here;
+the deep dive lives in [Architecture](#architecture) below.)
 
 See [`docs/DESIGN.md`](docs/DESIGN.md) for the original design rationale and
-[`docs/adding-a-genre.md`](docs/adding-a-genre.md) for how to add a third genre.
+[`docs/adding-a-genre.md`](docs/adding-a-genre.md) for how to add a genre.
+
+## Verification eval
+
+> _Scaffold — red-team numbers slot in here without restructuring._
+
+A planned adversarial eval that measures the gate the way a reviewer would: feed it bundles with
+**deliberately corrupted statistics, smuggled causal/forecast language, and stale dates**, and
+report catch-rate and false-positive-rate per failure mode.
+
+| Failure mode | Injected cases | Caught | Missed | False positives |
+|---|---|---|---|---|
+| Hallucinated statistic | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| Causal overclaim | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| Single-winner-on-collinear | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+| Stale data | _TBD_ | _TBD_ | _TBD_ | _TBD_ |
+
+Today the guarantees are enforced by the unit/integration suites cited above (see
+[Testing](#testing)); this section will hold the end-to-end red-team results.
 
 ## ▶️ Run it (3 terminals, from the project root)
 
@@ -56,9 +153,9 @@ the JSON Schema (`agent_type` enum + a per-genre `allOf` if/then + a `<Genre>Pay
 the Go genre table (`internal/validate/genre.go`), the Python registry (`core/genre.py` +
 per-genre self-registration under `agents/<genre>/genre.py`), and the frontend renderer registry
 (`frontend/src/renderers/registry.ts`). Absent `agent_type` resolves to the journalist default at
-every seam, and the certified data core stays **genre-blind**. Two genres are registered today —
-**journalist** and **market-research**; the registry takes a third without restructuring. To add
-one, see [`docs/adding-a-genre.md`](docs/adding-a-genre.md).
+every seam, and the certified data core stays **genre-blind**. Three genres are registered today —
+**journalist**, **market-research**, and **industry-forecaster**; the registry takes another
+without restructuring. To add one, see [`docs/adding-a-genre.md`](docs/adding-a-genre.md).
 
 | Layer | Stack | Location |
 |-------|-------|----------|
@@ -66,7 +163,7 @@ one, see [`docs/adding-a-genre.md`](docs/adding-a-genre.md).
 | Backend API | Go + SQLite (`modernc.org/sqlite`) | `cmd/server`, `internal/` |
 | Frontend | Vite + React + TS + Tailwind + Vega-Lite | `frontend/` |
 | Shared rails | Genre-neutral integrity, claim-lint, render-lint, bundle builder, genre registry, report workspace | `core/` |
-| Agent genres | Prompt-driven pipelines that import `core/`; one package per genre | `agents/journalist/`, `agents/market_research/` |
+| Agent genres | Prompt-driven pipelines that import `core/`; one package per genre | `agents/journalist/`, `agents/market_research/`, `agents/industry_forecaster/` |
 | Dataset catalog | Pre-vetted joinable open data + deterministic math cores | `catalog/` |
 
 The flow: an **agent genre** discovers a finding (or explainer) and emits a bundle → the
@@ -101,7 +198,17 @@ dependencies flow downward only, so the data core never knows which genre it is 
   passes clean by design. A missing macro tether warns. See
   [`agents/market_research/README.md`](agents/market_research/README.md).
 
-Both genres also expose an optional **feed/review summary preview** (the Go genre table's
+- **industry-forecaster** (`agents/industry_forecaster/`) — the one **forward-looking** genre.
+  Requires an `IndustryForecasterPayload`. Forward-looking prose is allowed, but only under an
+  attributed-OR-data-grounded honesty model: every forward statement must map to a registered
+  `forward_claims[]` entry that **cites an external source OR lists `grounds[]`** (ids of this
+  bundle's datasets/visuals). Its lint (`editorial_industry_forecaster.py`) is fatal on
+  `if-as-of`, `if-causal-language`, `if-advice`, `if-forecast-unattributed` (a forward construction
+  with no backing claim), and `if-claim-unjustified` (a registered claim with neither a source nor
+  grounds). **Data integrity is not relaxed** — datasets/visuals/stats remain the only recomputed
+  surfaces; projections are sourced attributions, never recomputed numbers.
+
+All three genres also expose an optional **feed/review summary preview** (the Go genre table's
 `summaryPreview` hook), so cards on the home feed and review queue show a genre-aware blurb.
 
 ### The three-layer quality gate
@@ -205,6 +312,7 @@ Nothing in `core/` imports a genre-specific module.
 | `agents/journalist/submit.py` | Shared, genre-neutral submitter — validate (schema + all three gate layers) then POST; `--dry-run` validates only |
 | `agents/journalist/editorial_journalist.py`, `critique.py`, `news.py`, `taste.py` | Journalist-editorial: causation-language ban, hostile-editor critique, live-headline harvest, owner taste memory |
 | `agents/market_research/genre.py`, `editorial_market_research.py` | Market-research payload validator + `mr-*` honesty lint |
+| `agents/industry_forecaster/genre.py`, `editorial_industry_forecaster.py` | Industry-forecaster payload validator + `if-*` attributed-or-grounded honesty lint |
 
 ### The certified-stat keystone
 
@@ -338,6 +446,7 @@ interactively, open Claude Code at the project root and use the genre's prompt:
 
 - journalist: [`agents/journalist/PROMPT.md`](agents/journalist/PROMPT.md)
 - market-research: [`agents/market_research/PROMPT.md`](agents/market_research/PROMPT.md)
+- industry-forecaster: [`agents/industry_forecaster/PROMPT.md`](agents/industry_forecaster/PROMPT.md)
 
 Each runs every stage and ends by calling the shared `agents/journalist/submit.py`. There is
 **no automatic schedule** — the pipeline runs only when you trigger it by hand. See
@@ -391,6 +500,7 @@ frontend/            React SPA (components, pages, API client, render pipeline, 
 core/                Genre-neutral rails (bundle_builder, integrity, claim_lint, render_lint, genre, report_workspace, dedupe, bundle_size)
 agents/journalist/   Journalist genre (PROMPT.md, genre.py, shared submit/critique, editorial/news/taste)
 agents/market_research/  Market-research genre (PROMPT.md, genre.py + payload validator, honesty lint)
+agents/industry_forecaster/  Industry-forecaster genre (PROMPT.md, genre.py + payload validator, if-* honesty lint)
 catalog/             Pre-vetted joinable datasets + shared deterministic math cores
 reports/             Per-report workspaces (raw/, scripts/, bundle + manifest) — gitignored, generated
 scripts/             seed.sh (smoke test), verify-ui.mjs (browser verification), one-off probes
