@@ -170,10 +170,42 @@ SEVERITY = {
     "textbook-pattern": "warn",       # known-pattern from scoring.md — prominent, promotable
     "single-winner-on-collinear": "warn",  # directive-7 gate; advisory emitted explicitly per VIF band
     "single-source-no-mechanism": "warn",  # raw-correlation display: one root source + no mechanism
+    "ci-straddles-zero": "warn",      # signed CI includes 0 — directional claim unlicensed (mirrors overclaim-weak-r)
+    "ci-imprecise": "advisory",       # interval barely constrains the estimate — coaching only
     "circularity-candidate": "advisory",
     "low-synthesis": "advisory",
     "evergreen-no-peg": "advisory",
 }
+
+# ---------------------------------------------------------------------------
+# Certified-CI fragility thresholds (Check 8). Each visual's stats.ci is ALREADY
+# recompute-certified by the integrity gate (Check 1h) — TRUSTED here. We do NOT
+# re-verify the arithmetic; we read it as an honesty signal.
+#
+# Relationships whose CI certifies a SIGNED scalar — one where the sign carries the
+# directional claim, so an interval straddling zero (low < 0 < high) means the
+# direction is not established. Keyed on the SAME badge->statistic dispatch the
+# integrity gate uses (core/integrity._ci_statistic_for_badge):
+#   correlation   -> pearson_r        (signed, [-1, 1])
+#   period_return -> total_return     (signed: a gain (+) or a loss (-))
+# Every OTHER certified CI scalar is a MAGNITUDE in [0, 1] (regression r2,
+# decomposition adjusted_r, concentration gini, categorical eta², historical
+# percentile_rank) where "crosses zero" is meaningless — the sign rule must never
+# touch them. (For the journalist genre only `correlation` is reachable; period_return
+# is listed so the rule is correct if the check is ever reused across genres.)
+_SIGNED_CI_RELATIONSHIPS = {"correlation", "period_return"}
+
+# Implausibly-wide rule: ONE principled measure for ANY badge — the CI half-width
+# relative to |point|. A half-width as large as |point| itself means the interval spans
+# from ~0 to ~2× the estimate: it barely constrains the value. We fire at half-width >=
+# CI_IMPRECISE_RATIO·|point|. Rationale for 1.0: at that boundary the relative margin of
+# error is 100% of the estimate — a textbook "too imprecise to headline" line; below it
+# the estimate still says something. We GUARD with a floor on |point| so a legitimately
+# PRECISE near-zero estimate (e.g. eta²≈0.01 with a tight interval) is never flagged just
+# because dividing by a tiny point inflates the ratio — near-zero-with-a-tight-interval is
+# an honest "no effect" finding, not an imprecise one.
+CI_IMPRECISE_RATIO = 1.0
+CI_POINT_FLOOR = 1e-9  # |point| at/below this is treated as exactly zero (ratio undefined → skip)
 
 # Stats `relationship` kinds that make a story a RELATIONSHIP story — the scope where the
 # synthesis-depth gate (single-source-no-mechanism) applies. A bundle exposing none of these
@@ -933,6 +965,85 @@ def _check_single_winner_on_collinear(bundle, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 8: statistically-fragile finding (reads the certified stats.ci as an honesty
+# signal — attacks NOVELTY / honesty, the same axis as overclaim-weak-r).
+#
+# The integrity gate already recompute-certified each stats.ci (Check 1h), so by the time
+# we run the interval is TRUSTED reproducible. We do NOT re-verify its arithmetic and do NOT
+# mutate the bundle — we only JUDGE what a trusted interval implies about the claim:
+#
+#   * ci-straddles-zero (WARN, mirrors overclaim-weak-r): for a SIGNED-scalar badge
+#     (correlation pearson_r / period_return total_return) whose CI includes zero
+#     (low < 0 < high), the sign — and thus the DIRECTION the prose asserts — is not
+#     established at the shipped n. Same severity as the other unlicensed-direction lint.
+#   * ci-imprecise (ADVISORY): for ANY badge, if the CI half-width is as large as |point|
+#     itself (>= CI_IMPRECISE_RATIO·|point|, guarded by CI_POINT_FLOOR), the interval barely
+#     constrains the estimate — the finding is imprecise at this n. Pure coaching.
+#
+# STRICT NO-OP when stats.ci is absent: many legitimate badges omit it (small-n / degenerate
+# bootstrap), and an absent CI must never block — we simply skip the visual.
+# ---------------------------------------------------------------------------
+
+def _ci_bounds(ci):
+    """(point, low, high) as floats from a stats.ci dict, or None if any is non-numeric.
+    The integrity gate already certified these are present + numeric on a shipped CI; we
+    re-read defensively so a hand-built/partial ci never raises here."""
+    if not isinstance(ci, dict):
+        return None
+    out = []
+    for key in ("point", "low", "high"):
+        v = ci.get(key)
+        if not isinstance(v, (int, float)) or isinstance(v, bool):
+            return None
+        out.append(float(v))
+    return tuple(out)
+
+
+def _check_ci_fragility(bundle, findings):
+    for i, v in enumerate(_visuals(bundle)):
+        if not isinstance(v, dict):
+            continue
+        stats = v.get("stats")
+        if not isinstance(stats, dict):
+            continue
+        ci = stats.get("ci")
+        if not isinstance(ci, dict):
+            continue  # STRICT no-op: absent CI never blocks.
+        bounds = _ci_bounds(ci)
+        if bounds is None:
+            continue  # malformed ci — integrity owns its arithmetic; we don't pile on.
+        point, low, high = bounds
+        where = f"visuals[{i}].stats.ci"
+        rel = stats.get("relationship")
+
+        # --- sign-ambiguity (signed-scalar badges only) ---
+        if rel in _SIGNED_CI_RELATIONSHIPS and low < 0.0 < high:
+            findings.append(Finding(
+                "ci-straddles-zero", SEVERITY["ci-straddles-zero"],
+                f"the certified {ci.get('level', '')} confidence interval [{low:.3g}, {high:.3g}] "
+                f"around the {rel} estimate ({point:.3g}) INCLUDES zero — so even the SIGN of the "
+                f"effect is not established at n={stats.get('n', '?')}. A directional claim (the "
+                f"relationship is positive/negative, the return is a gain/loss) is not licensed by "
+                f"an interval that straddles zero. State the effect as direction-ambiguous, or drop "
+                f"the directional framing.",
+                where,
+            ))
+
+        # --- imprecision (any badge): half-width as large as the point estimate itself ---
+        half_width = (high - low) / 2.0
+        if abs(point) > CI_POINT_FLOOR and half_width >= CI_IMPRECISE_RATIO * abs(point):
+            findings.append(Finding(
+                "ci-imprecise", SEVERITY["ci-imprecise"],
+                f"the certified interval [{low:.3g}, {high:.3g}] is very wide relative to the "
+                f"estimate ({point:.3g}): its half-width ({half_width:.3g}) is at least "
+                f"{CI_IMPRECISE_RATIO:g}× |point|, so the finding is imprecise at n="
+                f"{stats.get('n', '?')} — the data barely pins the value down. Treat the magnitude "
+                f"as a rough signal, not a sharp headline, or strengthen n.",
+                where,
+            ))
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -950,6 +1061,7 @@ def run_critique_checks(bundle):
     _check_single_source_no_mechanism(bundle, findings)  # Synthesis depth (warn-tier floor)
     _check_evergreen_no_peg(bundle, findings) # Timeliness
     _check_single_winner_on_collinear(bundle, findings)  # Synthesis / honesty (directive 7)
+    _check_ci_fragility(bundle, findings)     # Novelty / honesty (certified-CI fragility)
     return findings
 
 

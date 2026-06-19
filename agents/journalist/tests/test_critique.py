@@ -103,6 +103,19 @@ def _by_check(findings, check):
     return [f for f in findings if f.check == check]
 
 
+def _ci_bundle(relationship="correlation", *, point, low, high, n=90):
+    """A minimal relational bundle whose single visual carries a certified stats.ci on the
+    given relationship. The CI is treated as ALREADY integrity-certified (the critique layer
+    trusts it), so the rows/source need not actually recompute it — Check 8 only judges the
+    interval, never re-derives it."""
+    stats = {"relationship": relationship, "n": n,
+             "ci": {"point": point, "low": low, "high": high,
+                    "level": 0.95, "iterations": 2000}}
+    b = _bundle(finding="A finding.", r=None, caption="x vs y.")
+    b["visuals"][0]["stats"] = stats
+    return b
+
+
 # ---------------------------------------------------------------------------
 # Check 1: overclaim on a weak r.
 # ---------------------------------------------------------------------------
@@ -428,6 +441,73 @@ class TestExamplesNoFalseAlarm(unittest.TestCase):
                     capture_output=True, text=True,
                 )
                 self.assertEqual(proc.returncode, 0, msg=f"{name}:\n{proc.stdout}")
+
+
+# ---------------------------------------------------------------------------
+# Check 8: certified-CI fragility (sign-ambiguity warn + imprecision advisory).
+# ---------------------------------------------------------------------------
+
+class TestCIFragility(unittest.TestCase):
+    def test_signed_badge_straddling_zero_blocks(self):
+        # A correlation CI that includes zero -> direction not established -> WARN.
+        b = _ci_bundle("correlation", point=0.05, low=-0.20, high=0.30)
+        flagged = _by_check(critique.run_critique_checks(b), "ci-straddles-zero")
+        self.assertTrue(flagged, msg="zero-straddling pearson_r CI must flag")
+        self.assertTrue(all(f.severity == "warn" for f in flagged))
+
+    def test_signed_badge_clean_same_sign_ci_not_flagged(self):
+        # Same correlation badge but the interval is entirely positive -> no sign finding.
+        b = _ci_bundle("correlation", point=0.60, low=0.45, high=0.75)
+        self.assertNotIn("ci-straddles-zero", _checks(critique.run_critique_checks(b)))
+
+    def test_magnitude_badge_never_triggers_sign_rule(self):
+        # gini/eta² live in [0,1]; "crosses zero" is meaningless -> sign rule must not fire,
+        # even when low is exactly 0 (a magnitude can legitimately bottom out at zero).
+        for rel, pt, lo, hi in (
+            ("concentration", 0.10, 0.0, 0.22),
+            ("categorical_decomposition", 0.04, 0.0, 0.09),
+        ):
+            b = _ci_bundle(rel, point=pt, low=lo, high=hi)
+            self.assertNotIn("ci-straddles-zero", _checks(critique.run_critique_checks(b)),
+                             msg=rel)
+
+    def test_absurdly_wide_ci_triggers_advisory(self):
+        # half-width >> |point| -> imprecision advisory (a magnitude badge so no sign noise).
+        b = _ci_bundle("concentration", point=0.20, low=0.01, high=0.95)
+        flagged = _by_check(critique.run_critique_checks(b), "ci-imprecise")
+        self.assertTrue(flagged, msg="a CI far wider than |point| must flag imprecision")
+        self.assertTrue(all(f.severity == "advisory" for f in flagged))
+
+    def test_absent_ci_is_clean_noop(self):
+        # No ci key at all -> neither CI finding fires (and no crash).
+        b = _bundle(finding="A plain finding.", r=0.6, caption="x vs y (r = 0.6, n = 90).")
+        checks = _checks(critique.run_critique_checks(b))
+        self.assertNotIn("ci-straddles-zero", checks)
+        self.assertNotIn("ci-imprecise", checks)
+
+    def test_sign_rule_fires_exactly_at_the_boundary(self):
+        # low < 0 < high is a STRICT straddle. A bound resting exactly on zero is NOT a
+        # straddle (the sign is pinned at zero, not ambiguous on both sides).
+        on_zero = _ci_bundle("correlation", point=0.10, low=0.0, high=0.20)
+        self.assertNotIn("ci-straddles-zero", _checks(critique.run_critique_checks(on_zero)))
+        # The smallest step to either side of zero IS a straddle.
+        straddle = _ci_bundle("correlation", point=0.10, low=-1e-12, high=0.20)
+        self.assertIn("ci-straddles-zero", _checks(critique.run_critique_checks(straddle)))
+
+    def test_width_rule_fires_exactly_at_the_documented_boundary(self):
+        # Boundary: half_width == CI_IMPRECISE_RATIO * |point| fires (>=). With point=0.20 and
+        # ratio 1.0, half_width must be 0.20 -> width 0.40 -> [0.0, 0.40].
+        at = _ci_bundle("concentration", point=0.20, low=0.0, high=0.40)
+        self.assertIn("ci-imprecise", _checks(critique.run_critique_checks(at)))
+        # Just inside the boundary (half_width slightly under |point|) does NOT fire.
+        under = _ci_bundle("concentration", point=0.20, low=0.01, high=0.39)
+        self.assertNotIn("ci-imprecise", _checks(critique.run_critique_checks(under)))
+
+    def test_precise_near_zero_magnitude_not_flagged_imprecise(self):
+        # eta²≈0.01 with a TIGHT interval is an honest "no effect", not imprecision: the
+        # CI_POINT_FLOOR/ratio guard must keep it clean even though |point| is tiny.
+        b = _ci_bundle("categorical_decomposition", point=0.01, low=0.008, high=0.012)
+        self.assertNotIn("ci-imprecise", _checks(critique.run_critique_checks(b)))
 
 
 if __name__ == "__main__":
