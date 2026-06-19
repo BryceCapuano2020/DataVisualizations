@@ -559,5 +559,184 @@ class TestBivariateBackwardCompat(unittest.TestCase):
         self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in findings])
 
 
+# ---------------------------------------------------------------------------
+# Finding A: a non-integer n must be a finding EVERYWHERE — the provenance and the
+# correlation/model/decomposition paths must reject a fractional n instead of
+# silently truncating it (int(3.9)==3), matching the strict isinstance(int) guard
+# the concentration/period_return/categorical/historical_percentile paths use.
+# ---------------------------------------------------------------------------
+
+
+def _checks_at(findings, check):
+    return [f for f in findings if f.check == check]
+
+
+def _bundle_with_provenance(n, *, rows=None):
+    """Minimal bundle whose visual carries a provenance audit stamp (n + columns)
+    over a 2-row dataset. n is supplied as-is so a fractional n can be tested."""
+    rows = rows if rows is not None else [
+        {"iso3": "USA", "co2_per_capita": 13.0},
+        {"iso3": "FRA", "co2_per_capita": 4.5},
+    ]
+    cols = [{"name": "iso3", "type": "string"},
+            {"name": "co2_per_capita", "type": "number"}]
+    return {
+        "slug": "t", "title": "T", "dek": "d.", "topic_tags": ["t"],
+        "status": "draft", "published_at": None,
+        "datasets": [{
+            "id": "d1", "columns": cols, "rows": rows,
+            "source_url": "https://example.org/d1", "publisher": "Example",
+            "license": "CC BY 4.0", "retrieved_at": "2026-06-14T00:00:00Z",
+        }],
+        "visuals": [{
+            "id": "v1", "dataset_id": "d1", "caption": "c",
+            "vega_lite": {"mark": "bar",
+                          "encoding": {"x": {"field": "iso3"},
+                                       "y": {"field": "co2_per_capita"}}},
+            "provenance": {"columns": ["iso3", "co2_per_capita"], "n": n},
+        }],
+        "articles": [],
+    }
+
+
+class TestProvenanceFractionalN(unittest.TestCase):
+    def test_clean_integer_n_passes(self):
+        findings = integrity.run_integrity_checks(_bundle_with_provenance(2))
+        self.assertEqual(_checks_at(findings, "provenance-consistency"), [],
+                         msg=[repr(f) for f in findings])
+
+    def test_fractional_n_is_a_finding(self):
+        # n=1.9 truncates to 1 under int() and would have falsely "passed" a 2-row
+        # dataset before the fix; now it is a fatal provenance-consistency finding.
+        findings = integrity.run_integrity_checks(_bundle_with_provenance(1.9))
+        prov = _checks_at(findings, "provenance-consistency")
+        self.assertTrue(prov, msg=[repr(f) for f in findings])
+        self.assertTrue(all(f.is_fatal() for f in prov))
+
+    def test_fractional_n_equal_to_count_is_still_a_finding(self):
+        # Even a float numerically equal to the row count (2.0) is rejected: an audit
+        # row count must be an integer, not a float that merely happens to be whole.
+        findings = integrity.run_integrity_checks(_bundle_with_provenance(2.0))
+        self.assertTrue(_checks_at(findings, "provenance-consistency"),
+                        msg=[repr(f) for f in findings])
+
+
+class TestStatsFractionalN(unittest.TestCase):
+    """The correlation (explicit + heuristic-derived), model, and decomposition n
+    checks must reject a non-integer n the same way."""
+
+    def test_explicit_correlation_clean_integer_n_passes(self):
+        r = round(_true_r(_ROWS), 4)
+        s = {"relationship": "correlation", "pearson_r": r,
+             "source_dataset_id": "joined", "value_columns": ["x", "y"],
+             "robustness": "log-x ok", "n": len(_ROWS)}
+        findings = integrity.run_integrity_checks(_bundle_with_stats(_ROWS, s))
+        self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in findings])
+
+    def test_explicit_correlation_fractional_n_is_fatal(self):
+        # n=9.9 over 10 pairs truncates to 9 and would NOT have equalled 10 either —
+        # but a fractional n must be rejected on its own terms, not by accident of the
+        # equality check. (Picks a fractional value that truncates to the true count.)
+        r = round(_true_r(_ROWS), 4)
+        s = {"relationship": "correlation", "pearson_r": r,
+             "source_dataset_id": "joined", "value_columns": ["x", "y"],
+             "robustness": "log-x ok", "n": 10.9}  # int() -> 10 == pair count
+        findings = integrity.run_integrity_checks(_bundle_with_stats(_ROWS, s))
+        self.assertIn("stat-linkage", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+    def test_heuristic_derived_fractional_n_is_a_finding(self):
+        # No explicit linkage, no pearson_r: only the legacy n-vs-derived check runs.
+        # n=10.0 would int()-match the 10-row 'joined' dataset and pass silently before
+        # the fix; now the non-integer is flagged.
+        s = {"relationship": "correlation", "n": 10.0, "robustness": "x"}
+        findings = integrity.run_integrity_checks(_bundle_with_stats(_ROWS, s))
+        nc = _checks_at(findings, "n-consistency")
+        self.assertTrue(nc, msg=[repr(f) for f in findings])
+
+    def test_heuristic_derived_integer_n_still_passes(self):
+        s = {"relationship": "correlation", "n": len(_ROWS), "robustness": "x"}
+        findings = integrity.run_integrity_checks(_bundle_with_stats(_ROWS, s))
+        self.assertEqual(_checks_at(findings, "n-consistency"), [],
+                         msg=[repr(f) for f in findings])
+
+
+# ---------------------------------------------------------------------------
+# Finding B: a catalog dataset keyed by series_id+date (the fred_series grain) is
+# now aligned cell-for-cell instead of slipping out the "unverifiable" warn escape
+# hatch. The warn now fires only when there is LITERALLY no alignable key column.
+# ---------------------------------------------------------------------------
+
+
+class TestFredSeriesRowProvenance(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        data_dir = os.path.join(self._tmp.name, "data")
+        os.makedirs(data_dir)
+        self._orig_manifest = integrity._CATALOG_MANIFEST
+        self._orig_data = integrity._CATALOG_DATA_DIR
+        manifest_path = os.path.join(self._tmp.name, "manifest.json")
+        with open(manifest_path, "w", encoding="utf-8") as f:
+            json.dump({"datasets": [{"id": "fred-nasdaqcom"}]}, f)
+        with open(os.path.join(data_dir, "fred-nasdaqcom.csv"), "w", encoding="utf-8") as f:
+            f.write("series_id,date,value\n")
+            f.write("NASDAQCOM,2020-01-02,9092.19\n")
+            f.write("NASDAQCOM,2020-01-03,9020.77\n")
+        integrity._CATALOG_MANIFEST = manifest_path
+        integrity._CATALOG_DATA_DIR = data_dir
+
+    def tearDown(self):
+        integrity._CATALOG_MANIFEST = self._orig_manifest
+        integrity._CATALOG_DATA_DIR = self._orig_data
+        self._tmp.cleanup()
+
+    def _bundle(self, rows):
+        cols = [{"name": "series_id", "type": "string"},
+                {"name": "date", "type": "string"},
+                {"name": "value", "type": "number"}]
+        return {
+            "slug": "t", "title": "T", "dek": "d.", "topic_tags": ["t"],
+            "status": "draft", "published_at": None,
+            "datasets": [{
+                "id": "fred-nasdaqcom", "columns": cols, "rows": rows,
+                "source_url": "https://fred.stlouisfed.org/series/NASDAQCOM",
+                "publisher": "FRED", "license": "Public domain",
+                "retrieved_at": "2026-06-14T00:00:00Z",
+            }],
+            "visuals": [{
+                "id": "v1", "dataset_id": "fred-nasdaqcom", "caption": "c",
+                "vega_lite": {"mark": "line",
+                              "encoding": {"x": {"field": "date"},
+                                           "y": {"field": "value"}}},
+            }],
+            "articles": [],
+        }
+
+    def test_faithful_fred_rows_pass_without_unverifiable_warn(self):
+        # The honest case: real (series_id, date) keys align and values match — so the
+        # dataset is now CHECKED (no false fatal) and does NOT emit the can't-align warn.
+        rows = [{"series_id": "NASDAQCOM", "date": "2020-01-02", "value": 9092.19},
+                {"series_id": "NASDAQCOM", "date": "2020-01-03", "value": 9020.77}]
+        findings = integrity.run_integrity_checks(self._bundle(rows))
+        self.assertEqual(_checks_at(findings, "row-provenance-unverifiable"), [],
+                         msg=[repr(f) for f in findings])
+        self.assertEqual(_checks_at(findings, "row-provenance"), [],
+                         msg=[repr(f) for f in findings])
+
+    def test_altered_fred_value_is_now_fatal(self):
+        # Before the fix this slipped through as an "unverifiable" warn; now the
+        # series_id+date alignment catches the tampered value as fatal.
+        rows = [{"series_id": "NASDAQCOM", "date": "2020-01-02", "value": 99999.0}]
+        findings = integrity.run_integrity_checks(self._bundle(rows))
+        self.assertIn("row-provenance", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+    def test_invented_fred_date_is_fatal(self):
+        rows = [{"series_id": "NASDAQCOM", "date": "1999-12-31", "value": 1.0}]
+        findings = integrity.run_integrity_checks(self._bundle(rows))
+        self.assertIn("row-provenance", _checks(findings))
+        self.assertTrue(_fatals(findings))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -454,11 +454,23 @@ def _check_provenance_per_visual(bundle, vis, where, findings):
     # --- Check (2): provenance.n equals the dataset's shipped row count (len(rows)). ---
     prov_n = prov.get("n")
     shipped = _row_count(ds)
-    if isinstance(prov_n, (int, float)) and not isinstance(prov_n, bool) and shipped is not None:
-        if int(prov_n) != shipped:
+    if prov_n is not None and shipped is not None:
+        # A non-integer n is itself a finding: a fractional row count is meaningless,
+        # and truncating it (int(3.9)==3) would let a fabricated count slip past the
+        # equality check. Mirror the strict isinstance(int) guard the concentration /
+        # period_return / categorical / historical_percentile paths already enforce.
+        if not isinstance(prov_n, int) or isinstance(prov_n, bool):
             findings.append(Finding(
                 "provenance-consistency", SEVERITY["provenance-consistency"],
-                f"visual.provenance.n={int(prov_n)} does NOT equal the {shipped} rows shipped "
+                f"visual.provenance.n={prov_n!r} must be an integer equal to the {shipped} "
+                f"rows shipped in the visual's dataset {ds_id!r} (a non-integer audit count "
+                "is meaningless). Fix provenance.n.",
+                where,
+            ))
+        elif prov_n != shipped:
+            findings.append(Finding(
+                "provenance-consistency", SEVERITY["provenance-consistency"],
+                f"visual.provenance.n={prov_n} does NOT equal the {shipped} rows shipped "
                 f"in the visual's dataset {ds_id!r}. The reader-facing audit count must equal "
                 "the rows actually shipped (len(rows)) — a disagreement means the audit number "
                 "was edited away from the data. Fix provenance.n or the shipped rows.",
@@ -529,17 +541,24 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     # derived) dataset whose row count this heuristic never considers. Running it there
     # produces false n-consistency warnings (e.g. a period_return badge with n=periods on
     # a fresh price series). Mirrors the has_explicit gate on the pearson_r path below.
-    if (isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool)
-            and "source_dataset_id" not in stats):
-        matched = _find_matching_derived(bundle, int(claimed_n))
-        if matched is None:
+    if claimed_n is not None and "source_dataset_id" not in stats:
+        # A non-integer n cannot be a row count; reject it rather than truncating via
+        # int() (which would silently match a fabricated 3.9 to a 3-row dataset).
+        if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
+            findings.append(Finding(
+                "n-consistency", SEVERITY["n-consistency"],
+                f"stats.n={claimed_n!r} must be an integer row count (the joined dataset's "
+                "row count); a non-integer n cannot be lined up with any derived dataset.",
+                where,
+            ))
+        elif _find_matching_derived(bundle, claimed_n) is None:
             # Is there any derived dataset at all whose n differs? Then flag the gap.
             derived = _derived_datasets(bundle)
             counts = [_row_count(ds) for ds in derived]
-            if derived and int(claimed_n) not in [c for c in counts if c is not None]:
+            if derived and claimed_n not in [c for c in counts if c is not None]:
                 findings.append(Finding(
                     "n-consistency", SEVERITY["n-consistency"],
-                    f"stats.n={int(claimed_n)} matches no derived dataset's row count "
+                    f"stats.n={claimed_n} matches no derived dataset's row count "
                     f"(derived datasets have rows={counts}). Make stats.n equal the row "
                     f"count of the joined dataset the correlation was computed on.",
                     where,
@@ -650,11 +669,22 @@ def _verify_explicit(bundle, stats, claimed_r, claimed_n, where, findings):
         return
 
     # n-consistency against the actual recomputed pair count (when n is claimed).
-    if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
-        if int(claimed_n) != len(xs):
+    # A non-integer n is rejected up front (a fractional pair count is meaningless and
+    # int()-truncation would let e.g. 3.9 pass against 3 pairs) — mirrors the strict
+    # isinstance(int) guard on the concentration / period_return / categorical paths.
+    if claimed_n is not None:
+        if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
             findings.append(Finding(
                 "stat-linkage", SEVERITY["stat-linkage"],
-                f"stats.n={int(claimed_n)} does not equal the {len(xs)} numeric pairs "
+                f"stats.n={claimed_n!r} must be an integer (the recomputed numeric-pair "
+                f"count); got a non-integer. Set n to the {len(xs)} pairs in {src_id!r}.",
+                where,
+            ))
+            return
+        if claimed_n != len(xs):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.n={claimed_n} does not equal the {len(xs)} numeric pairs "
                 f"in {src_id!r} over columns {cols!r}. Set n to the recomputed pair count.",
                 where,
             ))
@@ -916,11 +946,23 @@ def _verify_model(bundle, stats, where, findings):
         return
 
     # n-consistency: the badge n must equal the recomputed clean row count.
-    if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
-        if int(claimed_n) != len(clean_rows):
+    # Reject a non-integer n outright (fractional row count is meaningless; int()
+    # truncation would mask a fabricated count) — mirrors the strict isinstance(int)
+    # guard the concentration / period_return / categorical paths already use.
+    if claimed_n is not None:
+        if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
             findings.append(Finding(
                 "stat-linkage", SEVERITY["stat-linkage"],
-                f"stats.model.n={int(claimed_n)} does not equal the {len(clean_rows)} "
+                f"stats.model.n={claimed_n!r} must be an integer (the recomputed clean "
+                f"row count); got a non-integer. Set n to the {len(clean_rows)} fully-"
+                f"numeric rows in {src_id!r}.",
+                where,
+            ))
+            return
+        if claimed_n != len(clean_rows):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.model.n={claimed_n} does not equal the {len(clean_rows)} "
                 f"fully-numeric rows in {src_id!r} over columns {needed!r}. Set n to the "
                 "recomputed row count.",
                 where,
@@ -1341,11 +1383,23 @@ def _verify_decomposition(bundle, stats, where, findings):
         ))
         return
 
-    if isinstance(claimed_n, (int, float)) and not isinstance(claimed_n, bool):
-        if int(claimed_n) != len(clean_rows):
+    # Reject a non-integer n outright (a fractional row count is meaningless and int()
+    # truncation would let a fabricated count slip past equality) — mirrors the strict
+    # isinstance(int) guard the concentration / period_return / categorical paths use.
+    if claimed_n is not None:
+        if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
             findings.append(Finding(
                 "stat-linkage", SEVERITY["stat-linkage"],
-                f"stats.decomposition.n={int(claimed_n)} does not equal the "
+                f"stats.decomposition.n={claimed_n!r} must be an integer (the recomputed "
+                f"clean row count); got a non-integer. Set n to the {len(clean_rows)} "
+                f"fully-numeric rows in {src_id!r}.",
+                where,
+            ))
+            return
+        if claimed_n != len(clean_rows):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.decomposition.n={claimed_n} does not equal the "
                 f"{len(clean_rows)} fully-numeric rows in {src_id!r} over columns {names!r}. "
                 "Set n to the recomputed row count.",
                 where,
@@ -2365,14 +2419,23 @@ def _check_row_provenance(bundle, findings):
         headers, cat_rows = cat
         # Index catalog rows by a hashable tuple of the join-key columns present in
         # both the catalog and the shipped columns, so we can find the counterpart row.
+        # The candidate keys cover every shipped catalog grain: the geo/panel keys
+        # (iso3/fips/m49/year) AND the fred_series time-series keys (series_id/date).
+        # Including series_id+date is what brings FRED catalog datasets — a whole
+        # shipped genre that legitimately has NO iso3/fips/year/m49 column — under the
+        # strict cell-for-cell check instead of letting them slip out the "unverifiable"
+        # warn escape hatch. The warn below now fires only for a catalog dataset that
+        # shares LITERALLY no alignable key with its CSV (a genuine can't-align case),
+        # not merely one outside the old geo-only key list.
         shipped_cols = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
-        key_cols = [h for h in ("iso3", "fips", "year", "m49") if h in headers and h in shipped_cols]
+        _KEY_CANDIDATES = ("iso3", "fips", "year", "m49", "series_id", "date")
+        key_cols = [h for h in _KEY_CANDIDATES if h in headers and h in shipped_cols]
         if not key_cols:
             findings.append(Finding(
                 "row-provenance-unverifiable", SEVERITY["row-provenance-unverifiable"],
-                f"dataset {ds_id!r} shares no join-key column (iso3/fips/year/m49) with "
-                f"its catalog CSV, so individual rows could not be aligned for a "
-                "provenance check.",
+                f"dataset {ds_id!r} shares no alignable key column "
+                f"(iso3/fips/year/m49/series_id/date) with its catalog CSV, so individual "
+                "rows could not be aligned for a provenance check.",
                 where,
             ))
             continue
