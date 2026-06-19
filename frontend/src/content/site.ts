@@ -195,7 +195,9 @@ export const site = {
     /** Heading on the attributed-forecasts block (the genre's signature). */
     forwardClaims: 'Forward claims',
     /** Disclaimer making clear these are attributed projections, not the site's own. */
-    forwardClaimsNote: 'Forward-looking claims, each attributed to a cited source — not predictions made by this publication.',
+    forwardClaimsNote: 'Forward-looking claims, each justified by either a cited external source or this story’s own sourced data — the predictions are attributed or data-grounded, never invented.',
+    /** Label prefixing a forward claim's own data-grounded basis (this story's datasets/visuals), as distinct from an external citation. */
+    groundedIn: 'Grounded in',
     whatToWatch: 'What to watch',
     /** Disclaimer beneath the watch-items list. */
     watchNote: 'Things to keep an eye on — descriptive markers, not predictions.',

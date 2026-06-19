@@ -38,6 +38,22 @@ export const IndustryForecasterStoryRenderer: React.FC<StoryRendererProps> = ({
   const datasetMap = Object.fromEntries(story.datasets.map(d => [d.id, d]));
   const visualMap = Object.fromEntries(story.visuals.map(v => [v.id, v]));
 
+  // Resolve a `grounds` id to a human-readable label: a dataset's
+  // name/label/publisher or a visual's title, falling back to the raw id when it
+  // doesn't resolve. Fully defensive — never throws on an unknown/odd id.
+  const groundsLabel = (id: string): string => {
+    const dataset = datasetMap[id] as
+      | { name?: string; label?: string; publisher?: string }
+      | undefined;
+    if (dataset) {
+      const fromDataset = dataset.name || dataset.label || dataset.publisher;
+      if (typeof fromDataset === 'string' && fromDataset.trim()) return fromDataset;
+    }
+    const visualTitle = visualMap[id]?.title;
+    if (typeof visualTitle === 'string' && visualTitle.trim()) return visualTitle;
+    return id;
+  };
+
   const {
     subject,
     coverage,
@@ -135,23 +151,36 @@ export const IndustryForecasterStoryRenderer: React.FC<StoryRendererProps> = ({
             {site.industryForecaster.forwardClaimsNote}
           </p>
           <ul className="space-y-4">
-            {forwardClaims.map((fc, i) => (
-              <li key={i} className="border-t border-accent/15 pt-4 first:border-t-0 first:pt-0">
-                <p className="font-serif text-sm leading-relaxed text-ink-light">{fc.claim}</p>
-                <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-                  {fc.basis && (
-                    <span className="rounded bg-accent/10 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-accent">
-                      {fc.basis}
-                    </span>
-                  )}
-                  {fc.source && (
-                    <span className="text-xs text-ink-muted">
-                      {site.provenance.source} · {fc.source}
-                    </span>
-                  )}
-                </div>
-              </li>
-            ))}
+            {forwardClaims.map((fc, i) => {
+              const hasSource = typeof fc.source === 'string' && fc.source.trim().length > 0;
+              const grounds = Array.isArray(fc.grounds)
+                ? fc.grounds.filter((g): g is string => typeof g === 'string' && g.trim().length > 0)
+                : [];
+              return (
+                <li key={i} className="border-t border-accent/15 pt-4 first:border-t-0 first:pt-0">
+                  <p className="font-serif text-sm leading-relaxed text-ink-light">{fc.claim}</p>
+                  <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+                    {fc.basis && (
+                      <span className="rounded bg-accent/10 px-2 py-0.5 text-[11px] font-medium uppercase tracking-wide text-accent">
+                        {fc.basis}
+                      </span>
+                    )}
+                    {hasSource ? (
+                      <span className="text-xs text-ink-muted">
+                        {site.provenance.source} · {fc.source}
+                      </span>
+                    ) : grounds.length > 0 ? (
+                      <span className="text-xs text-ink-muted">
+                        <span className="font-semibold uppercase tracking-wide text-ink-muted">
+                          {site.industryForecaster.groundedIn}
+                        </span>{' '}
+                        {grounds.map(groundsLabel).join(' · ')}
+                      </span>
+                    ) : null}
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         </section>
       )}

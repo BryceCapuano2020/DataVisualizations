@@ -340,9 +340,12 @@ export interface IndustryForecasterPayload {
   /**
    * Attributed forward-looking claims. Each is a projection sourced to a named
    * basis (analyst-projection | company-guidance | trend-extrapolation |
-   * primary-projection | survey) and a cited source — NOT the site's own forecast.
+   * primary-projection | survey). Each justifies itself by EITHER `source` (an
+   * external citation — an attributed projection, never the site's own) OR
+   * `grounds` (a non-empty list of ids resolving to this bundle's datasets/visuals
+   * — the agent's own data-grounded inference). At least one is present.
    */
-  forward_claims: Array<{ claim: string; basis: string; source: string }>;
+  forward_claims: Array<{ claim: string; basis: string; source?: string; grounds?: string[] }>;
   /** Ordered explainer sections; prose + structure here, charts by visual id. */
   sections: Array<{
     kind: string;
