@@ -87,6 +87,43 @@ def test_explicit_observed_persisted_and_ranked():
     assert hp["percentile_rank"] == pytest.approx(0.7, abs=1e-9)
 
 
+def test_fabricated_observed_fails_closed():
+    """AUDIT #3 regression: the gate must verify the badge's `observed` against the DATA itself,
+    not merely the rank of whatever `observed` the badge supplies. A badge whose `observed` is
+    overwritten to a value that is NOT in the shipped distribution (data is [1..5], latest 5.0) —
+    even when its rank field is left self-consistent with the fabricated value — must now produce
+    >=1 fatal finding, so prose can't state a fabricated 'today's reading'.
+
+    Before the fix, the gate passed `observed=claimed` into the recompute and only certified the
+    RANK of that claimed value, so observed=99.0 with a matching rank passed with ZERO findings."""
+    b = _builder_with_dataset(_move_rows())
+    b.add_historical_percentile("hp-ds", "move")  # honest: observed = latest = 5.0, rank 0.9
+    bundle = b.build()
+    assert _fatal(bundle) == [], "the honest historical_percentile bundle must certify clean"
+
+    hp = bundle["visuals"][0]["stats"]["historical_percentile"]
+    # Fabricate a 'today's reading' (99.0) absent from the column [1,2,3,4,5], with a rank kept
+    # self-consistent with the LIE (every value < 99 -> rank (5 + 0)/5 = 1.0) so ONLY the
+    # observed-vs-data check can catch it. The pre-fix gate ranked the claimed observed and passed.
+    hp["observed"] = 99.0
+    hp["percentile_rank"] = 1.0
+
+    fatals = _fatal(bundle)
+    assert len(fatals) >= 1, "a fabricated observed (absent from the data) must fail the gate"
+    assert any("observed" in f.message for f in fatals), (
+        "the failure must name the observed mismatch"
+    )
+
+
+def test_explicit_in_distribution_observed_still_passes():
+    """The fix must NOT break the designed explicit-observed feature: ranking a real historical
+    point that is not the latest row. observed=4.0 IS in [1..5], so it stays clean."""
+    b = _builder_with_dataset(_move_rows())
+    b.add_historical_percentile("hp-ds", "move", observed=4.0)  # 4.0 is a real column value
+    bundle = b.build()
+    assert _fatal(bundle) == [], "an explicit observed that is a real data point must certify clean"
+
+
 def test_missing_column_raises():
     b = _builder_with_dataset(_move_rows())
     with pytest.raises(ValueError):

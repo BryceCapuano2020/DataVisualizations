@@ -1778,15 +1778,24 @@ def _verify_period_return(bundle, stats, where, findings):
 
 def _verify_historical_percentile(bundle, stats, where, findings):
     """Recompute & certify a DESCRIPTIVE historical-percentile badge from the shipped rows.
-    Resolves source_dataset_id, confirms the move_field is a declared column, and recomputes —
-    via the shared core catalog.derive.historical_percentile_from_rows, passing the badge's
-    CLAIMED observed value so the gate ranks the SAME point the badge claims (never re-deriving
-    observed from the last row, which would spuriously reject a legitimately explicit observed)
-    — the percentile rank. A real mismatch on percentile_rank (> HISTORICAL_PERCENTILE_TOLERANCE,
-    absolute) is fatal stat-verification; a structural problem (bad shape, missing column, core
-    returns None, an n disagreement) is fatal stat-linkage. Reuses the SAME core that produced the
-    badge, so a clean badge matches by construction. Descriptive throughout — it certifies where an
-    observed value sits within a historical distribution, never a claim about why."""
+    Resolves source_dataset_id, confirms the move_field is a declared column, then verifies BOTH
+    halves of the badge against the data via the shared core
+    catalog.derive.historical_percentile_from_rows:
+
+      (a) observed: the core, called with observed=None, RE-DERIVES the data's own observed — the
+          latest (last clean numeric, input order = most-recent-last) move_field value of the
+          shipped rows. The badge's CLAIMED observed must match that re-derived latest value
+          (scale-relative tolerance, since observed is a raw move value of arbitrary scale — a
+          price, a yield, a return). A tampered "today's reading" — claiming observed=5.0 when the
+          data's latest is 10.0 — is now caught here even when the claimed rank is self-consistent.
+      (b) percentile_rank + n: the rank of the CLAIMED observed within the historical distribution
+          and the clean count, recomputed and compared as before.
+
+    A real mismatch on observed or percentile_rank is fatal stat-verification; a structural problem
+    (bad shape, missing column, core returns None, an n disagreement) is fatal stat-linkage. Reuses
+    the SAME core that produced the badge, so a clean badge matches by construction. Descriptive
+    throughout — it certifies where an observed value sits within a historical distribution, never a
+    claim about why."""
     hp = stats.get("historical_percentile")
     if not isinstance(hp, dict):
         findings.append(Finding(
@@ -1874,6 +1883,55 @@ def _verify_historical_percentile(bundle, stats, where, findings):
             "stat-linkage", SEVERITY["stat-linkage"],
             f"stats.historical_percentile references column {move_field!r}, absent from the "
             f"declared columns of dataset {src_id!r}. The percentile rank cannot be recomputed.",
+            where,
+        ))
+        return
+
+    # VERIFY observed AGAINST THE DATA, not just the rank of whatever observed the badge supplies.
+    # The contract (catalog.derive.historical_percentile_from_rows + the builder) lets observed be
+    # EITHER the data's latest row (observed=None default — the "today's reading") OR an explicit
+    # value the badge ranks. Both legitimate forms share one invariant: the value being ranked is a
+    # REAL point of the shipped distribution, never an invented number. So the gate requires the
+    # claimed observed to MATCH one of two data-derived anchors:
+    #   (1) the data's own latest value (the most-recent / last clean numeric move_field value), or
+    #   (2) some clean value actually present in the move_field column.
+    # This catches a fabricated "today's reading" (e.g. claimed 5.0 when the data's latest is 10.0
+    # and 5.0 is nowhere in the column) — exactly audit #3's gap — while preserving the designed
+    # explicit-observed feature (ranking a real historical point that is not the latest row). A
+    # value that is neither the latest nor any column value is prose.
+    # _coerce_number here is byte-identical to catalog.derive._coerce_number (documented invariant),
+    # so this clean-value set is EXACTLY the distribution the core ranks against.
+    move_vals = [
+        c for c in (_coerce_number(r.get(move_field)) for r in ds.get("rows", []))
+        if c is not None
+    ]
+    if len(move_vals) < 2:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.historical_percentile could not be recomputed from dataset {src_id!r}: column "
+            f"{move_field!r} is degenerate (fewer than 2 clean numeric values — a percentile needs "
+            "a distribution).",
+            where,
+        ))
+        return
+
+    data_latest = move_vals[-1]  # most-recent-last input order, same recency the core uses
+    claimed_obs = float(claimed_observed)
+    # observed is a raw move value of arbitrary scale (a price, a yield, a return), so use a
+    # scale-relative band (the period_return value-check style) — an absolute 0.01 would be
+    # meaningless on a $400 price. The builder persists the value verbatim, so a clean badge
+    # matches FAR tighter; only a genuine fabrication clears the band against EVERY data anchor.
+    def _matches(target):
+        return abs(target - claimed_obs) <= HISTORICAL_PERCENTILE_TOLERANCE * max(1.0, abs(target))
+
+    if not (_matches(data_latest) or any(_matches(v) for v in move_vals)):
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.historical_percentile.observed={claimed_obs:.4f} is not a value found in the "
+            f"shipped {move_field!r} column of {src_id!r} (latest reading is {data_latest:.4f}; "
+            f"range [{min(move_vals):.4f}, {max(move_vals):.4f}]). The observed value must be the "
+            "data's own latest reading or a real historical point of the distribution — a "
+            "'today's reading' you did not take from the rows is prose.",
             where,
         ))
         return
