@@ -9,14 +9,17 @@ upgrade what a CERTIFIED statistic licenses). Those two are universal; this laye
 journalist's editorial policy and so lives in its own module, keeping integrity.run_integrity_checks
 genre-neutral.
 
-This module owns three checks (extracted in place from integrity.py — finding codes, severities,
-message text, and triggering logic are PRESERVED byte-for-byte):
+This module owns four checks (checks 1-3 extracted in place from integrity.py — finding codes,
+severities, message text, and triggering logic are PRESERVED byte-for-byte):
 
   1. causation-language              (fatal)  — the broad "curiosity, not causation" prose ban,
                                                 scanned in dek / finding / visual captions.
   2. hypothesis-before-correlation   (warn)   — a shipped statistic with no stated prior is the
                                                 genre's main p-hacking risk.
   3. robustness-nudge                (warn)   — a claimed pearson_r with no robustness note.
+  4. source-claim-link               (warn)   — a certified stat attributed to a dataset other
+                                                than the one its own chart plots, or to a dataset
+                                                not shipped at all (ported from market-research).
 
 Delegation contract — this module does NOT import integrity.py (avoids a circular import and keeps
 the layer self-contained). Each check appends results via a `finding_factory(check, severity,
@@ -38,6 +41,7 @@ SEVERITY = {
     "causation-language": "fatal",
     "hypothesis-before-correlation": "warn",
     "robustness-nudge": "warn",
+    "source-claim-link": "warn",
 }
 
 
@@ -131,6 +135,52 @@ def check_robustness_nudge(bundle, findings, finding_factory, severity):
 
 
 # ===========================================================================
+# Check 4: source -> claim link. A certified badge is recomputed from
+# stats.source_dataset_id; if that id is unshipped, or differs from the visual's own
+# dataset_id, the number does not measure what the chart plots. WARN by default.
+# Ported from market-research (mr-source-claim-link); same severity, same triggers.
+# ===========================================================================
+
+def check_source_claim_link(bundle, findings, finding_factory, severity):
+    """WARN when a certified stat is attributed to a dataset other than the one its own chart
+    plots, or to a dataset not shipped at all.
+
+    The integrity gate recomputes each badge from stats.source_dataset_id, so if that id does not
+    resolve to a shipped dataset, or differs from the visual's own dataset_id, the certified number
+    does not measure what the chart presents. Absent source_dataset_id is left to the recompute gate
+    (and keeps prose-only fixtures clean)."""
+    datasets = bundle.get("datasets") if isinstance(bundle.get("datasets"), list) else []
+    dataset_ids = {ds.get("id") for ds in datasets if isinstance(ds, dict)}
+    visuals = bundle.get("visuals") if isinstance(bundle.get("visuals"), list) else []
+    for i, vis in enumerate(visuals):
+        if not isinstance(vis, dict):
+            continue
+        stats = vis.get("stats")
+        if not isinstance(stats, dict):
+            continue
+        sdid = stats.get("source_dataset_id")
+        if sdid is None:
+            continue  # recompute gate owns absence; nothing to link-check
+        where = f"visuals[{i}].stats.source_dataset_id"
+        if sdid not in dataset_ids:
+            findings.append(finding_factory(
+                "source-claim-link", severity,
+                f"visual {vis.get('id')!r} stats cite source_dataset_id {sdid!r}, which is not a "
+                "shipped dataset. The certified stat must derive from a dataset present in this "
+                "bundle.",
+                where))
+            continue
+        vis_dsid = vis.get("dataset_id")
+        if _nonempty_str(vis_dsid) and vis_dsid != sdid:
+            findings.append(finding_factory(
+                "source-claim-link", severity,
+                f"visual {vis.get('id')!r} plots dataset {vis_dsid!r} but its certified stat is "
+                f"computed from {sdid!r}. The badge and the chart must describe the same source — "
+                "a stat on a different series than the one shown reads as a proxy mismatch.",
+                where))
+
+
+# ===========================================================================
 # Entry point — the journalist composition calls this alongside integrity (now
 # genre-neutral) and critique so the UNION of findings is unchanged.
 # ===========================================================================
@@ -154,5 +204,6 @@ def run_editorial_checks(bundle, finding_factory, severity=None):
     check_hypothesis_before_correlation(
         bundle, findings, finding_factory, severity["hypothesis-before-correlation"])
     check_robustness_nudge(bundle, findings, finding_factory, severity["robustness-nudge"])
+    check_source_claim_link(bundle, findings, finding_factory, severity["source-claim-link"])
 
     return findings

@@ -186,5 +186,32 @@ class TestComposedGateUnchanged(unittest.TestCase):
                          msg=[repr(f) for f in findings])
 
 
+# ---------------------------------------------------------------------------
+# Check 4: source -> claim link (ported from market-research).
+# ---------------------------------------------------------------------------
+
+class TestSourceClaimLink(unittest.TestCase):
+    def test_clean_matching_source_passes(self):
+        # _clean_stats ships source_dataset_id == the visual's dataset_id ("joined").
+        self.assertNotIn("source-claim-link", _checks(_editorial(_base_bundle(_clean_stats()))))
+
+    def test_mismatched_source_flags(self):
+        s = _clean_stats()
+        s["source_dataset_id"] = "a"  # a shipped dataset, but NOT the one the chart plots
+        findings = _editorial(_base_bundle(s))
+        self.assertIn("source-claim-link", _checks(findings))
+        self.assertFalse(any(f.is_fatal() for f in findings if f.check == "source-claim-link"))
+
+    def test_unshipped_source_flags(self):
+        s = _clean_stats()
+        s["source_dataset_id"] = "ghost"  # resolves to nothing in the bundle
+        self.assertIn("source-claim-link", _checks(_editorial(_base_bundle(s))))
+
+    def test_absent_source_dataset_id_is_noop(self):
+        s = _clean_stats()
+        del s["source_dataset_id"]  # recompute gate owns absence
+        self.assertNotIn("source-claim-link", _checks(_editorial(_base_bundle(s))))
+
+
 if __name__ == "__main__":
     unittest.main()
