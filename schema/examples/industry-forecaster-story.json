@@ -634,9 +634,12 @@
         "source": "Aggregated sell-side consensus, retrieved 2026-06-18."
       },
       {
-        "claim": "Sector revenue growth is projected to remain concentrated in the largest constituents.",
+        "claim": "Revenue across the illustrative cohort is projected to stay concentrated in the largest constituents, extrapolating the certified concentration already in this piece.",
         "basis": "trend-extrapolation",
-        "source": "Extrapolation of the cohort's trailing revenue shares, as of 2026-06-18."
+        "grounds": [
+          "tech_cohort_revenue_illustrative",
+          "v3-tech_cohort_revenue_illustrative"
+        ]
       }
     ],
     "sections": [
@@ -670,7 +673,7 @@
       {
         "kind": "scenarios",
         "heading": "The forward read",
-        "prose": "Per the cited analyst consensus, the climb is expected to extend through 2027; an alternative cited extrapolation projects revenue growth to stay concentrated in the largest names."
+        "prose": "Per the cited analyst consensus, the climb is expected to extend through 2027; extrapolating the certified concentration in this piece, revenue is projected to stay concentrated in the largest names."
       },
       {
         "kind": "dissent",
@@ -687,6 +690,6 @@
       "Whether the latest daily change stays inside the window's observed range",
       "Whether the cited forward projections are revised at the next reading"
     ],
-    "limits": "Descriptive numbers plus an attributed forward read only. The figures summarize a short trailing window and one illustrative cohort; the forward statements are sourced attributions, not recomputed surfaces; nothing here is causal and nothing is advice."
+    "limits": "Descriptive numbers plus an attributed forward read only. The figures summarize a short trailing window and one illustrative cohort; the forward statements are justified attributions — one cited to an external projection, one extrapolated from the certified concentration in this piece — not themselves recomputed surfaces; nothing here is causal and nothing is advice."
   }
 }

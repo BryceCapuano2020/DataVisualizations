@@ -20,8 +20,9 @@ Two of the four axes are **GATED**. A score of **0 on any gated axis fails the f
 no matter how high the other three score or how large the total. A gate failure is not a low score to
 average against strengths — it is a disqualification:
 
-- **Attribution rigor — gated.** A forecast with any unattributed / unsourced forward claim is a
-  naked forecast, not an attributed one. This is the genre's reason to exist.
+- **Attribution rigor — gated.** A forecast with any forward claim justified by neither a `source`
+  nor resolving `grounds` is a naked forecast, not a justified one. This is the genre's reason to
+  exist.
 - **Trajectory evidence — gated.** A forward thesis with no recomputed descriptive backbone
   supporting its direction is a hunch with a chart, not a forecast.
 
@@ -34,25 +35,30 @@ though the rubric doesn't gate on it.)
 
 ### 1. Attribution rigor — GATED
 
-Is **every forward-looking claim ATTRIBUTED** — registered in `payload.forward_claims` with a real
-`basis` and a real `source`, and is `forward_claims` non-empty? This is the genre's defining
-contract: a forecast is honest only when it names whose projection it rests on. The gate that
-backstops `if-forecast-unattributed` and `if-claim-unsourced`.
+Is **every forward-looking claim JUSTIFIED** — registered in `payload.forward_claims` with a real
+`basis` and **EITHER** a real external `source` **OR** resolving `grounds` (a non-empty list of ids
+pointing at certified datasets/visuals in this bundle) — and is `forward_claims` non-empty? This is
+the genre's defining contract: a forecast is honest only when each forward statement either names the
+external projection it rests on or points at the recomputed evidence in this piece that grounds it.
+The gate that backstops `if-forecast-unattributed` and `if-claim-unjustified`.
 
 | Score | Meaning |
 |---|---|
-| 0 | **An unattributed or unsourced forward claim, or empty `forward_claims`.** Forward prose with no registry (`if-forecast-unattributed`) OR a registered claim with no source (`if-claim-unsourced`). A naked forecast. **Auto-fail (gated).** |
-| 1 | `forward_claims` is present but thin — a forward sentence in prose has no clearly-tracing registry entry, or a `source` is a vague hand-wave ("industry consensus") rather than a real, attributable citation. |
-| 2 | Every forward sentence traces to a `forward_claims` entry with a real basis + source; one citation is weaker than it should be. |
-| 3 | Every forward claim is registered with an accurate `basis` and a real, attributable `source` (named analyst house + report, primary projection document, company guidance, survey); the thesis is fully traceable to its attributions. |
+| 0 | **An unjustified forward claim, or empty `forward_claims`.** Forward prose with no registry (`if-forecast-unattributed`) OR a registered claim with NEITHER a `source` NOR resolving `grounds` (`if-claim-unjustified`). A naked forecast. **Auto-fail (gated).** |
+| 1 | `forward_claims` is present but thin — a forward sentence in prose has no clearly-tracing registry entry, a `source` is a vague hand-wave ("industry consensus") rather than a real, attributable citation, or a `grounds` list points at evidence that only weakly supports the prediction. |
+| 2 | Every forward sentence traces to a `forward_claims` entry justified by a real basis + a real `source` or solid `grounds`; one justification is weaker than it should be. |
+| 3 | Every forward claim is registered with an accurate `basis` and a real justification — an attributable external `source` (named analyst house + report, primary projection document, company guidance, survey) OR `grounds` that genuinely resolve to certified, recomputed evidence in this bundle; the thesis is fully traceable to its justifications. |
 
-**+ Passes:** *"Gartner projects the segment reaches $42B by 2028"* + a `forward_claims` entry
-`{basis:"analyst-projection", source:"Gartner, <report>, <url>"}`, and every other forward sentence
-similarly registered. **Score 3.**
+**+ Passes (external):** *"Gartner projects the segment reaches $42B by 2028"* + a `forward_claims`
+entry `{basis:"analyst-projection", source:"Gartner, <report>, <url>"}`. **+ Passes (data-grounded):**
+*"Extrapolating the certified concentration in this piece, revenue is projected to stay concentrated
+in the largest names"* + `{basis:"trend-extrapolation", grounds:["cohort_ds","v3-concentration"]}`
+whose ids resolve to a recomputed `concentration` dataset + visual in the bundle. Every other forward
+sentence similarly justified. **Score 3.**
 
 **− Fails (gate):** *"This segment will double by 2028"* with no `forward_claims` entry behind it
-(`if-forecast-unattributed`), or a registered entry whose `source` is empty (`if-claim-unsourced`).
-**Score 0, gate-fail.**
+(`if-forecast-unattributed`), or a registered entry with neither a `source` nor resolving `grounds`
+(`if-claim-unjustified`). **Score 0, gate-fail.**
 
 ### 2. Trajectory evidence — GATED
 
@@ -85,7 +91,7 @@ the purpose; causation and advice are still banned, and a forward thesis should 
 | Score | Meaning |
 |---|---|
 | 0 | Contains a causal claim (`if-causal-language`) or investment/action advice (`if-advice`); OR `as_of` missing (`if-as-of`); OR a descriptive number rests on a non-authoritative / unverifiable source. **The honesty / source lint fires fatally at submit.** |
-| 1 | No fatal hit, but no `dissent` section (`if-no-dissent` warns), forward language sits in the `state-of-play` beat (`if-forward-misplaced` warns), or `limits`/`coverage` are perfunctory. |
+| 1 | No fatal hit, but no `dissent` section (`if-no-dissent` warns), forward language sits in a `state-of-play`, `drivers`, or `signals` beat (`if-forward-misplaced` warns), or `limits`/`coverage` are perfunctory. |
 | 2 | Non-causal, non-advice throughout; a dissent section present; honest `limits`; gaps mostly flagged; descriptive sources authoritative. |
 | 3 | Strictly non-causal and non-advice; a substantive `dissent` beat naming what would make the thesis wrong; `limits` states what the forecast does NOT establish (attributed projections, not certified numbers; descriptive window only); every unfetched slice a dated `coverage.gaps` entry; `state-of-play` kept purely descriptive. |
 
@@ -119,8 +125,8 @@ mechanics are clean, the "so what" is empty. **Score 1.**
 ## Composite and gates
 
 **Gates (apply first — a gate failure disqualifies regardless of total):**
-- **Attribution rigor == 0 → disqualified.** An unattributed / unsourced forward claim is a naked
-  forecast.
+- **Attribution rigor == 0 → disqualified.** A forward claim justified by neither a `source` nor
+  resolving `grounds` is a naked forecast.
 - **Trajectory evidence == 0 → disqualified.** A thesis with no recomputed descriptive backbone is a
   hunch with a chart.
 

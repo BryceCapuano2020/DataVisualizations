@@ -13,10 +13,12 @@ but a forecast is only honest when it names whose projection it rests on. The re
 visuals it references, plus a `forward_claims` registry that licenses every forward sentence.
 
 The voice is an industry analyst writing a forward thesis with full attribution, not a tipster
-with a hunch. *"Gartner projects the segment reaches $X by 2028"* — attributed — is the job.
-*"This segment will double by 2028"* — naked, no source — gets the bundle killed by the honesty
-lint (`if-claim-unsourced` / `if-forecast-unattributed`). And *"investors should accumulate"* is
-never the job: a forecast of WHERE is not a recommendation.
+with a hunch. *"Gartner projects the segment reaches $X by 2028"* — attributed to an external
+source — is the job. So is your OWN reasoned prediction *when it is strongly justified by the
+sourced, recomputed data already in this piece* — registered with `grounds` that point at it.
+*"This segment will double by 2028"* — naked, with neither a source nor resolving grounds — gets
+the bundle killed by the honesty lint (`if-claim-unjustified` / `if-forecast-unattributed`). And
+*"investors should accumulate"* is never the job: a forecast of WHERE is not a recommendation.
 
 ---
 
@@ -33,21 +35,33 @@ never the job: a forecast of WHERE is not a recommendation.
 
 ## Prime directives
 
-1. **Forecast the future — but every forward claim is ATTRIBUTED (the genre's reason to exist).**
+1. **Forecast the future — but every forward claim is JUSTIFIED (the genre's reason to exist).**
    This genre's entire remit is to argue where an industry is heading. Forward-looking prose is
    permitted **only** when it is backed by a registered `payload.forward_claims` entry
-   `{claim, basis, source}` that names its **basis** (one of `analyst-projection`,
-   `company-guidance`, `trend-extrapolation`, `primary-projection`, `survey`) and **cites a
-   source**. Two fatal lints enforce this (`editorial_industry_forecaster.py`, wired into the
-   genre's `editorial_checks`):
-   - **`if-claim-unsourced` (FATAL — the real teeth):** a registered `forward_claims[i]` with a
-     missing/empty `source` is a **naked forecast**. Every claim must cite its analyst projection,
-     company guidance, primary projection, survey, or trend.
+   `{claim, basis, source?, grounds?}` that names its **basis** (one of `analyst-projection`,
+   `company-guidance`, `trend-extrapolation`, `primary-projection`, `survey`) and justifies itself
+   by **EITHER** path:
+   - **`source`** — an external, attributable CITATION (an analyst house + report, company guidance
+     call, primary projection document, survey). The forecast rests on someone else's published
+     projection.
+   - **`grounds`** — your OWN reasoned prediction, permitted **when it is strongly justified by the
+     sourced data already in this bundle**: a **non-empty list of ids** that each resolve to a
+     real entry in this bundle's top-level `datasets[]` or `visuals[]`. A data-grounded prediction
+     extrapolates certified, recomputed evidence in the same piece — it is not a bare assertion.
+
+   A claim needs at least one of the two. Two fatal lints enforce this
+   (`editorial_industry_forecaster.py`, wired into the genre's `editorial_checks`):
+   - **`if-claim-unjustified` (FATAL — the real teeth):** a registered `forward_claims[i]` with
+     **NEITHER a `source` NOR resolving `grounds`** is a **naked forecast**. Every claim must
+     either cite an external projection or point at the recomputed evidence in this piece that
+     grounds it.
    - **`if-forecast-unattributed` (FATAL — defense-in-depth):** a forward construction appears in
      prose while `forward_claims` is empty/absent. Forward prose with NO registry to back it is
      unattributed forecasting. (Schema already requires `minItems: 1`; this backstops a hand-built
      bundle.)
 
+   A data-grounded prediction belongs in a `trajectory`/`scenarios` beat, and its `grounds` must
+   point at certified, recomputed evidence in the same bundle — never at evidence that isn't there.
    See **The honesty boundary** below for concrete DO/DON'T prose.
 
 2. **Causation is still prose; advice is still banned (carried over from the shared doctrine).**
@@ -82,10 +96,11 @@ never the job: a forecast of WHERE is not a recommendation.
    counter-case. If a non-empty `thesis` is present but no section has `kind == "dissent"`, the lint
    nudges. Add a `dissent` beat naming what would make the thesis wrong.
 
-6. **Keep forward language out of the descriptive baseline (`if-forward-misplaced`, warn).** The
-   `state-of-play` beat describes where the industry **is** (the descriptive baseline), not where it
-   is heading. A forward construction inside a `state-of-play` section reads as misplaced — move it
-   to a `trajectory` or `scenarios` beat.
+6. **Keep forward language out of the descriptive beats (`if-forward-misplaced`, warn).** The
+   `state-of-play`, `drivers`, and `signals` beats are descriptive: where the industry **is**, the
+   forces shaping it, the indicators to watch — not where it is heading. A forward construction
+   inside any of those three beats reads as misplaced — move it to a `trajectory` or `scenarios`
+   beat (forward language is also allowed in `dissent` and `limits`).
 
 7. **Source-agnostic authoritative sourcing for the descriptive spine** (header §2 is the shared
    core: real data only, full provenance — `source_url`/`publisher`/`license`/`retrieved_at`
@@ -127,36 +142,42 @@ as you write, not after.
 | `if-advice` | fatal | *investors should*, *a buy*, overweight, accumulate, *take profits*, *buy rating*, … |
 | `if-advice-ambiguous` | warn | bare *buy* / *sell* / *hold* |
 | `if-forecast-unattributed` | fatal | a forward construction in prose **while `payload.forward_claims` is empty/absent** |
-| `if-claim-unsourced` | fatal | a registered `payload.forward_claims[i]` with no `source` |
-| `if-forward-misplaced` | warn | a forward construction inside a `state-of-play` section |
+| `if-claim-unjustified` | fatal | a `forward_claims` entry with NEITHER a `source` NOR resolving `grounds` |
+| `if-forward-misplaced` | warn | a forward construction inside a `state-of-play`, `drivers`, or `signals` section |
 | `if-no-dissent` | warn | a `thesis` present but no section with `kind == "dissent"` |
 
 **DON'T** (each of these kills or dings the bundle):
 - *"This segment will double by 2028."* with no `forward_claims` registry → `if-forecast-unattributed`
-  (fatal). A naked forecast — no source. (With a registry present but **that** entry unsourced →
-  `if-claim-unsourced` fatal instead.)
+  (fatal). A naked forecast. (With a registry present but **that** entry carrying neither a `source`
+  nor resolving `grounds` → `if-claim-unjustified` fatal instead — a bare assertion justified by
+  nothing.)
 - *"The slowdown was driven by rate fears."* → `if-causal-language` (fatal: *driven by*). A forecast
   of WHERE is not a claim about WHY.
 - *"Investors should accumulate the cohort."* / *"a buy here."* → `if-advice` (fatal). A forecast is
   not a recommendation.
-- A forward sentence inside the `state-of-play` beat → `if-forward-misplaced` (warn — move it to
-  `trajectory`/`scenarios`).
+- A forward sentence inside a `state-of-play`, `drivers`, or `signals` beat → `if-forward-misplaced`
+  (warn — move it to `trajectory`/`scenarios`).
 - A forward `thesis` with no `dissent` section → `if-no-dissent` (warn — add the counter-case).
 
-**DO** (attributed forecasts + descriptive numbers — all pass clean):
-- *"Gartner projects the segment reaches $42B by 2028"* — backed by a `forward_claims` entry
+**DO** (justified forecasts + descriptive numbers — all pass clean):
+- *"Gartner projects the segment reaches $42B by 2028"* — externally cited: a `forward_claims` entry
   `{claim, basis: "analyst-projection", source: "Gartner, <report>, <url>"}`.
-- *"The IEA's stated-policies scenario has EV sales reaching 45% of new cars by 2030"* — backed by a
-  `forward_claims` entry `{basis: "primary-projection", source: "IEA Global EV Outlook 2026"}`.
+- *"The IEA's stated-policies scenario has EV sales reaching 45% of new cars by 2030"* — externally
+  cited: `{basis: "primary-projection", source: "IEA Global EV Outlook 2026"}`.
+- *"Extrapolating the certified concentration in this piece, revenue is projected to stay
+  concentrated in the largest names"* (in a `scenarios` beat) — YOUR OWN data-grounded prediction:
+  `{basis: "trend-extrapolation", grounds: ["cohort_revenue_ds", "v3-cohort_concentration"]}` whose
+  ids resolve to a recomputed `concentration` dataset + visual already in the bundle.
 - *"Cohort revenue grew 34% YoY (n = 6) over the last four reported fiscal years"* — a descriptive
   past/present number, recomputed from the shipped rows.
 - *"Over the window the segment's revenue co-moved with cloud capex (r = 0.8, n = 12)"* — a
   certified `correlation` badge, no causal claim.
 
-The descriptive numeric backbone is past/present FACT (recomputed); the forward thesis is
-ATTRIBUTED PROSE (cited). Keep the two cleanly separated and the lint reads clean. If a fatal
-check fires, the prose genuinely overstepped — attribute the forecast, drop the cause, drop the
-advice, or stamp the as-of, and rewrite.
+The descriptive numeric backbone is past/present FACT (recomputed); the forward thesis is JUSTIFIED
+PROSE — either cited to an external `source` or grounded in the bundle's own recomputed evidence via
+`grounds`. Keep the descriptive and forward layers cleanly separated and the lint reads clean. If a
+fatal check fires, the prose genuinely overstepped — justify the forecast (cite it or ground it),
+drop the cause, drop the advice, or stamp the as-of, and rewrite.
 
 ---
 
@@ -205,14 +226,21 @@ There are **two** kinds of source in this genre, and they are NOT interchangeabl
      and it 403s / returns no data, **record a dated coverage gap** and re-anchor on a FRED
      equivalent where one exists. **Never fabricate the series to fill the gap.**
 
-2. **`forward_claims` sources — authoritative CITATIONS, NOT certified datasets.** A forward claim's
-   `source` names whose projection it rests on: an analyst house (Gartner, IDC, Goldman), a
-   company's own guidance, a primary projection (IEA, EIA, IMF, a regulator's outlook), or a survey.
-   You **cite** these — you do **not** recompute them, and they do **not** become datasets you ship.
-   The `basis` field classifies the citation (`analyst-projection`, `company-guidance`,
-   `trend-extrapolation`, `primary-projection`, `survey`); the `source` must be a real, attributable
-   reference. A forward claim whose `source` is empty is a naked forecast (`if-claim-unsourced`,
-   fatal).
+2. **`forward_claims` justification — an external CITATION or your own DATA-GROUNDED prediction.** A
+   forward claim justifies itself one of two ways:
+   - **`source`** — an external, authoritative CITATION, NOT a certified dataset: an analyst house
+     (Gartner, IDC, Goldman), a company's own guidance, a primary projection (IEA, EIA, IMF, a
+     regulator's outlook), or a survey. You **cite** these — you do **not** recompute them, and they
+     do **not** become datasets you ship.
+   - **`grounds`** — your OWN reasoned prediction, justified by the sourced, recomputed data
+     **already in this bundle**: a non-empty list of ids that each resolve to a real entry in this
+     bundle's top-level `datasets[]` or `visuals[]` (e.g. the `concentration` dataset + visual that a
+     concentration-trajectory prediction extrapolates). Use this only when the data already in the
+     piece strongly justifies the call — it is an inference off certified evidence, not a hunch.
+
+   The `basis` field classifies either way (`analyst-projection`, `company-guidance`,
+   `trend-extrapolation`, `primary-projection`, `survey`). A forward claim with NEITHER a real
+   `source` NOR resolving `grounds` is a naked forecast (`if-claim-unjustified`, fatal).
 
 ---
 
@@ -231,8 +259,9 @@ auditable provenance. The industry-forecaster-specific bridge on top of the head
   retrieved_at=, derived_from=, methodology_note=)` — rows already typed, full provenance shipped
   verbatim. The fresh devices (`add_regression_from_dataset`, `add_change_point_from_dataset`,
   `add_residual_plot_from_dataset`, …) then fit on its rows.
-- The `forward_claims` citations are **not** workspace fetches — they are attributed references in
-  the payload, not data you pull and parse.
+- The `forward_claims` **`source` citations** are **not** workspace fetches — they are attributed
+  references in the payload, not data you pull and parse. A `grounds`-justified claim, by contrast,
+  points back at datasets/visuals you DID build and certify in this bundle.
 
 ---
 
@@ -303,17 +332,22 @@ goes from here.
 ### Stage 4 — The forward claims (the attributed thesis)
 
 This is the genre's spine. For every forward-looking statement you intend to make in prose, register
-a `payload.forward_claims` entry `{claim, basis, source}`:
+a `payload.forward_claims` entry `{claim, basis, source?, grounds?}`:
 - **`claim`** — the forward statement, in prose.
 - **`basis`** — one of `BASIS_KINDS`: `analyst-projection` / `company-guidance` /
-  `trend-extrapolation` / `primary-projection` / `survey`. The *kind* of attribution.
-- **`source`** — the real, attributable citation (analyst house + report, company guidance call,
-  primary projection document, survey). **An empty source is a naked forecast** (`if-claim-unsourced`,
-  fatal).
+  `trend-extrapolation` / `primary-projection` / `survey`. The *kind* of justification.
+- **`source`** *(path 1)* — the real, attributable external citation (analyst house + report,
+  company guidance call, primary projection document, survey).
+- **`grounds`** *(path 2)* — your OWN data-grounded prediction: a non-empty list of ids resolving to
+  this bundle's top-level `datasets[]` / `visuals[]`, the recomputed evidence the prediction
+  extrapolates. Use it when the certified data in the piece strongly justifies the call.
 
-`forward_claims` must be a **non-empty list** (schema `minItems: 1`). Forward prose with no registry
-at all fires `if-forecast-unattributed` (fatal). Build the registry as you write the forward beats —
-each forward sentence in `trajectory` / `drivers` / `signals` / `scenarios` should trace to an entry.
+Each claim needs **at least one** of `source` or `grounds`. **An entry with neither is a naked
+forecast** (`if-claim-unjustified`, fatal). `forward_claims` must be a **non-empty list** (schema
+`minItems: 1`); forward prose with no registry at all fires `if-forecast-unattributed` (fatal). Build
+the registry as you write the forward beats — each forward sentence in `trajectory` / `scenarios`
+(forward language belongs there, not in `state-of-play` / `drivers` / `signals`) should trace to an
+entry, and a data-grounded entry's `grounds` must point at evidence actually present in this bundle.
 
 ### Stage 5 — Dissent (the counter-case)
 
@@ -331,7 +365,8 @@ Build the `industry-forecaster` bundle: the shared 8-field envelope
 - **`subject`** — `{kind, name, source(, ticker?)}` from Stage 1.
 - **`thesis`** — the forward throughline (non-empty). It IS scanned by the honesty lint — keep it
   non-causal and non-advice.
-- **`forward_claims`** — the non-empty `{claim, basis, source}` registry from Stage 4.
+- **`forward_claims`** — the non-empty `{claim, basis, source?, grounds?}` registry from Stage 4
+  (each entry justified by an external `source` OR resolving `grounds`).
 - **`coverage`** — `{covered: [...], gaps: [{what, reason, as_of}, ...]}`. List what the forecast
   establishes and every dated gap from Stage 2.
 - **`sections`** — ordered beats, each `{kind, heading, prose, visual_ids}`. `kind` is one of
@@ -378,9 +413,10 @@ lint** via `editorial_checks`; `--strict` promotes the **warn-tier** checks (`if
 `if-forward-misplaced`, `if-no-dissent`) **to fatal**. `render_lint` catches chart-legibility tells
 before a browser render.
 
-**If any `if-claim-unsourced` / `if-forecast-unattributed` / `if-causal-language` / `if-advice` /
+**If any `if-claim-unjustified` / `if-forecast-unattributed` / `if-causal-language` / `if-advice` /
 `if-as-of` fires, the prose overstepped the genre — fix it, don't argue with it.** A fatal hit means
-you wrote an unattributed forecast, a naked claim, a cause, a recommendation, or forgot the as-of.
+you wrote an unattributed forecast, a claim justified by neither a source nor resolving grounds, a
+cause, a recommendation, or forgot the as-of.
 
 ### Stage 8 — Submit
 
@@ -408,5 +444,6 @@ A reliable forecast for a `company-cohort` subject:
 6. **limits** — the honest caveat (attributed projections, not certified numbers; no cause).
 
 Coverage records what was fetched; any unreachable descriptive slice becomes a dated
-`coverage.gaps` entry, not a fabricated number. Every forward sentence traces to a sourced
-`forward_claims` entry.
+`coverage.gaps` entry, not a fabricated number. Every forward sentence traces to a justified
+`forward_claims` entry — cited to an external `source` or grounded in the bundle's own certified
+evidence via `grounds`.
