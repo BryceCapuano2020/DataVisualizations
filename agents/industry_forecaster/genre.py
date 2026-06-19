@@ -23,10 +23,13 @@ returns ALL of them.
 
 WHAT MAKES THIS GENRE DIFFERENT — unlike market-research (which BANS forward-looking
 prose), the industry-forecaster genre EXISTS to make forward-looking claims, but ONLY
-when each is ATTRIBUTED to a named basis + source. The structural rule here is that
-`forward_claims` must be a non-empty list of {claim, basis, source} triples; the
-honesty lint (editorial_industry_forecaster) then enforces that every forward
-construction in prose is backed by that registry and every registered claim is sourced.
+when each is JUSTIFIED by a named basis plus EITHER an external source OR grounds (ids
+of bundle datasets/visuals — the data-grounded path that lets the agent make its OWN
+prediction when the shipped data strongly justifies it). The structural rule here is
+that `forward_claims` must be a non-empty list of {claim, basis, (source|grounds)}
+entries with each grounds id resolving to a top-level dataset/visual; the honesty lint
+(editorial_industry_forecaster) then enforces that every forward construction in prose
+is backed by that registry and every registered claim carries a source or grounds.
 
 Stdlib only (runs in the scheduled-agent env, no pip).
 """
@@ -114,9 +117,26 @@ def validate_industry_forecaster_payload(bundle) -> list[str]:
                 f"payload.subject.kind {kind!r} is not one of {sorted(SUBJECT_KINDS)}"
             )
 
-    # forward_claims — required non-empty list of well-formed {claim, basis, source} dicts.
-    # This is the genre's reason to exist: every forward-looking statement is a registered,
-    # attributed, sourced claim. Collect ALL errors (per index), mirroring the gaps[] style.
+    # known_ids — every top-level dataset id ∪ visual id. The data-grounded justification
+    # path (forward_claims[i].grounds) must resolve into this set; we build it once here and
+    # also reuse the visual half for the sections[].visual_ids check below.
+    known_dataset_ids = {
+        d.get("id")
+        for d in (bundle.get("datasets") or [])
+        if isinstance(d, dict)
+    }
+    known_visual_ids = {
+        v.get("id")
+        for v in (bundle.get("visuals") or [])
+        if isinstance(v, dict)
+    }
+    known_ids = known_dataset_ids | known_visual_ids
+
+    # forward_claims — required non-empty list of well-formed {claim, basis, ...} dicts.
+    # This is the genre's reason to exist: every forward-looking statement is registered and
+    # justified by EITHER an external source OR grounds (ids resolving to bundle datasets/
+    # visuals — the data-grounded path for the agent's own prediction). At least one is
+    # required. Collect ALL errors (per index), mirroring the gaps[] style.
     forward_claims = payload.get("forward_claims")
     if not isinstance(forward_claims, list) or not forward_claims:
         errors.append("payload.forward_claims is required and must be a non-empty list")
@@ -134,9 +154,47 @@ def validate_industry_forecaster_payload(bundle) -> list[str]:
                 errors.append(
                     f"payload.forward_claims[{i}].basis {basis!r} is not one of {sorted(BASIS_KINDS)}"
                 )
-            if not _is_nonempty_str(fc.get("source")):
+
+            # source — optional, but if present must be a non-empty string.
+            has_source = False
+            if "source" in fc:
+                if _is_nonempty_str(fc.get("source")):
+                    has_source = True
+                else:
+                    errors.append(
+                        f"payload.forward_claims[{i}].source, when present, must be a non-empty string"
+                    )
+
+            # grounds — optional, but if present must be a non-empty list of strings, each of
+            # which resolves to a top-level dataset id or visual id.
+            has_grounds = False
+            if "grounds" in fc:
+                grounds = fc.get("grounds")
+                if not isinstance(grounds, list) or not grounds:
+                    errors.append(
+                        f"payload.forward_claims[{i}].grounds, when present, must be a non-empty list of ids"
+                    )
+                else:
+                    resolved = 0
+                    for g in grounds:
+                        if not _is_nonempty_str(g):
+                            errors.append(
+                                f"payload.forward_claims[{i}].grounds entries must be non-empty strings"
+                            )
+                        elif g not in known_ids:
+                            errors.append(
+                                f"payload.forward_claims[{i}].grounds references unknown id {g!r} "
+                                "(not a top-level dataset or visual)"
+                            )
+                        else:
+                            resolved += 1
+                    if resolved > 0:
+                        has_grounds = True
+
+            # At least one justification path must be satisfied.
+            if not has_source and not has_grounds:
                 errors.append(
-                    f"payload.forward_claims[{i}].source is required and must be a non-empty string"
+                    f"payload.forward_claims[{i}] must carry either a source or resolving grounds"
                 )
 
     # coverage — dict with covered (list) + gaps (list of well-formed gap dicts).
@@ -170,12 +228,8 @@ def validate_industry_forecaster_payload(bundle) -> list[str]:
                         f"payload.coverage.gaps[{i}].as_of is not a valid RFC3339 datetime: {gap_as_of!r}"
                     )
 
-    # sections — non-empty list of well-formed section dicts; visual_ids must resolve.
-    known_visual_ids = {
-        v.get("id")
-        for v in (bundle.get("visuals") or [])
-        if isinstance(v, dict)
-    }
+    # sections — non-empty list of well-formed section dicts; visual_ids must resolve
+    # (known_visual_ids was built once above, alongside the grounds-resolution set).
     sections = payload.get("sections")
     if not isinstance(sections, list) or not sections:
         errors.append("payload.sections is required and must be a non-empty list")
@@ -222,7 +276,7 @@ def industry_forecaster_editorial_checks(bundle, finding_factory):
     drives: given the bundle and the SAME finding_factory submit uses for the numeric
     layer, return the industry-forecaster honesty-lint Finding list (if-as-of,
     if-causal-language, if-advice[-ambiguous], if-forecast-unattributed,
-    if-claim-unsourced, if-forward-misplaced, if-no-dissent). Severities come from
+    if-claim-unjustified, if-forward-misplaced, if-no-dissent). Severities come from
     editorial_industry_forecaster's own IF_SEVERITY table (the policy owner).
     """
     return editorial_industry_forecaster.run_editorial_checks(bundle, finding_factory)

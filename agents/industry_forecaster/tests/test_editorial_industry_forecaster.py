@@ -2,11 +2,12 @@
 """Tests for agents/industry_forecaster/editorial_industry_forecaster.py — the genre's honesty lint.
 
 The industry-forecaster genre EXISTS to make forward-looking claims, so the central guarantee is the
-INVERSE of market-research: ATTRIBUTED forward prose (forward language + a non-empty sourced
-forward_claims registry + a dissent section) must produce NO fatal findings. FATAL on: a registered
-forward claim with no source (if-claim-unsourced — the teeth); forward prose with no forward_claims at
-all (if-forecast-unattributed); causal prose; explicit action advice; missing as_of. WARN on: a forward
-construction inside the descriptive state-of-play beat (if-forward-misplaced) and a thesis with no
+INVERSE of market-research: JUSTIFIED forward prose (forward language + a non-empty forward_claims
+registry where each claim carries a source OR grounds + a dissent section) must produce NO fatal
+findings. FATAL on: a registered forward claim with neither source nor grounds (if-claim-unjustified —
+the teeth); forward prose with no forward_claims at all (if-forecast-unattributed); causal prose;
+explicit action advice; missing as_of. WARN on: a forward construction inside a descriptive/externally-
+attributed beat — state-of-play, drivers, or signals (if-forward-misplaced) — and a thesis with no
 dissent section (if-no-dissent). Purely descriptive past-tense prose passes clean.
 
 Stdlib only (mirrors the scheduled-agent env — no pip).
@@ -85,6 +86,21 @@ class TestAttributedForwardPassesClean(unittest.TestCase):
         findings = _run(bundle)
         self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in _fatals(findings)])
 
+    def test_grounds_justified_forward_clean(self):
+        # A claim with NO source but a non-empty grounds list (the data-grounded path) must NOT
+        # fire if-claim-unjustified. (The lint checks presence; grounds-id resolution is the
+        # validator's job.)
+        fc = {"claim": "Capacity reaches 3 TWh by 2027.", "basis": "trend-extrapolation",
+              "grounds": ["d1"]}
+        bundle = _base_bundle(
+            [_section("Capacity is projected to climb through 2027.", kind="trajectory"),
+             _section("Many announced builds slip a year.", kind="dissent")],
+            forward_claims=[fc],
+        )
+        findings = _run(bundle)
+        self.assertNotIn("if-claim-unjustified", _checks(findings))
+        self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in _fatals(findings)])
+
     def test_descriptive_past_tense_clean(self):
         # Purely descriptive past-tense prose, with a dissent section so no-dissent does not warn.
         bundle = _base_bundle(
@@ -99,22 +115,22 @@ class TestAttributedForwardPassesClean(unittest.TestCase):
 # FATAL — each clear ban fires the specific fatal check.
 # ---------------------------------------------------------------------------
 class TestFatalChecks(unittest.TestCase):
-    def test_claim_unsourced_empty_source(self):
+    def test_claim_unjustified_empty_source(self):
         bundle = _base_bundle(
             [_section("Capacity is projected to climb.", kind="trajectory"),
              _section("Builds slip.", kind="dissent")],
             forward_claims=[_claim(source="   ")],
         )
-        self.assertIn("if-claim-unsourced", [f.check for f in _fatals(_run(bundle))])
+        self.assertIn("if-claim-unjustified", [f.check for f in _fatals(_run(bundle))])
 
-    def test_claim_unsourced_missing_source(self):
-        fc = {"claim": "Capacity reaches 3 TWh.", "basis": "survey"}  # no source key
+    def test_claim_unjustified_no_source_no_grounds(self):
+        fc = {"claim": "Capacity reaches 3 TWh.", "basis": "survey"}  # no source, no grounds
         bundle = _base_bundle(
             [_section("Capacity is projected to climb.", kind="trajectory"),
              _section("Builds slip.", kind="dissent")],
             forward_claims=[fc],
         )
-        self.assertIn("if-claim-unsourced", [f.check for f in _fatals(_run(bundle))])
+        self.assertIn("if-claim-unjustified", [f.check for f in _fatals(_run(bundle))])
 
     def test_forecast_unattributed_when_no_forward_claims(self):
         # Forward prose but the registry is empty — the defining backstop fires fatal.
@@ -161,7 +177,7 @@ class TestWarnChecks(unittest.TestCase):
         self.assertIn("if-no-dissent", _checks(findings))
         self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in _fatals(findings)])
 
-    def test_forward_misplaced_warn(self):
+    def test_forward_misplaced_warn_state_of_play(self):
         # Forward language inside a state-of-play section -> warn (not fatal).
         bundle = _base_bundle(
             [_section("Capacity is projected to climb.", kind="state-of-play", heading="Today"),
@@ -170,6 +186,39 @@ class TestWarnChecks(unittest.TestCase):
         findings = _run(bundle)
         self.assertIn("if-forward-misplaced", _checks(findings))
         self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in _fatals(findings)])
+
+    def test_forward_misplaced_warn_drivers(self):
+        # NEW: forward language in a drivers section now warns too.
+        bundle = _base_bundle(
+            [_section("Subsidy support is expected to extend through 2027.", kind="drivers",
+                      heading="What is acting on the industry"),
+             _section("Builds slip.", kind="dissent")],
+        )
+        findings = _run(bundle)
+        self.assertIn("if-forward-misplaced", _checks(findings))
+        self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in _fatals(findings)])
+
+    def test_forward_misplaced_warn_signals(self):
+        # NEW: forward language in a signals section now warns too.
+        bundle = _base_bundle(
+            [_section("Orders are projected to keep rising.", kind="signals",
+                      heading="What the indicators say"),
+             _section("Builds slip.", kind="dissent")],
+        )
+        findings = _run(bundle)
+        self.assertIn("if-forward-misplaced", _checks(findings))
+        self.assertEqual(_fatals(findings), [], msg=[repr(f) for f in _fatals(findings)])
+
+    def test_forward_not_misplaced_in_trajectory_or_scenarios(self):
+        # Forward language in trajectory / scenarios is the AGENT'S forward beat — NO warn.
+        bundle = _base_bundle(
+            [_section("Capacity is projected to climb through 2027.", kind="trajectory"),
+             _section("In the bull case, capacity is expected to reach 4 TWh.", kind="scenarios",
+                      heading="Scenarios"),
+             _section("Builds slip.", kind="dissent")],
+        )
+        findings = _run(bundle)
+        self.assertNotIn("if-forward-misplaced", _checks(findings))
 
 
 # ---------------------------------------------------------------------------

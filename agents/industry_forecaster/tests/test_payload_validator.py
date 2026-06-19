@@ -35,6 +35,7 @@ def _valid_bundle():
         "status": "published",
         "published_at": _VALID_AS_OF,
         "visuals": [{"id": "v1", "caption": "Announced capacity."}],
+        "datasets": [{"id": "d1"}],
         "agent_type": "industry-forecaster",
         "payload": {
             "as_of": _VALID_AS_OF,
@@ -115,13 +116,49 @@ class PayloadValidatorNegativeTest(unittest.TestCase):
         self.bundle["payload"]["forward_claims"] = []
         self._assert_any("payload.forward_claims is required and must be a non-empty list")
 
-    def test_forward_claim_missing_source(self):
+    def test_forward_claim_no_source_no_grounds(self):
+        # Source removed and no grounds present → must carry one justification path.
         del self.bundle["payload"]["forward_claims"][0]["source"]
-        self._assert_any("payload.forward_claims[0].source is required")
+        self._assert_any("payload.forward_claims[0] must carry either a source or resolving grounds")
 
-    def test_forward_claim_empty_source(self):
+    def test_forward_claim_empty_source_no_grounds(self):
+        # A present-but-empty source is an error, AND (no grounds) the must-justify error fires.
         self.bundle["payload"]["forward_claims"][0]["source"] = "  "
-        self._assert_any("payload.forward_claims[0].source is required")
+        self._assert_any("payload.forward_claims[0].source, when present, must be a non-empty string")
+        self._assert_any("payload.forward_claims[0] must carry either a source or resolving grounds")
+
+    def test_forward_claim_grounds_only_resolves_clean(self):
+        # No source, but grounds resolving to a real dataset id → clean (the data-grounded path).
+        fc = self.bundle["payload"]["forward_claims"][0]
+        del fc["source"]
+        fc["grounds"] = ["d1"]
+        self.assertEqual(self._errs(), [], f"expected clean, got: {self._errs()}")
+
+    def test_forward_claim_grounds_resolves_to_visual(self):
+        # grounds may resolve to a visual id as well as a dataset id.
+        fc = self.bundle["payload"]["forward_claims"][0]
+        del fc["source"]
+        fc["grounds"] = ["v1"]
+        self.assertEqual(self._errs(), [], f"expected clean, got: {self._errs()}")
+
+    def test_forward_claim_grounds_unresolved(self):
+        # A grounds id that does not resolve → error naming the bad id; and (no valid source/grounds)
+        # the must-justify error also fires.
+        fc = self.bundle["payload"]["forward_claims"][0]
+        del fc["source"]
+        fc["grounds"] = ["nope-not-real"]
+        self._assert_any("grounds references unknown id 'nope-not-real'")
+        self._assert_any("payload.forward_claims[0] must carry either a source or resolving grounds")
+
+    def test_forward_claim_grounds_empty_list(self):
+        fc = self.bundle["payload"]["forward_claims"][0]
+        del fc["source"]
+        fc["grounds"] = []
+        self._assert_any("payload.forward_claims[0].grounds, when present, must be a non-empty list")
+
+    def test_forward_claim_source_keeps_working(self):
+        # Source-only (no grounds) is still the existing, valid path.
+        self.assertEqual(self._errs(), [], f"expected clean, got: {self._errs()}")
 
     def test_forward_claim_bad_basis(self):
         self.bundle["payload"]["forward_claims"][0]["basis"] = "gut-feel"

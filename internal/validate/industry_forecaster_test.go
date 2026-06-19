@@ -101,6 +101,50 @@ func TestIndustryForecasterBundleValidates(t *testing.T) {
 	}
 }
 
+// TestIndustryForecasterGroundsOnlyClaimValidates: a forward_claims entry with NO
+// source but a grounds list referencing a real top-level visual id satisfies the
+// schema anyOf (source OR grounds) — the data-grounded path for the agent's own
+// (unsourced) forecast. The reused envelope ships visual id "v1-sp500_daily_close".
+func TestIndustryForecasterGroundsOnlyClaimValidates(t *testing.T) {
+	m := industryForecasterEnvelope(t)
+	payload := m["payload"].(map[string]any)
+	payload["forward_claims"] = []any{
+		map[string]any{
+			"claim":   "The trailing climb is projected to extend into the next quarter.",
+			"basis":   "trend-extrapolation",
+			"grounds": []any{"v1-sp500_daily_close"},
+		},
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("marshal bundle: %v", err)
+	}
+	if _, err := Bundle(raw); err != nil {
+		t.Fatalf("expected a grounds-justified (no source) forward claim to validate, got: %v", err)
+	}
+}
+
+// TestIndustryForecasterUnjustifiedClaimRejected: a forward_claims entry with NEITHER
+// a source NOR grounds violates the schema anyOf and is rejected — the schema itself
+// enforces "at least one justification path".
+func TestIndustryForecasterUnjustifiedClaimRejected(t *testing.T) {
+	m := industryForecasterEnvelope(t)
+	payload := m["payload"].(map[string]any)
+	payload["forward_claims"] = []any{
+		map[string]any{
+			"claim": "The trailing climb is projected to extend into the next quarter.",
+			"basis": "trend-extrapolation",
+		},
+	}
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatalf("marshal bundle: %v", err)
+	}
+	if _, err := Bundle(raw); err == nil {
+		t.Fatal("expected a forward claim with neither source nor grounds to be rejected, got nil")
+	}
+}
+
 // TestIndustryForecasterMissingPayloadFails: agent_type:"industry-forecaster" with
 // NO payload is rejected — the JSON Schema's allOf then-branch (and the genre
 // table's payloadRequired mirror) require a payload for this genre.

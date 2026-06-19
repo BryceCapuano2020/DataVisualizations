@@ -289,7 +289,11 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["claim", "basis", "source"],
+            "required": ["claim", "basis"],
+            "anyOf": [
+              { "required": ["source"] },
+              { "required": ["grounds"] }
+            ],
             "properties": {
               "claim": { "type": "string", "minLength": 1, "description": "The forward-looking statement." },
               "basis": {
@@ -297,10 +301,16 @@
                 "enum": ["analyst-projection", "company-guidance", "trend-extrapolation", "primary-projection", "survey"],
                 "description": "The kind of basis backing this forward claim."
               },
-              "source": { "type": "string", "minLength": 1, "description": "The authoritative citation backing the claim." }
+              "source": { "type": "string", "minLength": 1, "description": "The authoritative citation backing the claim (the externally-attributed justification path)." },
+              "grounds": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 1 },
+                "minItems": 1,
+                "description": "Ids of bundle datasets/visuals that justify this prediction — the data-grounded path for an agent's own (unsourced) forecast. Each id must resolve to a top-level dataset or visual."
+              }
             }
           },
-          "description": "Forward-looking claims, each attributed to a cited source. A forward statement in prose without a backing entry here is a fatal honesty-lint error."
+          "description": "Forward-looking claims. Each must justify itself by EITHER an external source (a cited citation) OR grounds (a non-empty list of ids resolving to bundle datasets/visuals — the data-grounded path for the agent's own prediction). A forward statement in prose without a backing entry here, or an entry with neither source nor resolving grounds, is a fatal honesty-lint error."
         },
         "sections": {
           "type": "array",

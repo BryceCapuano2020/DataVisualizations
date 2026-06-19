@@ -4,18 +4,22 @@
 The industry-forecaster genre's job is the INVERSE of the market-research genre's. Market-research
 DESCRIBES past moves and BANS all forward-looking prose. The industry-forecaster genre EXISTS to make
 forward-looking claims about where an industry, sector, technology, or market segment is heading — but
-ONLY when every such claim is ATTRIBUTED: backed by a registered `forward_claims` entry that names its
+ONLY when every such claim is JUSTIFIED: backed by a registered `forward_claims` entry that names its
 basis (analyst projection / company guidance / trend extrapolation / primary projection / survey) and
-cites a source. A naked forecast — a prediction with no named source — is exactly what this lint exists
-to catch. This module is GENRE-SPECIFIC (wired into the industry-forecaster Genre's editorial_checks
-hook), distinct from the universal numeric-integrity and claim-integrity layers.
+EITHER cites an external source OR lists grounds (ids of bundle datasets/visuals) — the data-grounded
+path that lets the agent make its OWN prediction when the shipped data strongly justifies it. A naked
+forecast — a prediction with no source AND no grounds — is exactly what this lint exists to catch. This
+module is GENRE-SPECIFIC (wired into the industry-forecaster Genre's editorial_checks hook), distinct
+from the universal numeric-integrity and claim-integrity layers.
 
 SEVERITY POLICY (owner-decided):
   - FATAL on: missing/invalid as_of; CLEAR causal language; CLEAR investment/action advice; a
     forward construction in prose with NO forward_claims registry to back it (if-forecast-unattributed);
-    and a registered forward claim carrying no source (if-claim-unsourced — the real teeth).
-  - WARN on: ambiguous advice wording; a forward construction inside the descriptive state-of-play
-    beat (if-forward-misplaced); a forward thesis with no dissent section (if-no-dissent).
+    and a registered forward claim carrying neither a source nor grounds (if-claim-unjustified — the
+    real teeth).
+  - WARN on: ambiguous advice wording; a forward construction inside a descriptive/externally-
+    attributed beat — state-of-play, drivers, or signals (if-forward-misplaced); a forward thesis
+    with no dissent section (if-no-dissent).
 
 Note on advice/causal: forward-looking PREDICTION is the genre's PURPOSE, so it is NOT banned outright
 (it is gated to attribution instead). But ACTION advice ("investors should buy") and CAUSAL claims
@@ -29,8 +33,9 @@ Checks (each a function appending via finding_factory):
      if-advice-ambiguous       (warn)  — bare imperative-ish verbs that COULD be advice.
   4. if-forecast-unattributed  (fatal) — a forward construction appears in prose while forward_claims
                                          is empty/absent (the genre's defense-in-depth backstop).
-  5. if-claim-unsourced        (fatal) — a registered forward_claims[i] has no source.
-  6. if-forward-misplaced      (warn)  — a forward construction inside a state-of-play section.
+  5. if-claim-unjustified      (fatal) — a registered forward_claims[i] has neither a source nor grounds.
+  6. if-forward-misplaced      (warn)  — a forward construction inside a descriptive/externally-attributed
+                                         beat (state-of-play, drivers, or signals).
   7. if-no-dissent             (warn)  — a thesis present but no dissent section.
 
 Delegation contract — each check appends results via a `finding_factory(check, severity, message,
@@ -64,7 +69,7 @@ IF_SEVERITY = {
     "if-advice": "fatal",
     "if-advice-ambiguous": "warn",
     "if-forecast-unattributed": "fatal",
-    "if-claim-unsourced": "fatal",
+    "if-claim-unjustified": "fatal",
     "if-forward-misplaced": "warn",
     "if-no-dissent": "warn",
 }
@@ -225,11 +230,15 @@ def check_forecast_attributed(bundle, findings, finding_factory, severity):
 
 
 # ===========================================================================
-# Check 5: claim-unsourced (FATAL — the real teeth). For each forward_claims[i],
-# if its source is missing/empty/whitespace, fire a fatal naming the index + claim.
-# A registered forecast with no citation is a naked forecast.
+# Check 5: claim-unjustified (FATAL — the real teeth). For each forward_claims[i],
+# if it carries NEITHER a non-empty source NOR a non-empty grounds list, fire a
+# fatal naming the index + claim. A registered forecast may justify itself by an
+# external source OR by grounds (ids of bundle datasets/visuals — the data-grounded
+# path for the agent's own prediction); with neither it is a naked forecast. This
+# lint only checks justification PRESENCE — the validator owns grounds-id resolution
+# (belt-and-suspenders, mirroring how the source-presence check worked before).
 # ===========================================================================
-def check_claims_sourced(bundle, findings, finding_factory, severity):
+def check_claims_justified(bundle, findings, finding_factory, severity):
     payload = bundle.get("payload") if isinstance(bundle, dict) else None
     if not isinstance(payload, dict):
         return
@@ -240,23 +249,35 @@ def check_claims_sourced(bundle, findings, finding_factory, severity):
         if not isinstance(fc, dict):
             continue
         source = fc.get("source")
-        if not (isinstance(source, str) and source.strip()):
+        has_source = isinstance(source, str) and source.strip() != ""
+        grounds = fc.get("grounds")
+        has_grounds = (
+            isinstance(grounds, list)
+            and any(isinstance(g, str) and g.strip() != "" for g in grounds)
+        )
+        if not has_source and not has_grounds:
             claim_txt = fc.get("claim") if isinstance(fc.get("claim"), str) else ""
             findings.append(finding_factory(
-                "if-claim-unsourced", severity,
-                f"forward_claims[{i}] (claim {claim_txt!r}) carries no source. A forecast with no "
-                "citation is a naked forecast — name the analyst projection, company guidance, "
-                "primary projection, survey, or trend it rests on.",
-                f"payload.forward_claims[{i}].source",
+                "if-claim-unjustified", severity,
+                f"forward_claims[{i}] (claim {claim_txt!r}) carries no source AND no grounds. A "
+                "forward claim with no source AND no grounds is a naked forecast — cite an external "
+                "source OR list the bundle datasets/visuals that justify it.",
+                f"payload.forward_claims[{i}]",
             ))
 
 
 # ===========================================================================
-# Check 6: forward-misplaced (warn). The state-of-play beat is the descriptive
-# baseline — it should describe where the industry IS, not where it is heading.
-# Forward language belonging in trajectory/scenarios reads as misplaced here.
+# Check 6: forward-misplaced (warn). The state-of-play, drivers, and signals beats
+# are the descriptive / externally-attributed baseline — they describe where the
+# industry IS and what is acting on it, not where it is heading. The agent's own
+# forward prediction belongs in the FORWARD beats; forward language in these three
+# descriptive beats reads as misplaced. Forward language stays allowed (no warn) in
+# trajectory / scenarios / dissent / limits.
 # ===========================================================================
-def check_forward_not_in_state_of_play(bundle, findings, finding_factory, severity):
+_DESCRIPTIVE_BEATS = ("state-of-play", "drivers", "signals")
+
+
+def check_forward_in_descriptive_beats(bundle, findings, finding_factory, severity):
     payload = bundle.get("payload") if isinstance(bundle, dict) else None
     if not isinstance(payload, dict):
         return
@@ -264,8 +285,9 @@ def check_forward_not_in_state_of_play(bundle, findings, finding_factory, severi
     if not isinstance(sections, list):
         return
     for i, section in enumerate(sections):
-        if not isinstance(section, dict) or section.get("kind") != "state-of-play":
+        if not isinstance(section, dict) or section.get("kind") not in _DESCRIPTIVE_BEATS:
             continue
+        kind = section.get("kind")
         for field in ("heading", "prose"):
             text = section.get(field)
             if not (isinstance(text, str) and text):
@@ -274,9 +296,10 @@ def check_forward_not_in_state_of_play(bundle, findings, finding_factory, severi
                 for m in pat.finditer(text):
                     findings.append(finding_factory(
                         "if-forward-misplaced", severity,
-                        f"forward-looking construction {m.group(0)!r} appears in a state-of-play "
-                        "section. The state-of-play beat is the descriptive baseline (where the "
-                        "industry IS) — move forward language to a trajectory/scenarios section.",
+                        f"forward-looking construction {m.group(0)!r} appears in a {kind!r} "
+                        "section. state-of-play, drivers, and signals are the descriptive / "
+                        "externally-attributed beats (where the industry IS and what acts on it) — "
+                        "move forward language to a trajectory/scenarios section.",
                         f"payload.sections[{i}].{field}",
                     ))
 
@@ -324,8 +347,8 @@ def run_editorial_checks(bundle, finding_factory, severity=None):
     check_no_causal(bundle, findings, finding_factory, severity["if-causal-language"])
     check_no_advice(bundle, findings, finding_factory, severity)
     check_forecast_attributed(bundle, findings, finding_factory, severity["if-forecast-unattributed"])
-    check_claims_sourced(bundle, findings, finding_factory, severity["if-claim-unsourced"])
-    check_forward_not_in_state_of_play(bundle, findings, finding_factory, severity["if-forward-misplaced"])
+    check_claims_justified(bundle, findings, finding_factory, severity["if-claim-unjustified"])
+    check_forward_in_descriptive_beats(bundle, findings, finding_factory, severity["if-forward-misplaced"])
     check_has_dissent(bundle, findings, finding_factory, severity["if-no-dissent"])
 
     return findings
