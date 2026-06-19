@@ -193,6 +193,31 @@ function isFractionalRatioField(field: unknown, rows?: AnyRec[]): boolean {
   return n > 0 && sub > 0;
 }
 
+// Explicit, decade-aligned tick values for a year axis. tickCount is only a hint —
+// over a ~45-year span d3 rounds it up to ~10 five-year ticks whose end labels
+// collide ("1980 1985 … 2020 2025"). Round values at a step chosen so ≤ ~8 labels
+// fall in the domain make the spacing width-independent and collision-proof.
+function yearAxisValues(field: unknown, rows?: AnyRec[]): number[] | undefined {
+  if (typeof field !== 'string' || !rows || !rows.length) return undefined;
+  let min = Infinity;
+  let max = -Infinity;
+  let n = 0;
+  for (const r of rows) {
+    const v = r?.[field];
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      n++;
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+  }
+  if (n < 2 || max <= min) return undefined;
+  const span = max - min;
+  const step = [1, 2, 5, 10, 20, 25, 50, 100].find(s => span / s <= 8) ?? 100;
+  const out: number[] = [];
+  for (let y = Math.ceil(min / step) * step; y <= max; y += step) out.push(y);
+  return out.length >= 2 ? out : undefined;
+}
+
 // CONTINUOUS-AXIS HYGIENE (non-log). Guarantee positional tick labels never crowd:
 // (a) a year-like numeric axis gets an integer format (kills "2,010" commas) and a
 //     BOUNDED tickCount — width-independent, so it's robust to the container-resize
@@ -203,6 +228,12 @@ function tidyContinuousAxis(channel: AnyRec, rows?: AnyRec[]): AnyRec {
   if (axis.labelOverlap === undefined) axis.labelOverlap = 'greedy';
   if (isYearLikeChannel(channel, rows)) {
     if (axis.format === undefined) axis.format = 'd';
+    // Pin decade-aligned tick values so a multi-decade span can't crowd its labels
+    // (the bounded tickCount below is too weak — d3 expands it back to every 5 yrs).
+    if (axis.values === undefined && axis.tickCount === undefined) {
+      const yv = yearAxisValues(channel.field, rows);
+      if (yv) axis.values = yv;
+    }
   } else if (axis.format === undefined && isFractionalRatioField(channel.field, rows)) {
     // "~%" trims insignificant zeros (-0.12 → "-12%", not "-12.0%") so the labels
     // stay narrow and crowd less.
@@ -324,6 +355,14 @@ function applyUnitToChannel(channel: AnyRec | undefined, unitOf: UnitResolver, r
       !suffix || (titleConveysUnit(base, spec) && !(spec.kind === 'currency' && spec.label));
     axis.title = redundant ? base : `${base} ${suffix}`;
     changed = true;
+  } else if (typeof authorTitle === 'string') {
+    // A genuine descriptive title is kept, but still re-case stray acronyms the
+    // backend left lower-cased ("Djf temp f (within entity)" → "DJF temp f …").
+    const recased = recaseAcronyms(authorTitle);
+    if (recased !== authorTitle) {
+      axis.title = recased;
+      changed = true;
+    }
   }
   return changed ? { ...channel, axis } : channel;
 }
@@ -339,6 +378,14 @@ function humanizeLegendTitle(channel: AnyRec | undefined): AnyRec | undefined {
   // A genuine descriptive author title wins; a bare or naive field-name title is
   // upgraded ("Cpi yoy" → "CPI YoY").
   if (current !== undefined && current !== channel.field && !isNaiveFieldTitle(current, channel.field)) {
+    // Descriptive author legend title kept; only re-case stray acronyms.
+    if (typeof current === 'string') {
+      const recased = recaseAcronyms(current);
+      if (recased !== current) {
+        legend.title = recased;
+        return { ...channel, legend };
+      }
+    }
     return channel;
   }
   legend.title = humanizeField(channel.field);
@@ -1683,7 +1730,18 @@ const ACRONYMS: Record<string, string> = {
   fred: 'FRED', bls: 'BLS', eia: 'EIA', bea: 'BEA', imf: 'IMF',
   vix: 'VIX', etf: 'ETF', ipo: 'IPO', roe: 'ROE', roi: 'ROI', pe: 'P/E',
   co2: 'CO₂', usd: 'USD', eur: 'EUR', fx: 'FX',
+  // Climate / earth-science acronyms (seasons, indices, station measures).
+  djf: 'DJF', mam: 'MAM', jja: 'JJA', son: 'SON', swe: 'SWE', doy: 'DOY',
+  oni: 'ONI', pdo: 'PDO', enso: 'ENSO', nao: 'NAO', amo: 'AMO', ndvi: 'NDVI',
 };
+
+// Re-case recognized acronym tokens inside an otherwise hand-written title, without
+// touching its structure or other words ("Djf temp f (within entity)" → "DJF temp f
+// (within entity)"). Safe to run on a descriptive author title: only whole alnum
+// tokens that exactly match a known acronym are swapped.
+function recaseAcronyms(title: string): string {
+  return title.replace(/[A-Za-z0-9]+/g, w => ACRONYMS[w.toLowerCase()] ?? w);
+}
 
 function humanizeField(name: string): string {
   const s = name.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();

@@ -115,6 +115,16 @@ function yearRows(field: string) {
   ]);
 }
 
+// Width-independent crowd guard for a continuous axis: it is bounded if it carries
+// either an explicit (≤8) tick-values list — the decade-aligned year case — or a
+// bounded tickCount. Generalizable: holds for any year span and any chart shape.
+function isBoundedAxis(ax: AnyRec): boolean {
+  return (
+    (Array.isArray(ax.values) && ax.values.length <= 8) ||
+    (typeof ax.tickCount === 'number' && (ax.tickCount as number) <= 8)
+  );
+}
+
 describe('enhanceSpec — year/continuous axis hygiene', () => {
   it('bounds tick count and uses integer format for a quantitative YEAR axis (by field name)', () => {
     const spec = {
@@ -130,8 +140,9 @@ describe('enhanceSpec — year/continuous axis hygiene', () => {
     expect(xAxes.length).toBeGreaterThan(0);
     for (const ax of xAxes) {
       expect(ax.format).toBe('d'); // no "2,010" thousands comma
-      expect(typeof ax.tickCount).toBe('number');
-      expect(ax.tickCount as number).toBeLessThanOrEqual(8); // bounded => can't crowd
+      expect(isBoundedAxis(ax)).toBe(true); // decade values or bounded tickCount
+      // a 45-yr span pins decade ticks, so end labels can't collide
+      if (Array.isArray(ax.values)) expect(ax.values).toEqual([1980, 1990, 2000, 2010, 2020]);
       expect(ax.labelOverlap).toBeDefined();
     }
   });
@@ -148,7 +159,7 @@ describe('enhanceSpec — year/continuous axis hygiene', () => {
     const enhanced = enhanceSpec(spec as VegaLiteSpec, yearRows('period'));
     const xAxes = collectAxes(enhanced, 'x');
     expect(xAxes.length).toBeGreaterThan(0);
-    expect(xAxes.every(ax => ax.format === 'd' && typeof ax.tickCount === 'number')).toBe(true);
+    expect(xAxes.every(ax => ax.format === 'd' && isBoundedAxis(ax))).toBe(true);
   });
 
   it('does NOT apply year integer format to a non-year quantitative axis, but still bounds tick density', () => {
@@ -203,7 +214,27 @@ describe('enhanceSpec — year/continuous axis hygiene', () => {
     const enhanced = enhanceSpec(spec as VegaLiteSpec, yearRows('year'));
     const xAxes = collectAxes(enhanced, 'x');
     expect(xAxes.length).toBeGreaterThan(0);
-    expect(xAxes.every(ax => ax.format === 'd' && typeof ax.tickCount === 'number')).toBe(true);
+    expect(xAxes.every(ax => ax.format === 'd' && isBoundedAxis(ax))).toBe(true);
+  });
+
+  // Generalizable: whatever the span, a year axis must land ≤8 round-number ticks
+  // inside its domain — never a 5-yr smear and never a single lonely tick.
+  it.each([
+    [1896, 2026], // ~130 yrs (a century climate record)
+    [1981, 2025], // ~45 yrs (a SNOTEL-era series)
+    [2008, 2025], // ~17 yrs (a short modern window)
+  ])('pins ≤8 in-domain round-number year ticks for the span %i–%i', (lo, hi) => {
+    const rows = Array.from({ length: hi - lo + 1 }, (_, i) => ({ year: lo + i, value: i }));
+    const spec = { mark: 'line', encoding: { x: { field: 'year', type: 'quantitative' }, y: { field: 'value', type: 'quantitative' } } };
+    const ax = collectAxes(enhanceSpec(spec as VegaLiteSpec, rows), 'x')[0];
+    expect(isBoundedAxis(ax)).toBe(true);
+    const vals = ax.values as number[] | undefined;
+    if (vals) {
+      expect(vals.length).toBeGreaterThanOrEqual(2);
+      expect(vals.length).toBeLessThanOrEqual(8);
+      for (const v of vals) expect(v).toBeGreaterThanOrEqual(lo); // every tick is in-domain
+      for (const v of vals) expect(v).toBeLessThanOrEqual(hi);
+    }
   });
 });
 
@@ -1509,6 +1540,26 @@ describe('enhanceSpec — acronym-aware axis titles', () => {
     walkY(enhanced);
     expect(yTitles).toContain('12-month change, used vehicles');
     expect(yTitles).not.toContain('Used YoY'); // never re-cased a real title
+  });
+
+  it('re-cases stray acronyms inside a preserved descriptive title (within-entity axes)', () => {
+    // The fixed-effects transform emits titles like "Djf temp f (within entity)" —
+    // descriptive enough to keep, but with the acronym lower-cased. Generalizable:
+    // any title carrying a known acronym token gets it cased without restructuring.
+    const spec = {
+      mark: { type: 'circle' },
+      encoding: {
+        x: { field: 'djf_temp_f_within', type: 'quantitative', title: 'Djf temp f (within entity)' },
+        y: { field: 'apr1_swe_within', type: 'quantitative', title: 'Apr1 swe (within entity)' },
+      },
+    };
+    const rows = Array.from({ length: 10 }, (_, i) => ({ djf_temp_f_within: i - 5, apr1_swe_within: i - 5 }));
+    const enhanced = enhanceSpec(spec as VegaLiteSpec, rows);
+    const titles = collectAxes(enhanced, 'x').map(a => a.title)
+      .concat(collectAxes(enhanced, 'y').map(a => a.title));
+    expect(titles).toContain('DJF temp f (within entity)');
+    expect(titles).toContain('Apr1 SWE (within entity)');
+    expect(titles).not.toContain('Djf temp f (within entity)'); // the lower-cased form is gone
   });
 
   it('humanizes a bare color legend title', () => {
