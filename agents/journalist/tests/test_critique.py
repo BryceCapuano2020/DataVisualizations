@@ -135,6 +135,32 @@ def _robustness_bundle(relationship="correlation", *, point, max_abs_shift,
     return b
 
 
+def _model_bundle(*, n_predictors, model_n, source_n=None):
+    """A minimal relational bundle whose single visual carries a certified regression `model`
+    badge with `n_predictors` predictors fit on `model_n` observations. The badge is treated as
+    ALREADY integrity-certified (the critique layer trusts model.predictors / model.n / stats.n),
+    so the rows need not actually recompute the fit — Check 10 only reads the certified counts.
+    `source_n` defaults to model_n (the top-level stats.n the min-n floor reads)."""
+    preds = [{"name": f"x{j}", "beta_std": 0.2} for j in range(n_predictors)]
+    stats = {"relationship": "regression",
+             "n": model_n if source_n is None else source_n,
+             "source_dataset_id": "joined", "value_columns": ["y"] + [p["name"] for p in preds],
+             "model": {"outcome": "y", "predictors": preds, "r2": 0.5, "n": model_n}}
+    b = _bundle(finding="A finding.", r=None, caption="multivariate fit.")
+    b["visuals"][0]["stats"] = stats
+    return b
+
+
+def _corr_n_bundle(relationship="correlation", *, n):
+    """A minimal relational bundle whose single visual carries a relationship badge with the
+    given n — for exercising the min-n generalization floor (Check 10b)."""
+    stats = {"relationship": relationship, "n": n,
+             "source_dataset_id": "joined", "value_columns": ["x", "y"]}
+    b = _bundle(finding="A finding.", r=None, caption="x vs y.")
+    b["visuals"][0]["stats"] = stats
+    return b
+
+
 # ---------------------------------------------------------------------------
 # Check 1: overclaim on a weak r.
 # ---------------------------------------------------------------------------
@@ -594,6 +620,92 @@ class TestRobustnessFragility(unittest.TestCase):
         b = _robustness_bundle("categorical_decomposition", point=1e-12, max_abs_shift=1e-13,
                                sign_stable=True, sign_meaningful=False)
         self.assertNotIn("robustness-single-point", _checks(critique.run_critique_checks(b)))
+
+
+# ---------------------------------------------------------------------------
+# Check 10: sample-adequacy / degrees-of-freedom.
+# ---------------------------------------------------------------------------
+
+class TestSampleAdequacy(unittest.TestCase):
+    def test_many_predictors_few_rows_flags_df(self):
+        # k=8 predictors on n=12 -> residual df = 12-8-1 = 3 (< MIN_RESIDUAL_DF=5) -> WARN.
+        b = _model_bundle(n_predictors=8, model_n=12)
+        flagged = _by_check(critique.run_critique_checks(b), "model-too-few-df")
+        self.assertTrue(flagged, msg="a severe residual-df shortfall must flag (warn)")
+        self.assertTrue(all(f.severity == "warn" for f in flagged))
+
+    def test_overfit_risk_advisory_when_df_ok_but_thin_per_predictor(self):
+        # k=3 on n=20 -> residual df = 16 (ample) but 20 < 10*3=30 -> overfit ADVISORY, no warn.
+        b = _model_bundle(n_predictors=3, model_n=20)
+        checks = _checks(critique.run_critique_checks(b))
+        self.assertIn("model-overfit-risk", checks)
+        self.assertNotIn("model-too-few-df", checks)
+        flagged = _by_check(critique.run_critique_checks(b), "model-overfit-risk")
+        self.assertTrue(all(f.severity == "advisory" for f in flagged))
+
+    def test_ample_n_per_predictor_not_flagged(self):
+        # k=3 on n=60 -> df=56, 60 >= 30 -> neither model finding fires.
+        b = _model_bundle(n_predictors=3, model_n=60)
+        checks = _checks(critique.run_critique_checks(b))
+        self.assertNotIn("model-too-few-df", checks)
+        self.assertNotIn("model-overfit-risk", checks)
+
+    def test_only_one_df_finding_per_model(self):
+        # A severe df shortfall must NOT ALSO emit the overfit advisory (warn supersedes).
+        b = _model_bundle(n_predictors=8, model_n=12)
+        checks = _checks(critique.run_critique_checks(b))
+        self.assertIn("model-too-few-df", checks)
+        self.assertNotIn("model-overfit-risk", checks)
+
+    def test_small_correlation_n_flags_sample_too_small(self):
+        # An inferential correlation with n below the floor -> ADVISORY.
+        b = _corr_n_bundle("correlation", n=7)
+        flagged = _by_check(critique.run_critique_checks(b), "sample-too-small")
+        self.assertTrue(flagged, msg="a tiny inferential sample must flag")
+        self.assertTrue(all(f.severity == "advisory" for f in flagged))
+
+    def test_healthy_correlation_n_not_flagged(self):
+        b = _corr_n_bundle("correlation", n=40)
+        self.assertNotIn("sample-too-small", _checks(critique.run_critique_checks(b)))
+
+    def test_descriptive_small_n_badges_out_of_scope(self):
+        # concentration/percentile/period_return are fixed-population summaries — a small n is
+        # legitimate and must NOT trip the generalization floor.
+        for rel in ("concentration", "historical_percentile", "period_return"):
+            b = _corr_n_bundle(rel, n=6)
+            self.assertNotIn("sample-too-small",
+                             _checks(critique.run_critique_checks(b)), msg=rel)
+
+    def test_absent_fields_are_clean_noop(self):
+        # A badge with no n and no model -> neither rule fires (and no crash).
+        b = _bundle(finding="A plain finding.", r=0.6, caption="x vs y (r = 0.6, n = 90).")
+        b["visuals"][0]["stats"].pop("n", None)
+        checks = _checks(critique.run_critique_checks(b))
+        for c in ("model-too-few-df", "model-overfit-risk", "sample-too-small"):
+            self.assertNotIn(c, checks)
+
+    def test_df_rule_fires_exactly_at_the_documented_boundary(self):
+        # residual df = n - k - 1. With k=3, df == MIN_RESIDUAL_DF (5) at n = 9 -> NO warn
+        # (>= floor). df == 4 (< 5) at n = 8 -> warn.
+        ok = _model_bundle(n_predictors=3, model_n=9)   # df = 5, at floor -> no warn
+        self.assertNotIn("model-too-few-df", _checks(critique.run_critique_checks(ok)))
+        warn = _model_bundle(n_predictors=3, model_n=8)  # df = 4, below floor -> warn
+        self.assertIn("model-too-few-df", _checks(critique.run_critique_checks(warn)))
+
+    def test_overfit_rule_fires_exactly_at_the_documented_boundary(self):
+        # Fires when n < 10*k. With k=2, boundary at n = 20: n=20 clean, n=19 fires.
+        # (df is ample at both, isolating the per-predictor rule.)
+        at = _model_bundle(n_predictors=2, model_n=20)
+        self.assertNotIn("model-overfit-risk", _checks(critique.run_critique_checks(at)))
+        under = _model_bundle(n_predictors=2, model_n=19)
+        self.assertIn("model-overfit-risk", _checks(critique.run_critique_checks(under)))
+
+    def test_min_n_rule_fires_exactly_at_the_documented_boundary(self):
+        # Fires when n < MIN_GENERALIZE_N (10). n=10 clean, n=9 fires.
+        at = _corr_n_bundle("correlation", n=10)
+        self.assertNotIn("sample-too-small", _checks(critique.run_critique_checks(at)))
+        under = _corr_n_bundle("correlation", n=9)
+        self.assertIn("sample-too-small", _checks(critique.run_critique_checks(under)))
 
 
 if __name__ == "__main__":

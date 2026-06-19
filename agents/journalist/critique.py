@@ -174,6 +174,9 @@ SEVERITY = {
     "ci-imprecise": "advisory",       # interval barely constrains the estimate — coaching only
     "robustness-sign-flips": "warn",  # dropping one point reverses the sign (mirrors ci-straddles-zero)
     "robustness-single-point": "advisory",  # one point materially moves the estimate (mirrors ci-imprecise)
+    "model-overfit-risk": "advisory",     # too few obs per predictor — model may be overfit (coaching)
+    "model-too-few-df": "warn",           # severe residual-df shortfall — fit barely identified (promotable)
+    "sample-too-small": "advisory",       # inferential badge n below the generalization floor (coaching)
     "circularity-candidate": "advisory",
     "low-synthesis": "advisory",
     "evergreen-no-peg": "advisory",
@@ -226,6 +229,39 @@ CI_POINT_FLOOR = 1e-9  # |point| at/below this is treated as exactly zero (ratio
 # CI_POINT_FLOOR) so a legitimately stable near-zero estimate (e.g. eta²≈0 that barely moves)
 # is never flagged just because dividing by a tiny point inflates the ratio.
 ROBUSTNESS_INFLUENCE_RATIO = 1.0
+
+# ---------------------------------------------------------------------------
+# Sample-adequacy / degrees-of-freedom thresholds (Check 10). COMPLEMENT to the CI/robustness
+# fragility lints: those judge an INTERVAL's precision or a single-point's leverage; this judges
+# whether the SAMPLE is structurally rich enough to fit the model at all (overfit risk) and
+# whether the badge has enough observations to generalize. We read certified fields only
+# (model.predictors / model.n / stats.n — all integrity-certified) and never recompute.
+#
+# (a) DEGREES-OF-FREEDOM / OVERFIT (regression & multivariate model badges). A model fitting k
+#     predictors on n observations has residual df = n - k - 1 (n rows, k slopes, 1 intercept).
+#     Two well-worn conventions: a residual-df floor and an observations-per-predictor floor.
+#     We use BOTH so a multi-predictor fit is judged on data-per-parameter, not just total n:
+#       * MIN_OBS_PER_PREDICTOR = 10 — the classic "≥10 observations per predictor" rule of
+#         thumb for a stable OLS coefficient (Harrell/Babyak). Below n >= 10·k the per-predictor
+#         estimates are unstable → overfit risk. This is the ADVISORY tier ("may be overfit").
+#       * MIN_RESIDUAL_DF = 5 — residual df below this leaves almost no signal to estimate
+#         error; df this thin (n barely exceeds k+1) is a SEVERE shortfall, not mere thinness.
+#         This is the WARN tier (promotable), mirroring how the fragility lints reserve WARN for
+#         the qualitatively-worse failure (sign unestablished) over the ADVISORY (imprecise).
+#     The integrity gate already guarantees n > k + 1 (it cannot recompute an underdetermined
+#     fit), so residual df is always >= 1 here — we judge how FAR above that hard floor it sits.
+MIN_OBS_PER_PREDICTOR = 10
+MIN_RESIDUAL_DF = 5
+
+# (b) MINIMUM-n FLOOR (inferential relationship badges only). A correlation/regression/within
+#     badge is an INFERENCE about a population; below this many observations it cannot generalize
+#     at all. Set CONSERVATIVELY to catch only genuinely tiny inferential samples — the shipped
+#     examples include a legitimate n=14 cross-country correlation, so the floor sits well below
+#     that. DESCRIPTIVE summaries of a fixed, fully-observed population (concentration over N
+#     firms, a historical percentile over N periods, a period_return) are NOT samples meant to
+#     generalize and are deliberately OUT OF SCOPE — those examples ship valid n=6 / n=9 badges.
+MIN_GENERALIZE_N = 10
+_GENERALIZE_RELATIONSHIPS = {"correlation", "regression", "within"}
 
 # Stats `relationship` kinds that make a story a RELATIONSHIP story — the scope where the
 # synthesis-depth gate (single-source-no-mechanism) applies. A bundle exposing none of these
@@ -1140,6 +1176,88 @@ def _check_robustness_fragility(bundle, findings):
 
 
 # ---------------------------------------------------------------------------
+# Check 10: sample-adequacy / degrees-of-freedom (reads certified model.predictors / model.n /
+# stats.n — attacks NOVELTY / honesty, same axis as the CI/robustness fragility lints, but a
+# DISTINCT signal: not interval precision (Check 8) or single-point leverage (Check 9) but
+# whether the SAMPLE is structurally rich enough to support the model at all.
+#
+#   * model-overfit-risk (ADVISORY) / model-too-few-df (WARN): a regression/multivariate model
+#     fitting k predictors on n observations. Residual df = n - k - 1. We fire the WARN when df
+#     is severely thin (< MIN_RESIDUAL_DF — the fit is barely identified), else the ADVISORY when
+#     there are too few observations per predictor (n < MIN_OBS_PER_PREDICTOR·k — coefficients
+#     unstable / overfit). At most ONE of the two fires per model (the WARN supersedes).
+#   * sample-too-small (ADVISORY): an INFERENTIAL relationship badge (correlation/regression/
+#     within) whose n is below MIN_GENERALIZE_N cannot generalize. Descriptive population
+#     summaries (concentration/percentile/period_return) are out of scope. This does NOT overlap
+#     the df rule: the df rule is about data-per-parameter on a multi-predictor model; this is a
+#     hard floor on total n for inference, and a bivariate correlation (no model badge) trips
+#     ONLY this one.
+#
+# STRICT NO-OP when the needed fields are absent: a badge with no n, or a non-regression badge
+# for the df rule, is simply skipped. We never recompute and never mutate the bundle.
+# ---------------------------------------------------------------------------
+
+def _check_sample_adequacy(bundle, findings):
+    for i, v in enumerate(_visuals(bundle)):
+        if not isinstance(v, dict):
+            continue
+        stats = v.get("stats")
+        if not isinstance(stats, dict):
+            continue
+        where = f"visuals[{i}].stats"
+        rel = stats.get("relationship")
+
+        # --- (a) degrees-of-freedom / overfit (regression model badges only) ---
+        model = stats.get("model")
+        if isinstance(model, dict) and isinstance(model.get("predictors"), list):
+            preds = [p for p in model["predictors"] if isinstance(p, dict)]
+            k = len(preds)
+            n = model.get("n")
+            # Need a usable predictor count AND a numeric n; absent either -> strict no-op.
+            if k >= 1 and isinstance(n, int) and not isinstance(n, bool):
+                resid_df = n - k - 1
+                if resid_df < MIN_RESIDUAL_DF:
+                    findings.append(Finding(
+                        "model-too-few-df", SEVERITY["model-too-few-df"],
+                        f"the regression fits k={k} predictor(s) on n={n} observations, leaving "
+                        f"only {resid_df} residual degree(s) of freedom (n - k - 1) — below the "
+                        f"floor of {MIN_RESIDUAL_DF}. The fit is barely identified: n hardly "
+                        f"exceeds the parameter count, so the coefficients (and r2) are an "
+                        f"artifact of fitting noise, not a trustworthy estimate. Drop predictors "
+                        f"to the few the data can carry, or substantially grow n.",
+                        where,
+                    ))
+                elif n < MIN_OBS_PER_PREDICTOR * k:
+                    findings.append(Finding(
+                        "model-overfit-risk", SEVERITY["model-overfit-risk"],
+                        f"the regression fits k={k} predictor(s) on n={n} observations — fewer "
+                        f"than {MIN_OBS_PER_PREDICTOR} observations per predictor "
+                        f"({MIN_OBS_PER_PREDICTOR}·k = {MIN_OBS_PER_PREDICTOR * k}). With this "
+                        f"little data per parameter the per-predictor estimates are unstable and "
+                        f"the model may be overfit. Treat the individual coefficients as tentative, "
+                        f"prune predictors, or grow n before headlining any one driver.",
+                        where,
+                    ))
+
+        # --- (b) minimum-n floor (inferential relationship badges only) ---
+        # Scope to INFERENTIAL kinds so descriptive population summaries (concentration over N
+        # firms, a percentile/period_return over N periods) — legitimately small and not samples
+        # meant to generalize — are never flagged. Read n off the badge.
+        if rel in _GENERALIZE_RELATIONSHIPS:
+            n = stats.get("n")
+            if isinstance(n, int) and not isinstance(n, bool) and n < MIN_GENERALIZE_N:
+                findings.append(Finding(
+                    "sample-too-small", SEVERITY["sample-too-small"],
+                    f"the {rel} badge generalizes from only n={n} observations — below the "
+                    f"floor of {MIN_GENERALIZE_N} for inferring a population relationship. A "
+                    f"sample this small cannot support a generalizing claim; the estimate may "
+                    f"swing wildly with a few more points. Treat it as suggestive at best, or "
+                    f"gather more observations before stating the relationship as a finding.",
+                    where,
+                ))
+
+
+# ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
 
@@ -1159,6 +1277,7 @@ def run_critique_checks(bundle):
     _check_single_winner_on_collinear(bundle, findings)  # Synthesis / honesty (directive 7)
     _check_ci_fragility(bundle, findings)     # Novelty / honesty (certified-CI fragility)
     _check_robustness_fragility(bundle, findings)  # Novelty / honesty (certified leave-one-out fragility)
+    _check_sample_adequacy(bundle, findings)  # Novelty / honesty (degrees-of-freedom / min-n adequacy)
     return findings
 
 
