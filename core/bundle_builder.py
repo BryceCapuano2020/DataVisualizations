@@ -89,6 +89,9 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     topk_share_from_rows,
     period_return_from_rows,
     historical_percentile_from_rows,
+    bootstrap_ci,
+    BOOTSTRAP_LEVEL,
+    BOOTSTRAP_ITERATIONS,
     _ols_multi,
     _is_right_skewed,
     multi_join,
@@ -1194,10 +1197,47 @@ class BundleBuilder:
             vis["annotations"] = annotations
         if stats is not None:
             vis["stats"] = stats
+            self._attach_bootstrap_ci(stats)
         if beat_id is not None:
             vis["beat_id"] = beat_id
         self._visuals.append(vis)
         return vis["id"]
+
+    def _attach_bootstrap_ci(self, stats):
+        """Stamp a DETERMINISTIC percentile-bootstrap CI onto a visual's certified badge.
+
+        Builds the `rows -> headline scalar` callable the SAME way the integrity gate does —
+        by calling the gate's OWN badge->statistic dispatch (core.integrity._ci_statistic_for_badge),
+        so the builder and gate are provably the same code path (one source of truth, no duplicated
+        math). It then recomputes the interval with catalog.derive.bootstrap_ci at the SHARED module
+        constants BOOTSTRAP_LEVEL / BOOTSTRAP_ITERATIONS (the gate honors the badge's own knobs, so
+        stamping these makes the recompute match to ~1e-6 by construction) and attaches it as
+        stats["ci"].
+
+        GRACEFUL no-op: a badge that carries no recomputable statistic (statistic is None), or whose
+        statistic degenerates / has n<3 (bootstrap_ci returns None), simply gets NO ci — absent ci is
+        valid and a gate no-op, so a skipped CI never breaks a build. Any unexpected failure is also
+        swallowed (a CI is an enrichment, never load-bearing).
+
+        Resolved against a minimal bundle VIEW over the datasets added so far — every add_* helper
+        adds the source dataset before its visual, so stats.source_dataset_id always resolves here.
+        """
+        if not isinstance(stats, dict) or "ci" in stats:
+            return
+        try:
+            # Lazy import: integrity is heavyweight and core<->core only (no cycle — integrity
+            # does not import bundle_builder). Reusing its dispatch is the single source of truth.
+            from core.integrity import _ci_statistic_for_badge
+            rows, statistic, _headline = _ci_statistic_for_badge(
+                {"datasets": self._datasets}, stats)
+            if statistic is None:
+                return
+            ci = bootstrap_ci(
+                rows, statistic, level=BOOTSTRAP_LEVEL, iterations=BOOTSTRAP_ITERATIONS)
+        except Exception:
+            return
+        if isinstance(ci, dict):
+            stats["ci"] = ci
 
     @staticmethod
     def _default_title_for(fields, caption):
