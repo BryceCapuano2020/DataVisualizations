@@ -30,6 +30,7 @@ for p in (_CORE_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from core import bundle_builder  # noqa: E402
 from core.bundle_builder import BundleBuilder  # noqa: E402
 
 _ID_A = "life-expectancy"
@@ -64,6 +65,21 @@ def _build_real():
 
 @unittest.skipUnless(_HAS_DATA, "catalog data not materialised")
 class TestGenreSeam(unittest.TestCase):
+    def setUp(self):
+        # The builder stamps derived-dataset `retrieved_at` with the wall clock truncated
+        # to whole seconds (bundle_builder._now_rfc3339). The byte-identity test below
+        # builds the SAME bundle two/three times and asserts they serialize identically;
+        # if those builds straddle a 1-second boundary, only `retrieved_at` differs and the
+        # test flakes. pytest-randomly reorders tests, shifting when this test runs, which
+        # made the straddle surface at certain seeds. Freeze the clock for the duration of
+        # each test so timing/order can never make two builds disagree (restored in
+        # tearDown), keeping every other assertion genuine.
+        self._real_now = bundle_builder._now_rfc3339
+        bundle_builder._now_rfc3339 = lambda: "2026-06-14T00:00:00Z"
+
+    def tearDown(self):
+        bundle_builder._now_rfc3339 = self._real_now
+
     def test_round_trip_emits_both_keys_with_values(self):
         payload = {"deck": "data-engineer", "slides": [{"n": 1}]}
         b = _build_real()
