@@ -12,7 +12,7 @@ neutral core stays here. Read this before the genre prompt; both are binding.
 ## 1. Never open an interactive prompt (prime directive)
 
 Never open an interactive prompt — no `AskUserQuestion`, interview, or multiple-choice tool,
-**ever**. These pipelines run **unattended and scheduled**: there is no human at the keyboard, so
+**ever**. These pipelines run **unattended and non-interactively**: there is no human at the keyboard, so
 an interactive prompt blocks the run forever waiting on a UI selection that never comes. If you
 need a steer or hit ambiguity you cannot resolve, **make a sensible, documented default and
 proceed** (state the assumption you made). If it is genuinely blocking and no safe default exists,
@@ -80,5 +80,5 @@ ws = ReportWorkspace.create(slug="scratch-2026-06", title="Working title")  # id
 
 ## 6. Do not set or use `ANTHROPIC_API_KEY`
 
-The scheduled routine authenticates via subscription OAuth. A set API key bypasses the subscription
+The pipeline authenticates via subscription OAuth. A set API key bypasses the subscription
 and bills at full API rates — the documented cause of large surprise charges.

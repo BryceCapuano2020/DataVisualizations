@@ -101,4 +101,4 @@ python3 core/render_lint.py --strict bundle.json
 
 A concrete reference bundle lives at `schema/examples/market-research-explainer.json`.
 
-**Do NOT set `ANTHROPIC_API_KEY`.** The scheduled routine authenticates via subscription OAuth.
+**Do NOT set `ANTHROPIC_API_KEY`.** The pipeline authenticates via subscription OAuth.

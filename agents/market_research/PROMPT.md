@@ -78,7 +78,7 @@ killed by the honesty lint.
    section is a beat that deepens the read of that move — level, history, co-movement, regime,
    breadth, divergence — never a grab-bag of unrelated tickers.
 
-8. **Do NOT set or use `ANTHROPIC_API_KEY`** (header §6). The scheduled routine authenticates
+8. **Do NOT set or use `ANTHROPIC_API_KEY`** (header §6). The pipeline authenticates
    via subscription OAuth; a set API key bypasses it and bills at full API rates.
 
 9. **Never open an interactive prompt** (header §1) — no `AskUserQuestion`, interview, or

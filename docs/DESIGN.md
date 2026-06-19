@@ -165,10 +165,11 @@ Our World in Data · World Bank · FRED (St. Louis Fed) · Eurostat · data.gov 
 UN agencies · national statistical offices · academic data repositories.
 
 ### Billing & run hygiene
-- A scheduled routine is **programmatic/non-interactive** use. As of 2026-06-15 it draws
-  from the separate **Agent SDK credit** (~$20/mo on Pro), *not* the interactive
-  subscription pool.
-- A modest run frequency (on the order of ~8–9 runs/mo) keeps comfortably inside that budget if runs are lean.
+- The pipeline is **programmatic/non-interactive** use (run on demand, not on any timer).
+  As of 2026-06-15 it draws from the separate **Agent SDK credit** (~$20/mo on Pro), *not*
+  the interactive subscription pool.
+- Because runs are manual, cost is bounded by how often you choose to run; lean runs keep
+  comfortably inside that budget.
 - **Keep each run mechanical, not exploratory:** tight prompt, fixed source list, strict
   schema. Open-ended "go find something interesting" burns far more tokens.
 - **Authenticate via the subscription (OAuth), not an API key.** A set `ANTHROPIC_API_KEY`
@@ -185,7 +186,7 @@ UN agencies · national statistical offices · academic data repositories.
 2. **Go API** — store + validate + serve, against the schema.
 3. **Frontend** — `<Chart>` + `<StoryPage>` rendering the example story.
 4. **Review dashboard** — draft queue + approve/reject.
-5. **Agent pipeline** — discovery → bundle → submit, run on a schedule.
+5. **Agent pipeline** — discovery → bundle → submit, run on demand.
 
 ---
 
@@ -195,7 +196,8 @@ UN agencies · national statistical offices · academic data repositories.
 - **Hosting**: single VPS (simplest) vs. split static frontend + Go API.
 - **Map visuals**: Vega-Lite supports geo, but choropleths need TopoJSON assets — add
   when first map story appears, not before.
-- **Cadence/cost**: no fixed publishing cadence — set the run frequency in the cron
-  (a wider window means a richer news pool and a leaner budget); tune after seeing quality.
+- **Cadence/cost**: no automatic schedule and no fixed publishing cadence — the pipeline is
+  run on demand (a wider gap between manual runs means a richer news pool and a leaner
+  budget); tune how often you run after seeing quality.
 - **Auto-publish graduation**: once curation quality is proven, relax the review gate
   (optionally to "auto-publish + alerts").

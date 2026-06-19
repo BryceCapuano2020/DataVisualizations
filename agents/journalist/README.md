@@ -23,7 +23,7 @@ hypothesis — the agent never picks an angle from memory and then searches to c
 | `TASTE.md` | **Taste memory** — the durable, repo-resident, append-only record of THIS owner's concrete editorial calls (publishes, rejections, corrections). The *compounding* layer ON TOP of `scoring.md` (the *general* value function) and `critique.py` (the deterministic critic): the rubric says what makes any candidate good; taste memory is the accumulating record of what this owner specifically said yes/no to, so the agent converges on the owner's taste over runs without re-guidance. Human-readable Markdown whose `### LESSON` + fenced `taste` blocks (`KEY: value`) are trivially machine-parsable. Read at the start of every run (Stage 1) and re-checked in Stage 6.5. Seeded with the five real owner corrections. |
 | `taste.py` | Canonical reader/writer for taste memory: `load_lessons()`/`append_lesson()` for other scripts, plus a CLI (`python3 agents/journalist/taste.py`, `--json`) that lists the current lessons. The agent runs it in Stage 1 right before `news.py`. Stdlib-only; clean exit codes. |
 | `record_feedback.py` | The **reviewer feedback loop**: the owner/reviewer runs it on each publish/reject (or to record a standing preference) to append a structured lesson to `TASTE.md` — `--slug --decision {publish\|reject\|note} --reason "…" [--lesson "…"]`. Validates input (non-empty reason, known decision), is idempotent-ish (refuses exact-content duplicates), and prompts for or stores a `TODO` placeholder when `--lesson` is omitted. The durable mechanism that feeds reviewer decisions back into the agent's memory. Stdlib-only. |
-| `SCHEDULE.md` | Operator documentation: how to register the scheduled run, required env vars, billing/auth constraints, and the human review workflow. |
+| `RUNNING.md` | Operator documentation: how to run the pipeline on demand (there is **no** automatic schedule), required env vars, billing/auth constraints, and the human review workflow. |
 | `README.md` | This file. |
 
 ---
@@ -216,7 +216,7 @@ working directory set to the project root. The agent will run all 8 stages and c
 | `API_BASE`  | `submit.py`, `core/dedupe.py` | Base URL of the server. Default: `http://localhost:8080`. |
 | `AUTH_TOKEN`| `submit.py` | Bearer token for protected API endpoints. Required for live submit; not needed for `--dry-run`. |
 
-**Do NOT set `ANTHROPIC_API_KEY`.** See `SCHEDULE.md` for why.
+**Do NOT set `ANTHROPIC_API_KEY`.** See `RUNNING.md` for why.
 
 ---
 
@@ -237,8 +237,8 @@ reaches the API" guarantee enforceable locally.
 structural checks in `submit.py` cover the same ground for the fields the API actually
 cares about. Either path exits nonzero on a bad bundle.
 
-**Why run on a schedule rather than continuously or daily?**
-A longer window between runs gives the agent a larger pool of fresh data and news context,
-enabling more selective topic picking. Frequent runs burn more Agent SDK credit and tend to
-produce lower-quality, more hurried story picks. The run frequency is configurable — see
-`SCHEDULE.md` for the cron and the credit budget.
+**Why run on demand rather than continuously or daily?**
+There is no automatic schedule — you trigger a run when you want a story. A longer gap between
+manual runs gives the agent a larger pool of fresh data and news context, enabling more
+selective topic picking. Frequent runs burn more Agent SDK credit and tend to produce
+lower-quality, more hurried story picks. See `RUNNING.md` for how to run it and the credit budget.

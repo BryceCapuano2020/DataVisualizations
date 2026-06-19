@@ -2,7 +2,7 @@
 
 A lightweight, beautiful data-visualization site for **data-only storytelling**. A shared,
 genre-neutral platform hosts multiple **agent genres** on common data, stats, integrity, and
-publishing rails. Each genre, on a schedule or on demand, builds a sourced **Story bundle** and
+publishing rails. Each genre, run on demand, builds a sourced **Story bundle** and
 submits it to a review queue; a human approves and the story goes public. Two genres ship today:
 
 - **journalist** — finds a **true-but-surprising** finding in well-sourced open data (the
@@ -336,8 +336,9 @@ interactively, open Claude Code at the project root and use the genre's prompt:
 - journalist: [`agents/journalist/PROMPT.md`](agents/journalist/PROMPT.md)
 - market-research: [`agents/market_research/PROMPT.md`](agents/market_research/PROMPT.md)
 
-Each runs every stage and ends by calling the shared `agents/journalist/submit.py`. See
-[`agents/journalist/SCHEDULE.md`](agents/journalist/SCHEDULE.md) to register a recurring routine
+Each runs every stage and ends by calling the shared `agents/journalist/submit.py`. There is
+**no automatic schedule** — the pipeline runs only when you trigger it by hand. See
+[`agents/journalist/RUNNING.md`](agents/journalist/RUNNING.md) for how to run it on demand
 and for billing/auth constraints.
 
 Local dry runs (no server needed):
