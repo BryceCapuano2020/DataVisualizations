@@ -2,7 +2,7 @@
 
 ## What the scheduled routine does
 
-Twice a week, a Claude agent runs the pipeline defined in `agents/journalist/PROMPT.md`:
+On each scheduled run, a Claude agent runs the pipeline defined in `agents/journalist/PROMPT.md`:
 identifies a current news story, fetches real datasets from the approved source list
 that give the historical/data context behind it, builds a complete Story bundle,
 validates it against the JSON schema, and POSTs it to the DataViz API as a draft. A
@@ -20,8 +20,8 @@ Use Claude Code's `/schedule` skill to register a recurring cloud routine:
 
 When prompted, supply:
 - **Prompt file:** `agents/journalist/PROMPT.md` (or paste its contents as the routine's prompt).
-- **Cadence:** twice weekly — suggested cron: `0 9 * * 1,4` (Monday and Thursday at
-  09:00 UTC, or whichever days/times suit your review workflow).
+- **Schedule:** a cron expression of your choosing — example: `0 9 * * 1,4` (runs
+  Monday and Thursday at 09:00 UTC; pick whichever days/times suit your review workflow).
 - **Working directory:** `/Users/brycecapuano/PersonalProjects/DataVisualizations`
 
 > Note: Do NOT actually register a schedule until the server is running and you have
@@ -54,9 +54,9 @@ calls through the Anthropic API at full pay-per-token rates. This is the documen
 cause of large unexpected charges. Leave it unset.
 
 The routine draws from the **Agent SDK credit pool** (~$20/month on Claude Pro), which
-is separate from the interactive subscription. At twice weekly (~8–9 runs/month), with
-each run kept lean and mechanical (tight prompt, fixed sources, strict schema), runs
-comfortably stay within this budget.
+is separate from the interactive subscription. At a modest run frequency (on the order
+of ~8–9 runs/month with the example cron), with each run kept lean and mechanical (tight
+prompt, fixed sources, strict schema), runs comfortably stay within this budget.
 
 If you intentionally want API billing (e.g. you have a separate API account), you may
 set `ANTHROPIC_API_KEY` — but this is a deliberate choice, not the default.
@@ -92,12 +92,14 @@ pass, not a fully autonomous publisher. A human still decides what goes public.
 
 ---
 
-## Tuning cadence
+## Tuning the run frequency
 
-The twice-weekly cadence is a starting point. Reasons to keep it here:
+The run frequency is entirely up to the operator — set it in the cron expression. There
+is no fixed publishing cadence; the agent produces one story bundle each time it runs.
+Considerations when choosing how often to run:
 - A wider inter-run window means a larger pool of recent data to draw from, so the
   agent can be more selective about what is genuinely interesting.
 - It keeps the Agent SDK credit usage comfortable.
 
-If story quality is consistently high and the review burden is low, you can increase
-cadence. If costs become a concern, decrease to once weekly.
+If story quality is consistently high and the review burden is low, you can run more
+often. If costs become a concern, run less often.

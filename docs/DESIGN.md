@@ -1,6 +1,6 @@
 # DataViz — Design Doc
 
-A lightweight, beautiful data-visualization site. **Twice a week** an automated agent
+A lightweight, beautiful data-visualization site. **On a schedule** an automated agent
 finds **under-reported** stories backed by **interesting, well-sourced datasets**,
 builds visualizations, and publishes them to a review queue. A human approves; the
 story goes public.
@@ -144,10 +144,11 @@ so OpenGraph/title work when shared). Decide before launch; not blocking for v1.
 
 ## 5. The pipeline (scheduled cloud agent)
 
-Runs **twice weekly** (not daily). Two reasons: (1) a wider window means a larger pool
-of recent news/data to draw from, so the agent can be more selective about what's
-genuinely interesting and under-reported; (2) it keeps usage well within the Agent SDK
-credit budget (see "Billing" below). Stages:
+Runs **on a configurable schedule** (not continuously, and not necessarily daily). Two
+reasons to keep the window wide: (1) a wider window means a larger pool of recent
+news/data to draw from, so the agent can be more selective about what's genuinely
+interesting and under-reported; (2) it keeps usage well within the Agent SDK credit
+budget (see "Billing" below). Stages:
 
 1. **Discover** — scan stable, non-buzzy sources for fresh or overlooked data.
 2. **Vet** — filter for "interesting + under-reported"; dedupe against published slugs.
@@ -167,7 +168,7 @@ UN agencies · national statistical offices · academic data repositories.
 - A scheduled routine is **programmatic/non-interactive** use. As of 2026-06-15 it draws
   from the separate **Agent SDK credit** (~$20/mo on Pro), *not* the interactive
   subscription pool.
-- Twice-weekly (~8–9 runs/mo) keeps comfortably inside that budget if runs are lean.
+- A modest run frequency (on the order of ~8–9 runs/mo) keeps comfortably inside that budget if runs are lean.
 - **Keep each run mechanical, not exploratory:** tight prompt, fixed source list, strict
   schema. Open-ended "go find something interesting" burns far more tokens.
 - **Authenticate via the subscription (OAuth), not an API key.** A set `ANTHROPIC_API_KEY`
@@ -184,7 +185,7 @@ UN agencies · national statistical offices · academic data repositories.
 2. **Go API** — store + validate + serve, against the schema.
 3. **Frontend** — `<Chart>` + `<StoryPage>` rendering the example story.
 4. **Review dashboard** — draft queue + approve/reject.
-5. **Agent pipeline** — discovery → bundle → submit, scheduled daily.
+5. **Agent pipeline** — discovery → bundle → submit, run on a schedule.
 
 ---
 
@@ -194,7 +195,7 @@ UN agencies · national statistical offices · academic data repositories.
 - **Hosting**: single VPS (simplest) vs. split static frontend + Go API.
 - **Map visuals**: Vega-Lite supports geo, but choropleths need TopoJSON assets — add
   when first map story appears, not before.
-- **Cadence/cost**: twice weekly to start (wider news pool, lean budget); tune after
-  seeing quality.
+- **Cadence/cost**: no fixed publishing cadence — set the run frequency in the cron
+  (a wider window means a richer news pool and a leaner budget); tune after seeing quality.
 - **Auto-publish graduation**: once curation quality is proven, relax the review gate
   (optionally to "auto-publish + alerts").
