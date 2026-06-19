@@ -406,6 +406,7 @@ class BundleBuilder:
         # emitted when explicitly set, keeping journalist bundles byte-identical.
         self.agent_type = agent_type
         self.payload = payload
+        self.spine = None            # optional narrative spine {thesis, beats[]}
         self.published_at = None
         self._datasets = []          # list[dict] (story datasets)
         self._dataset_ids = set()
@@ -483,6 +484,41 @@ class BundleBuilder:
             raise ValueError(
                 f"payload must be a dict/object (got {type(payload).__name__}).")
         self.payload = payload
+        return self
+
+    def set_spine(self, thesis, beats):
+        """Attach an OPTIONAL narrative spine: a `thesis` plus an ordered list of
+        `beats`, each a dict with a non-empty `id` + `question` (and optional `claim`).
+        Visuals reference a beat via add_visual(beat_id=...).
+
+        Emitted by build() ONLY when set, so the default path (which never calls this)
+        stays byte-identical. Validates eagerly so authoring typos fail loudly: thesis a
+        non-empty str, beats a non-empty list, each beat id/question non-empty, beat ids
+        unique. Stores a normalized spine keeping only id/question/claim keys. Chainable."""
+        if not isinstance(thesis, str) or not thesis.strip():
+            raise ValueError("spine thesis must be a non-empty string.")
+        if not isinstance(beats, list) or not beats:
+            raise ValueError("spine beats must be a non-empty list.")
+        norm, seen = [], set()
+        for i, beat in enumerate(beats):
+            if not isinstance(beat, dict):
+                raise ValueError(f"spine beat {i} must be a dict.")
+            bid, question = beat.get("id"), beat.get("question")
+            if not isinstance(bid, str) or not bid.strip():
+                raise ValueError(f"spine beat {i} requires a non-empty string id.")
+            if not isinstance(question, str) or not question.strip():
+                raise ValueError(f"spine beat {bid!r} requires a non-empty question.")
+            if bid in seen:
+                raise ValueError(f"duplicate spine beat id: {bid!r}.")
+            seen.add(bid)
+            nb = {"id": bid, "question": question}
+            claim = beat.get("claim")
+            if claim is not None:
+                if not isinstance(claim, str):
+                    raise ValueError(f"spine beat {bid!r} claim must be a string.")
+                nb["claim"] = claim
+            norm.append(nb)
+        self.spine = {"thesis": thesis, "beats": norm}
         return self
 
     # --- datasets ---
@@ -716,7 +752,7 @@ class BundleBuilder:
 
     def add_control_for(self, envelope, ds_id=None, caption=None, visual_id=None,
                         callout=None, annotations=None, x_title=None, y_title=None,
-                        tooltip=None, title=None):
+                        tooltip=None, title=None, beat_id=None):
         """Ship a DECOMPOSITION beat from a catalog.derive.control_for envelope: the derived
         dataset AND its certified `decomposition` badge (relationship "decomposition";
         total_r / adjusted_r / share), with lineage and methodology_note AUTO-STAMPED — the
@@ -773,7 +809,7 @@ class BundleBuilder:
             label_key="label", n=envelope["n"], new_id=new_id, derived_from=derived_from,
             provenance_meta=provenance_meta, note=note, caption=caption, x_title=x_title,
             y_title=y_title, tooltip=tooltip, visual_id=visual_id, callout=callout,
-            annotations=annotations, title=title,
+            annotations=annotations, title=title, beat_id=beat_id,
         )
 
     @staticmethod
@@ -1005,7 +1041,8 @@ class BundleBuilder:
     # --- visuals ---
 
     def add_visual(self, dataset_id, caption, vega_lite, visual_id=None,
-                   callout=None, annotations=None, stats=None, title=None):
+                   callout=None, annotations=None, stats=None, title=None,
+                   beat_id=None):
         """Escape hatch: add an arbitrary Vega-Lite visual over a shipped dataset.
 
         Does NOT inject `data` into the spec (the renderer wires the dataset rows in and
@@ -1058,6 +1095,8 @@ class BundleBuilder:
             vis["annotations"] = annotations
         if stats is not None:
             vis["stats"] = stats
+        if beat_id is not None:
+            vis["beat_id"] = beat_id
         self._visuals.append(vis)
         return vis["id"]
 
@@ -1123,7 +1162,7 @@ class BundleBuilder:
     def add_scatter(self, dataset_id, x, y, caption, stats_from,
                     color=None, x_title=None, y_title=None, tooltip=None,
                     visual_id=None, callout=None, annotations=None, robustness=None,
-                    x_scale=None, y_scale=None, title=None):
+                    x_scale=None, y_scale=None, title=None, beat_id=None):
         """Add a scatter whose `stats` block is COMPUTED from the shipped rows.
 
         `stats_from=(col_a, col_b)` names the two numeric columns to correlate; this method
@@ -1185,7 +1224,7 @@ class BundleBuilder:
         }
         return self.add_visual(
             dataset_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=stats, title=title,
+            callout=callout, annotations=annotations, stats=stats, title=title, beat_id=beat_id,
         )
 
     # --- multivariate helpers (model badge + multidimensional visuals) ---
@@ -1193,7 +1232,7 @@ class BundleBuilder:
     def add_regression(self, outcome_id, predictor_ids, year=None, on=None,
                        caption=None, x_title=None, y_title=None, tooltip=None,
                        visual_id=None, callout=None, annotations=None,
-                       ds_id=None, log_skewed=True, lead=None, title=None):
+                       ds_id=None, log_skewed=True, lead=None, title=None, beat_id=None):
         """Ship a MULTIVARIATE finding: a certified `model` badge + a legible visual.
 
         Runs catalog.derive.multi_regress(outcome_id, predictor_ids, year=, on=) to fit a
@@ -1270,13 +1309,13 @@ class BundleBuilder:
             derived_from=[outcome_id] + list(predictor_ids), provenance_meta=provenance_meta,
             note=note, lead=lead, caption=caption, x_title=x_title, y_title=y_title,
             tooltip=tooltip, visual_id=visual_id, callout=callout, annotations=annotations,
-            title=title,
+            title=title, beat_id=beat_id,
         )
 
     def _emit_regression(self, *, outcome_field, pred_fields, stats_block, pred_stats,
                          rows, columns, year_tag, new_id, derived_from, provenance_meta,
                          note, lead, caption, x_title, y_title, tooltip, visual_id,
-                         callout, annotations, title=None, label_field=None):
+                         callout, annotations, title=None, label_field=None, beat_id=None):
         """SHARED downstream of add_regression / add_regression_from_dataset: from a fitted
         envelope (outcome/predictor fields + the regress_from_rows stats block + the RAW
         joined rows), build the added-variable plot, ship the derived dataset (RAW columns +
@@ -1429,7 +1468,7 @@ class BundleBuilder:
         }
         vid = self.add_visual(
             new_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=stats, title=title,
+            callout=callout, annotations=annotations, stats=stats, title=title, beat_id=beat_id,
         )
         self._last_regression = {
             "visual_id": vid, "source_dataset_id": new_id,
@@ -1440,7 +1479,7 @@ class BundleBuilder:
     def add_regression_from_dataset(self, dataset_id, outcome, predictors, caption=None,
                                     lead=None, log_skewed=True, ds_id=None, visual_id=None,
                                     callout=None, annotations=None, x_title=None,
-                                    y_title=None, tooltip=None, title=None):
+                                    y_title=None, tooltip=None, title=None, beat_id=None):
         """FRESH-DATA sibling of add_regression: fit the certified multivariate model on the
         SHIPPED rows of an in-bundle dataset (hand-built via add_fresh_dataset, or any already-
         added dataset) instead of joining catalog ids.
@@ -1475,7 +1514,7 @@ class BundleBuilder:
             derived_from=[dataset_id], provenance_meta=self._fresh_source_meta(dataset_id),
             note=note, lead=lead, caption=caption, x_title=x_title, y_title=y_title,
             tooltip=tooltip, visual_id=visual_id, callout=callout, annotations=annotations,
-            title=title, label_field=env["label_field"],
+            title=title, beat_id=beat_id, label_field=env["label_field"],
         )
 
     def _fresh_regress_envelope(self, dataset_id, outcome, predictors, log_skewed):
@@ -1578,7 +1617,7 @@ class BundleBuilder:
     def add_residual_plot(self, outcome_id, predictor_ids, year=None, on=None,
                           caption=None, visual_id=None, callout=None, annotations=None,
                           ds_id=None, log_skewed=True, top=6, x_title=None, y_title=None,
-                          tooltip=None, title=None):
+                          tooltip=None, title=None, beat_id=None):
         """Ship a STRUCTURE-FIRST "who defies the joint model" finding.
 
         Runs the SAME certified multi_regress fit add_regression runs, then ships a
@@ -1647,13 +1686,13 @@ class BundleBuilder:
             derived_from=[outcome_id] + list(predictor_ids), provenance_meta=provenance_meta,
             note=note, top=top, caption=caption, x_title=x_title, y_title=y_title,
             tooltip=tooltip, visual_id=visual_id, callout=callout, annotations=annotations,
-            title=title,
+            title=title, beat_id=beat_id,
         )
 
     def _emit_residual_plot(self, *, outcome_field, pred_fields, stats_block, pred_stats,
                             rows, columns, year_tag, new_id, derived_from, provenance_meta,
                             note, top, caption, x_title, y_title, tooltip, visual_id,
-                            callout, annotations, title=None):
+                            callout, annotations, title=None, beat_id=None):
         """SHARED downstream of add_residual_plot / add_residual_plot_from_dataset: from a
         fitted envelope, build the residuals-as-subject dataset (RAW columns +
         predicted/residual/residual_z via residuals_from_rows), attach the certified model
@@ -1786,7 +1825,7 @@ class BundleBuilder:
         }
         vid = self.add_visual(
             new_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=stats, title=title,
+            callout=callout, annotations=annotations, stats=stats, title=title, beat_id=beat_id,
         )
         self._last_residual_plot = {"visual_id": vid, "source_dataset_id": new_id}
         return vid
@@ -1794,7 +1833,7 @@ class BundleBuilder:
     def add_residual_plot_from_dataset(self, dataset_id, outcome, predictors, caption=None,
                                        log_skewed=True, ds_id=None, top=6, visual_id=None,
                                        callout=None, annotations=None, x_title=None,
-                                       y_title=None, tooltip=None, title=None):
+                                       y_title=None, tooltip=None, title=None, beat_id=None):
         """FRESH-DATA sibling of add_residual_plot: fit the SAME certified model on the shipped
         rows of an in-bundle dataset, then ship predicted/residual/residual_z (via
         residuals_from_rows) and the actual-vs-predicted visual — identical downstream to
@@ -1822,13 +1861,13 @@ class BundleBuilder:
             derived_from=[dataset_id], provenance_meta=self._fresh_source_meta(dataset_id),
             note=note, top=top, caption=caption, x_title=x_title, y_title=y_title,
             tooltip=tooltip, visual_id=visual_id, callout=callout, annotations=annotations,
-            title=title,
+            title=title, beat_id=beat_id,
         )
 
     def add_within_regression(self, outcome_id, predictor_ids, entities=None, on=None,
                               log_skewed=True, caption=None, visual_id=None, callout=None,
                               annotations=None, ds_id=None, x_title=None, y_title=None,
-                              tooltip=None, title=None):
+                              tooltip=None, title=None, beat_id=None):
         """Ship a WITHIN-ENTITY (fixed-effects) panel finding: a certified within `model`
         badge + the classic within/FE trajectory visual.
 
@@ -1914,13 +1953,13 @@ class BundleBuilder:
             new_id=new_id, derived_from=[outcome_id] + list(predictor_ids),
             provenance_meta=provenance_meta, note=note, caption=caption, x_title=x_title,
             y_title=y_title, tooltip=tooltip, visual_id=visual_id, callout=callout,
-            annotations=annotations, title=title,
+            annotations=annotations, title=title, beat_id=beat_id,
         )
 
     def _emit_within_regression(self, *, entity_field, outcome_field, pred_fields,
                                 stats_block, pred_stats, rows, columns, new_id, derived_from,
                                 provenance_meta, note, caption, x_title, y_title, tooltip,
-                                visual_id, callout, annotations, title=None):
+                                visual_id, callout, annotations, title=None, beat_id=None):
         """SHARED downstream of add_within_regression / add_within_regression_from_dataset:
         from a within-fit envelope (entity/outcome/predictor fields + the within stats block
         with pooled_betas + the RAW panel rows), ship the panel dataset (entity key + year +
@@ -2032,7 +2071,7 @@ class BundleBuilder:
         }
         vid = self.add_visual(
             new_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=badge, title=title,
+            callout=callout, annotations=annotations, stats=badge, title=title, beat_id=beat_id,
         )
         self._last_within = {"visual_id": vid, "source_dataset_id": new_id,
                              "n_entities": stats_block.get("n_entities")}
@@ -2041,7 +2080,7 @@ class BundleBuilder:
     def add_within_regression_from_dataset(self, dataset_id, entity, outcome, predictors,
                                            log_skewed=True, caption=None, ds_id=None,
                                            visual_id=None, callout=None, annotations=None,
-                                           x_title=None, y_title=None, tooltip=None, title=None):
+                                           x_title=None, y_title=None, tooltip=None, title=None, beat_id=None):
         """FRESH-DATA sibling of add_within_regression: fit the certified within-entity
         (fixed-effects) model on the SHIPPED panel rows of an in-bundle dataset, demeaning by
         the `entity` column, instead of inner-joining catalog ids.
@@ -2087,7 +2126,7 @@ class BundleBuilder:
             columns=[entity, "year"], new_id=new_id, derived_from=[dataset_id],
             provenance_meta=self._fresh_source_meta(dataset_id), note=note, caption=caption,
             x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
-            callout=callout, annotations=annotations, title=title,
+            callout=callout, annotations=annotations, title=title, beat_id=beat_id,
         )
 
     def _fresh_within_envelope(self, dataset_id, entity, outcome, predictors, log_skewed):
@@ -2167,7 +2206,7 @@ class BundleBuilder:
     def add_decomposition(self, outcome_id, focal_id, adjustor_ids, year="auto", on=None,
                           log_skewed=True, caption=None, visual_id=None, callout=None,
                           annotations=None, ds_id=None, x_title=None, y_title=None,
-                          tooltip=None, title=None):
+                          tooltip=None, title=None, beat_id=None):
         """Ship a DESCRIPTIVE association-decomposition finding: a certified `decomposition`
         badge + a legible scatter of the unadjusted association the badge decomposes.
 
@@ -2243,13 +2282,14 @@ class BundleBuilder:
             label_key="label", n=res["n"], new_id=new_id,
             derived_from=[outcome_id, focal_id] + adjustor_ids, provenance_meta=provenance_meta,
             note=note, caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
-            visual_id=visual_id, callout=callout, annotations=annotations, title=title,
+            visual_id=visual_id, callout=callout, annotations=annotations, title=title, beat_id=beat_id,
         )
 
     def _emit_decomposition(self, *, outcome_field, focal_field, adj_fields, stats_block,
                             rows, entity_key, has_year, label_key, n, new_id, derived_from,
                             provenance_meta, note, caption, x_title, y_title, tooltip,
-                            visual_id, callout, annotations, title=None, label_field=None):
+                            visual_id, callout, annotations, title=None, label_field=None,
+                            beat_id=None):
         """SHARED downstream of add_decomposition / add_decomposition_from_dataset: from a
         decomposition envelope (the decompose_association stats block + the RAW rows), ship the
         cross-section dataset (entity key + year + RAW outcome/focal/adjustor columns), attach
@@ -2362,7 +2402,7 @@ class BundleBuilder:
         }
         vid = self.add_visual(
             new_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=badge, title=title,
+            callout=callout, annotations=annotations, stats=badge, title=title, beat_id=beat_id,
         )
         self._last_decomposition = {
             "visual_id": vid, "source_dataset_id": new_id,
@@ -2374,7 +2414,7 @@ class BundleBuilder:
     def add_decomposition_from_dataset(self, dataset_id, outcome, focal, adjustors,
                                        log_skewed=True, caption=None, ds_id=None,
                                        visual_id=None, callout=None, annotations=None,
-                                       x_title=None, y_title=None, tooltip=None, title=None):
+                                       x_title=None, y_title=None, tooltip=None, title=None, beat_id=None):
         """FRESH-DATA sibling of add_decomposition: fit the certified descriptive
         association-decomposition on the SHIPPED rows of an in-bundle dataset instead of
         joining catalog ids.
@@ -2431,12 +2471,12 @@ class BundleBuilder:
             label_key="label", n=core["n"], new_id=new_id, derived_from=[dataset_id],
             provenance_meta=self._fresh_source_meta(dataset_id), note=note, caption=caption,
             x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
-            callout=callout, annotations=annotations, title=title, label_field=label_field,
+            callout=callout, annotations=annotations, title=title, beat_id=beat_id, label_field=label_field,
         )
 
     def add_concentration(self, dataset_id, value, top_k=None, caption=None, category=None,
                           visual_id=None, callout=None, annotations=None,
-                          x_title=None, y_title=None, tooltip=None, title=None):
+                          x_title=None, y_title=None, tooltip=None, title=None, beat_id=None):
         """Ship a CERTIFIED descriptive concentration/inequality summary over one column of an
         ALREADY-IN-BUNDLE dataset: the Gini coefficient of `value` and (optionally) the share
         of its total held by the top `top_k` rows.
@@ -2549,7 +2589,7 @@ class BundleBuilder:
 
         vid = self.add_visual(
             dataset_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=badge, title=title,
+            callout=callout, annotations=annotations, stats=badge, title=title, beat_id=beat_id,
         )
         self._last_concentration = {
             "visual_id": vid, "source_dataset_id": dataset_id,
@@ -2561,7 +2601,7 @@ class BundleBuilder:
 
     def add_period_return(self, dataset_id, price, period, caption=None, visual_id=None,
                           callout=None, annotations=None, x_title=None, y_title=None,
-                          tooltip=None, title=None):
+                          tooltip=None, title=None, beat_id=None):
         """Ship a CERTIFIED descriptive period-return summary over an ALREADY-IN-BUNDLE dataset:
         the ordered %-change series of a price/level column `price` across the ordering column
         `period`, plus the total period return (last / first - 1).
@@ -2639,7 +2679,7 @@ class BundleBuilder:
 
         vid = self.add_visual(
             dataset_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=badge, title=title,
+            callout=callout, annotations=annotations, stats=badge, title=title, beat_id=beat_id,
         )
         self._last_period_return = {
             "visual_id": vid, "source_dataset_id": dataset_id,
@@ -2650,7 +2690,7 @@ class BundleBuilder:
 
     def add_historical_percentile(self, dataset_id, move, observed=None, caption=None,
                                   visual_id=None, callout=None, annotations=None, x_title=None,
-                                  y_title=None, tooltip=None, title=None):
+                                  y_title=None, tooltip=None, title=None, beat_id=None):
         """Ship a CERTIFIED descriptive historical-percentile summary over an ALREADY-IN-BUNDLE
         dataset: where a single observed value sits within the historical distribution of one
         numeric column `move` — the percentile rank (a univariate statistic like gini/top_k_share).
@@ -2737,7 +2777,7 @@ class BundleBuilder:
 
         vid = self.add_visual(
             dataset_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=badge, title=title,
+            callout=callout, annotations=annotations, stats=badge, title=title, beat_id=beat_id,
         )
         self._last_historical_percentile = {
             "visual_id": vid, "source_dataset_id": dataset_id,
@@ -2749,7 +2789,7 @@ class BundleBuilder:
     def add_categorical_decomposition(self, outcome_id, group_id, year=None, on=None,
                                       caption=None, visual_id=None, callout=None,
                                       annotations=None, ds_id=None, x_title=None,
-                                      y_title=None, tooltip=None, title=None):
+                                      y_title=None, tooltip=None, title=None, beat_id=None):
         """Ship a DESCRIPTIVE between-group variance-decomposition finding: a certified
         `categorical_decomposition` badge (eta^2 — the share of a continuous outcome's variance
         accounted for by a CATEGORICAL grouping) + a box plot of the outcome by group.
@@ -2814,13 +2854,13 @@ class BundleBuilder:
             entity_key=entity_key, has_year=has_year, label_key="label", new_id=new_id,
             derived_from=[outcome_id, group_id], provenance_meta=provenance_meta, note=note,
             caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
-            visual_id=visual_id, callout=callout, annotations=annotations, title=title,
+            visual_id=visual_id, callout=callout, annotations=annotations, title=title, beat_id=beat_id,
         )
 
     def add_categorical_decomposition_from_dataset(self, dataset_id, outcome, group,
                                                    caption=None, ds_id=None, visual_id=None,
                                                    callout=None, annotations=None, x_title=None,
-                                                   y_title=None, tooltip=None, title=None):
+                                                   y_title=None, tooltip=None, title=None, beat_id=None):
         """FRESH-DATA sibling of add_categorical_decomposition: fit the certified eta^2 between-
         group decomposition on the SHIPPED rows of an in-bundle dataset instead of joining
         catalog ids.
@@ -2874,13 +2914,13 @@ class BundleBuilder:
             entity_key=None, has_year=False, label_key=None, new_id=new_id,
             derived_from=[dataset_id], provenance_meta=self._fresh_source_meta(dataset_id),
             note=note, caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
-            visual_id=visual_id, callout=callout, annotations=annotations, title=title,
+            visual_id=visual_id, callout=callout, annotations=annotations, title=title, beat_id=beat_id,
         )
 
     def _emit_categorical_decomposition(self, *, outcome_field, group_field, stats, rows,
                                         entity_key, has_year, label_key, new_id, derived_from,
                                         provenance_meta, note, caption, x_title, y_title, tooltip,
-                                        visual_id, callout, annotations, title=None):
+                                        visual_id, callout, annotations, title=None, beat_id=None):
         """SHARED downstream of add_categorical_decomposition / *_from_dataset: from an eta^2
         envelope (the eta_squared_from_rows stats dict + the RAW rows), ship the dataset (entity
         key + year + the RAW outcome (number) + the RAW group (categorical, shipped as a string)),
@@ -2969,7 +3009,7 @@ class BundleBuilder:
 
         vid = self.add_visual(
             new_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=badge, title=title,
+            callout=callout, annotations=annotations, stats=badge, title=title, beat_id=beat_id,
         )
         self._last_categorical_decomposition = {
             "visual_id": vid, "source_dataset_id": new_id,
@@ -2981,7 +3021,7 @@ class BundleBuilder:
     def add_typology(self, feature_ids, k=None, year=None, on=None, caption=None,
                      visual_id=None, callout=None, annotations=None, ds_id=None,
                      min_n=4, x_title=None, y_title=None, tooltip=None,
-                     profile_labels=None, title=None):
+                     profile_labels=None, title=None, beat_id=None):
         """Ship a STRUCTURE-FIRST "the population falls into N distinct profiles" finding.
 
         Joins the feature datasets into one cross-section, deterministically clusters the
@@ -3044,13 +3084,13 @@ class BundleBuilder:
             provenance_meta=provenance_meta, note_prefix=note_prefix, caption=caption,
             x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
             callout=callout, annotations=annotations, profile_labels=profile_labels,
-            title=title,
+            title=title, beat_id=beat_id,
         )
 
     def _emit_typology(self, *, rows, feat_fields, ekey, chosen_year, label_lookup, k,
                        new_id, derived_from, provenance_meta, note_prefix, caption,
                        x_title, y_title, tooltip, visual_id, callout, annotations,
-                       profile_labels=None, title=None):
+                       profile_labels=None, title=None, beat_id=None):
         """SHARED downstream of add_typology / add_typology_from_dataset: apply the right-skew
         auto-log transform rule, pick k (the deterministic silhouette pick via the SAME
         _typology_pick_k), cluster via cluster_entities, ship the derived dataset (entity key +
@@ -3185,7 +3225,7 @@ class BundleBuilder:
         }
         vid = self.add_visual(
             new_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, title=title,
+            callout=callout, annotations=annotations, title=title, beat_id=beat_id,
         )
         self._last_typology = {"visual_id": vid, "source_dataset_id": new_id,
                                "k": resolved_k, "features": list(feat_fields)}
@@ -3194,7 +3234,7 @@ class BundleBuilder:
     def add_typology_from_dataset(self, dataset_id, features, k=None, caption=None,
                                   ds_id=None, min_n=4, visual_id=None, callout=None,
                                   annotations=None, x_title=None, y_title=None, tooltip=None,
-                                  profile_labels=None, title=None):
+                                  profile_labels=None, title=None, beat_id=None):
         """FRESH-DATA sibling of add_typology: cluster the entities of an in-bundle dataset by
         its `features` columns (>= 2) instead of joining catalog feature datasets.
 
@@ -3251,7 +3291,7 @@ class BundleBuilder:
             provenance_meta=self._fresh_source_meta(dataset_id), note_prefix=note_prefix,
             caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
             visual_id=visual_id, callout=callout, annotations=annotations,
-            profile_labels=profile_labels, title=title,
+            profile_labels=profile_labels, title=title, beat_id=beat_id,
         )
 
     @staticmethod
@@ -3360,7 +3400,7 @@ class BundleBuilder:
 
     def add_change_point(self, series_id, entity=None, value=None, caption=None,
                          visual_id=None, callout=None, annotations=None, ds_id=None,
-                         x_title=None, y_title=None, tooltip=None, title=None):
+                         x_title=None, y_title=None, tooltip=None, title=None, beat_id=None):
         """Ship a STRUCTURE-FIRST "the trend breaks into N segments" finding.
 
         Slices ONE entity's time series out of a catalog panel, deterministically segments
@@ -3490,7 +3530,7 @@ class BundleBuilder:
             resolved_entity=resolved_entity, new_id=new_id, derived_from=[series_id],
             provenance_meta=provenance_meta, source_desc=source_desc, caption=caption,
             x_title=x_title, y_title=y_title, tooltip=tooltip, visual_id=visual_id,
-            callout=callout, annotations=annotations, title=title,
+            callout=callout, annotations=annotations, title=title, beat_id=beat_id,
         )
         # Auto-add the parent FULL (the whole time range — never trim; a change point needs
         # every year) so derived_from=[series_id] resolves. Done AFTER the emitter so a series
@@ -3502,7 +3542,7 @@ class BundleBuilder:
     def _emit_change_point(self, *, shipped, ekey, lcol, vcol, label_label, resolved_entity,
                            new_id, derived_from, provenance_meta, source_desc, caption,
                            x_title, y_title, tooltip, visual_id, callout, annotations,
-                           title=None):
+                           title=None, beat_id=None):
         """SHARED downstream of add_change_point / add_change_point_from_dataset: segment the
         already-built (verbatim-float) `shipped` rows via segment_series_from_rows, attach the
         `segment`/`fitted` columns, ship the derived dataset, and add the layered change-point
@@ -3607,7 +3647,7 @@ class BundleBuilder:
         }
         vid = self.add_visual(
             new_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, title=title,
+            callout=callout, annotations=annotations, title=title, beat_id=beat_id,
         )
         self._last_change_point = {"visual_id": vid, "source_dataset_id": new_id,
                                    "break_years": break_years, "n_segments": n_segments}
@@ -3616,7 +3656,7 @@ class BundleBuilder:
     def add_change_point_from_dataset(self, dataset_id, value, entity=None, caption=None,
                                       ds_id=None, visual_id=None, callout=None,
                                       annotations=None, x_title=None, y_title=None,
-                                      tooltip=None, title=None):
+                                      tooltip=None, title=None, beat_id=None):
         """FRESH-DATA sibling of add_change_point: segment ONE entity's (year, `value`) series
         out of an in-bundle dataset instead of a catalog panel.
 
@@ -3697,13 +3737,13 @@ class BundleBuilder:
             resolved_entity=resolved_entity, new_id=new_id, derived_from=[dataset_id],
             provenance_meta=self._fresh_source_meta(dataset_id), source_desc=source_desc,
             caption=caption, x_title=x_title, y_title=y_title, tooltip=tooltip,
-            visual_id=visual_id, callout=callout, annotations=annotations, title=title,
+            visual_id=visual_id, callout=callout, annotations=annotations, title=title, beat_id=beat_id,
         )
 
     def add_bubble(self, dataset_id, x, y, size, color=None, caption=None,
                    stats_from=None, x_title=None, y_title=None, size_title=None,
                    color_title=None, tooltip=None, visual_id=None, callout=None,
-                   annotations=None, robustness=None, title=None):
+                   annotations=None, robustness=None, title=None, beat_id=None):
         """A 3-4 dimensional scatter: x, y, size (and optional continuous color).
 
         Maps a third (and optional fourth) measure onto a point's AREA and color so a
@@ -3761,14 +3801,14 @@ class BundleBuilder:
             caption = f"{y} vs {x}, sized by {size}" + (f" and colored by {color}." if color else ".")
         return self.add_visual(
             dataset_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=stats, title=title,
+            callout=callout, annotations=annotations, stats=stats, title=title, beat_id=beat_id,
         )
 
     def add_small_multiples(self, dataset_id, x, y, facet, caption=None,
                             mark="circle", stats_from=None, columns_per_row=None,
                             x_title=None, y_title=None, tooltip=None,
                             visual_id=None, callout=None, annotations=None,
-                            robustness=None, title=None):
+                            robustness=None, title=None, beat_id=None):
         """Faceted small-multiples: the x->y relationship repeated across `facet` groups.
 
         Emits a Vega-Lite `facet` (column) view — the frontend renders composite/faceted
@@ -3829,7 +3869,7 @@ class BundleBuilder:
             caption = f"{y} vs {x}, faceted by {facet} — one small panel per group."
         return self.add_visual(
             dataset_id, caption, spec, visual_id=visual_id,
-            callout=callout, annotations=annotations, stats=stats, title=title,
+            callout=callout, annotations=annotations, stats=stats, title=title, beat_id=beat_id,
         )
 
     # --- stats recompute (the anti-drift core) ---
@@ -3906,6 +3946,8 @@ class BundleBuilder:
             bundle["finding"] = self.finding
         if self.expectation:
             bundle["expectation"] = self.expectation
+        if self.spine:
+            bundle["spine"] = self.spine
         # Genre seam (OPTIONAL): only ADD these keys when set so the journalist/default
         # path is byte-identical (absence of agent_type == journalist; never stamped).
         if self.agent_type:

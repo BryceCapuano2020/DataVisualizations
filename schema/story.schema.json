@@ -79,6 +79,34 @@
     "payload": {
       "type": "object",
       "description": "OPTIONAL, deliberately-loose extension point for genre-specific output. Validated only as a generic object (no strict inner schema yet) so a non-journalist agent can attach structured genre output without changing the contract. Data-integrity rules are NOT relaxed for anything inside payload — datasets/visuals/stats remain the only sourced, recomputed surfaces."
+    },
+    "spine": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["thesis", "beats"],
+      "description": "OPTIONAL narrative spine: the story's thesis plus an ordered list of beats (question + optional claim), each with a stable `id`. Visuals reference a beat via `beat_id`. Purely additive narrative scaffolding — imposes no data-integrity constraints.",
+      "properties": {
+        "thesis": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The single throughline the story argues."
+        },
+        "beats": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Ordered beats. Each beat poses a `question` and optionally lands a `claim`; visuals attach to a beat by its `id`.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "question"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1, "description": "Stable beat identifier referenced by visual.beat_id." },
+              "question": { "type": "string", "minLength": 1, "description": "The question this beat answers." },
+              "claim": { "type": "string", "description": "OPTIONAL. The claim the beat lands." }
+            }
+          }
+        }
+      }
     }
   },
 
@@ -495,6 +523,11 @@
         "stats": {
           "$ref": "#/$defs/Stats",
           "description": "OPTIONAL. A statistical-honesty badge for relational charts (scatter/bubble): the measured association as a descriptive statistic, never a cause. Lets the frontend render a 'curiosity, not causation' badge."
+        },
+        "beat_id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "OPTIONAL. Reference to a top-level `spine.beats[].id`, attaching this visual to a narrative beat."
         }
       }
     },
