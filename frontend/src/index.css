@@ -211,10 +211,13 @@ body {
   transform: none;
 }
 
-/* Line draw-on: the stroke paints from start to finish */
+/* Line draw-on: the stroke paints from start to finish. Each line path is stamped
+ * pathLength="1" in Chart.tsx, so a dasharray/offset of 1 spans the WHOLE path
+ * regardless of its real pixel length — a long, jagged series can't outrun a fixed
+ * dash and end up clipped. */
 .chart-embed svg .mark-line path {
-  stroke-dasharray: 2400;
-  stroke-dashoffset: 2400;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
 }
 .chart-embed.chart-in svg .mark-line path {
   animation: chart-draw 1.5s cubic-bezier(0.45, 0.05, 0.2, 1) 0.15s forwards;

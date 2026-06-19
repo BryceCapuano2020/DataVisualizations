@@ -90,6 +90,25 @@ export const Chart: React.FC<ChartProps> = ({ dataset, spec, annotations }) => {
     [formatTooltip],
   );
 
+  // Normalize every line path to a unit length so the CSS draw-on (dasharray:1)
+  // spans the whole stroke no matter its real pixel length — without this a long,
+  // jagged series exceeds the fixed dash and its tail stays hidden ("blocked off").
+  // Re-stamp on every Vega re-render (resize rebuilds the SVG paths) via a
+  // MutationObserver; it watches childList only, so our attribute writes don't recurse.
+  useEffect(() => {
+    const host = wrapRef.current;
+    if (!host) return;
+    const stamp = () => {
+      host.querySelectorAll<SVGPathElement>('.mark-line path').forEach(p => {
+        if (p.getAttribute('pathLength') !== '1') p.setAttribute('pathLength', '1');
+      });
+    };
+    stamp();
+    const obs = new MutationObserver(stamp);
+    obs.observe(host, { childList: true, subtree: true });
+    return () => obs.disconnect();
+  }, []);
+
   // Reveal + run the SVG entrance animations once the chart scrolls into view.
   // A timeout safety net guarantees the chart is never left hidden if it sits
   // below the fold and is never scrolled to (or IntersectionObserver is absent).
