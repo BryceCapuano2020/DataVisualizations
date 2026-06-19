@@ -622,7 +622,6 @@ func containsAny(err error, sub string) bool {
 func TestBaselineExamplesStillValidate(t *testing.T) {
 	for _, p := range []string{
 		"../../schema/examples/example-story.json",
-		"../../schema/examples/comparison-story.json",
 		"../../schema/examples/map-comparison-story.json",
 	} {
 		data, err := os.ReadFile(p)

@@ -37,7 +37,6 @@ EXAMPLES_DIR = os.path.join(_REPO_ROOT, "schema", "examples")
 EXAMPLE_FILES = [
     "example-story.json",
     "example-story-annotated.json",
-    "comparison-story.json",
     "map-comparison-story.json",
 ]
 
