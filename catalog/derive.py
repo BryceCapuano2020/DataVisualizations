@@ -12,7 +12,8 @@ Pearson and its duplicate-key guard so the integrity gate recomputes identical n
 Importable API (other agents reuse this):
 
     from catalog.derive import (
-        multi_join, per_capita, ratio, index_to_base, residualize
+        multi_join, per_capita, ratio, index_to_base, residualize,
+        join_sources, control_for,   # one-call synthesis wrappers (multi-source / control-for)
     )
 
 Each builder returns a dict with at least:
@@ -2366,6 +2367,172 @@ def categorical_decompose(id_outcome, id_group, value_outcome=None, value_group=
         "columns": columns,
         "rows": rows,
         "n": stats["n"],
+        "stats": stats,
+    }
+
+
+# ---------------------------------------------------------------------------
+# One-call synthesis wrappers. These collapse the multi-step dances above into a
+# single call so multi-source synthesis and mechanism-decomposition are the path of
+# LEAST resistance, not a hand-improvised script. They add NO new math — each wraps a
+# certified core verbatim — and emit a derived dataset carrying full lineage
+# (derived_from = the root source ids) ready to hand straight to BundleBuilder.
+# ---------------------------------------------------------------------------
+
+def _slice_year(rows, on_keys, year):
+    """Optionally narrow joined `rows` to a single cross-section, matching the
+    decompose_association/multi_regress convention exactly. Returns (rows, resolved_year).
+
+    year: None keeps every row; "auto" picks the year maximizing n (only when 'year' is a
+    join key); a concrete YYYY slices to it (string match — years are string-typed in the
+    CSVs). With no 'year' in the key the rows are already a cross-section and year is ignored.
+    """
+    if year is None or "year" not in on_keys:
+        return rows, None
+    if str(year) == "auto":
+        counts = {}
+        for r in rows:
+            counts[r["year"]] = counts.get(r["year"], 0) + 1
+        if not counts:
+            return rows, None
+        resolved = max(counts, key=lambda y: (counts[y], y))
+    else:
+        resolved = str(year)
+    return [r for r in rows if r.get("year") == resolved], resolved
+
+
+def join_sources(ids, on=None, year=None, normalize_by=None, values=None,
+                 out_field=None, data_dir=None):
+    """Inner-join N catalog sources on their shared key in ONE call, with optional
+    single-year cross-section and optional auto-normalization — the synthesis move the
+    agent kept improvising as a multi_join + slice + per_capita/ratio dance.
+
+    ids:          >= 2 catalog dataset ids. The shared join key is auto-detected as the
+                  key columns common to ALL inputs (e.g. [iso3, year] or [fips, year]);
+                  pass `on` to override.
+    year:         None (pooled, all rows), "auto" (the cross-section maximizing n), or a
+                  concrete YYYY — same convention as decompose_association/multi_regress.
+                  Ignored when 'year' is not in the join key.
+    normalize_by: optional dataset id (which MUST be one of `ids`) to use as a denominator,
+                  auto-deriving a normalized metric `out_field` = first_value / denominator
+                  per row (per-capita when it's a population, an intensity/ratio otherwise).
+                  Rows where the denominator is zero are dropped (undefined). The first id
+                  in `ids` is the numerator.
+    values:       optional list parallel to `ids` giving each source's value column; default
+                  each dataset's first value column.
+    out_field:    name for the normalized column (default "per_<denominator_field>").
+
+    Returns a badge-ready derived dataset envelope::
+
+        {
+          "op": "join_sources",
+          "ids": [...], "derived_from": [...root source ids...],
+          "on": [str, ...],            # string-typed join keys carried on every row
+          "value_fields": [str, ...],  # one column per input (named by id, '-'->'_')
+          "normalized_field": str|None,
+          "year": str|None,            # resolved cross-section year (or None if pooled)
+          "columns": [...], "rows": [...], "n": int,
+        }
+
+    The math is multi_join (+ the per_capita/ratio core when normalizing) verbatim, so the
+    integrity gate recomputes identical numbers from the shipped rows.
+    """
+    res = multi_join(ids, on=on, values=values, data_dir=data_dir)
+    rows, resolved_year = _slice_year(res["rows"], res["on"], year)
+    field_names = list(res["value_fields"])
+
+    normalized_field = None
+    if normalize_by is not None:
+        if normalize_by not in ids:
+            raise ValueError(
+                f"normalize_by={normalize_by!r} must be one of the joined ids {list(ids)}")
+        if normalize_by == ids[0]:
+            raise ValueError(
+                "normalize_by names the numerator (the first id); pick a denominator source")
+        num_field = field_names[0]                  # the first source is the numerator
+        den_field = _safe_field(normalize_by)       # multi_join names columns by safe id
+        normalized_field = out_field or f"per_{den_field}"
+        kept = []
+        for r in rows:
+            den = r[den_field]
+            if den == 0:
+                continue  # division undefined — drop (mirrors per_capita/ratio)
+            nr = dict(r)
+            nr[normalized_field] = r[num_field] / den
+            kept.append(nr)
+        rows = kept
+
+    columns = list(res["on"]) + field_names
+    if normalized_field:
+        columns.append(normalized_field)
+    if "label" in res["columns"]:
+        columns.append("label")
+    return {
+        "op": "join_sources",
+        "ids": list(ids),
+        "derived_from": list(ids),
+        "on": res["on"],
+        "value_fields": field_names,
+        "normalize_by": normalize_by,
+        "normalized_field": normalized_field,
+        "year": resolved_year,
+        "columns": columns,
+        "rows": rows,
+        "n": len(rows),
+    }
+
+
+def control_for(id_outcome, id_predictor, confound_ids, year="auto", on=None,
+                log_skewed=True, values=None, value_outcome=None, value_predictor=None,
+                data_dir=None):
+    """Control a focal predictor's association with an outcome for one or more confounds in
+    ONE call: the decomposition badge (total_r, adjusted_r, share, partial_r) PLUS a
+    badge-ready derived dataset carrying lineage — the mechanism-decomposition move the
+    agent kept improvising as a multi_join + transform + residualize dance.
+
+    Thin wrapper over decompose_association (the certified, STRICTLY DESCRIPTIVE
+    association-decomposition core — no mediation/pathway/causal claim): renames the
+    arguments to the outcome / focal-predictor / confound vocabulary, surfaces the focal's
+    adjusted partial r as `partial_r`, and attaches `derived_from` so the dataset is ready
+    to hand straight to BundleBuilder.
+
+    confound_ids: >= 1 catalog ids to adjust for (the adjustor set Z).
+    year:         "auto" (default — the cross-section maximizing n, avoiding pooled-panel
+                  inflation), a concrete YYYY, or None (keep all joined rows).
+    log_skewed:   auto-log right-skewed positive variables (the shared skew rule).
+
+    Returns an envelope ("op":"control_for") with ids / derived_from / outcome+focal+confound
+    fields / on / year / columns / rows (the RAW joined rows the gate recomputes from) / n /
+    stats {total_r, adjusted_r, partial_r, share_accounted, focal, adjustors, n, warnings}.
+    None when the decomposition is undefined (constant series, singular fit, or n <= k+1).
+    """
+    if not isinstance(confound_ids, (list, tuple)) or len(confound_ids) < 1:
+        raise ValueError("control_for needs at least 1 confound id")
+    res = decompose_association(
+        id_outcome, id_predictor, confound_ids, year=year, on=on, log_skewed=log_skewed,
+        values=values, value_outcome=value_outcome, value_focal=value_predictor,
+        data_dir=data_dir)
+    if res is None:
+        return None
+    ids = res["ids"]
+    stats = dict(res["stats"])
+    # partial_r is the focal's adjusted partial — the headline "does the link survive?".
+    stats["partial_r"] = stats["adjusted_r"]
+    return {
+        "op": "control_for",
+        "ids": ids,
+        "derived_from": list(ids),
+        "outcome_id": id_outcome,
+        "predictor_id": id_predictor,
+        "confound_ids": list(confound_ids),
+        "outcome_field": res["outcome_field"],
+        "predictor_field": res["focal_field"],
+        "confound_fields": res["adjustor_fields"],
+        "on": res["on"],
+        "year": res["year"],
+        "columns": res["columns"],
+        "rows": res["rows"],
+        "n": res["n"],
         "stats": stats,
     }
 

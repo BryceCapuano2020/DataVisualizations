@@ -18,6 +18,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from catalog.derive import (
     multi_join, per_capita, ratio, per_dollar, index_to_base, residualize,
+    join_sources, control_for, decompose_association,
     _ols_simple, _is_right_skewed, _sample_skewness,
 )
 from catalog.join import _pearson
@@ -411,6 +412,178 @@ class TestPooledPanelWarning(unittest.TestCase):
             self.assertFalse(s["pooled"])
             self.assertEqual(s["n_years"], 1)
             self.assertEqual(s["n_entities"], 20)
+
+
+# ---------------------------------------------------------------------------
+# One-call synthesis wrappers: join_sources + control_for.
+# ---------------------------------------------------------------------------
+
+class TestJoinSources(unittest.TestCase):
+
+    def test_shared_key_detected_and_lineage(self):
+        """Auto-detects the [iso3, year] intersection and carries derived_from = root ids."""
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "a", ["iso3", "year", "va"], [
+                ["USA", "2020", "1"], ["FRA", "2020", "2"], ["DEU", "2020", "3"],
+            ])
+            _write_csv(td, "b", ["iso3", "year", "vb"], [
+                ["USA", "2020", "10"], ["FRA", "2020", "20"], ["DEU", "2020", "30"],
+            ])
+            res = join_sources(["a", "b"], data_dir=td)
+            self.assertEqual(res["on"], ["iso3", "year"])
+            self.assertEqual(res["derived_from"], ["a", "b"])
+            self.assertEqual(res["n"], 3)
+            self.assertIsNone(res["normalized_field"])
+            # Join keys are string-typed (CSV-native), values floated.
+            usa = next(r for r in res["rows"] if r["iso3"] == "USA")
+            self.assertIsInstance(usa["iso3"], str)
+            self.assertIsInstance(usa["year"], str)
+            self.assertEqual((usa["a"], usa["b"]), (1.0, 10.0))
+
+    def test_equals_underlying_multi_join(self):
+        """Without slicing/normalizing, join_sources is multi_join verbatim + lineage."""
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "a", ["iso3", "year", "va"], [["USA", "2020", "1"]])
+            _write_csv(td, "b", ["iso3", "year", "vb"], [["USA", "2020", "9"]])
+            mj = multi_join(["a", "b"], data_dir=td)
+            js = join_sources(["a", "b"], data_dir=td)
+            self.assertEqual(js["rows"], mj["rows"])
+            self.assertEqual(js["value_fields"], mj["value_fields"])
+
+    def test_single_year_cross_section(self):
+        """year=YYYY slices the joined panel to that one cross-section."""
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "a", ["iso3", "year", "va"], [
+                ["USA", "2019", "1"], ["USA", "2020", "2"],
+                ["FRA", "2019", "3"], ["FRA", "2020", "4"],
+            ])
+            _write_csv(td, "b", ["iso3", "year", "vb"], [
+                ["USA", "2019", "10"], ["USA", "2020", "20"],
+                ["FRA", "2019", "30"], ["FRA", "2020", "40"],
+            ])
+            res = join_sources(["a", "b"], year=2020, data_dir=td)
+            self.assertEqual(res["year"], "2020")
+            self.assertEqual(res["n"], 2)
+            self.assertTrue(all(r["year"] == "2020" for r in res["rows"]))
+
+    def test_auto_year_picks_max_n(self):
+        with tempfile.TemporaryDirectory() as td:
+            # 2020 has 2 joinable entities, 2019 only 1 -> "auto" picks 2020.
+            _write_csv(td, "a", ["iso3", "year", "va"], [
+                ["USA", "2019", "1"], ["USA", "2020", "2"], ["FRA", "2020", "4"],
+            ])
+            _write_csv(td, "b", ["iso3", "year", "vb"], [
+                ["USA", "2019", "10"], ["USA", "2020", "20"], ["FRA", "2020", "40"],
+            ])
+            res = join_sources(["a", "b"], year="auto", data_dir=td)
+            self.assertEqual(res["year"], "2020")
+            self.assertEqual(res["n"], 2)
+
+    def test_normalize_by_per_capita_path(self):
+        """normalize_by names a denominator -> a per-capita/ratio column = first/denominator."""
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "emissions", ["iso3", "year", "co2"], [
+                ["USA", "2020", "1000"], ["FRA", "2020", "300"],
+            ])
+            _write_csv(td, "pop", ["iso3", "year", "population"], [
+                ["USA", "2020", "100"], ["FRA", "2020", "60"],
+            ])
+            res = join_sources(["emissions", "pop"], normalize_by="pop", data_dir=td)
+            self.assertEqual(res["normalized_field"], "per_pop")
+            self.assertIn("per_pop", res["columns"])
+            usa = next(r for r in res["rows"] if r["iso3"] == "USA")
+            self.assertAlmostEqual(usa["per_pop"], 10.0)   # 1000/100
+            fra = next(r for r in res["rows"] if r["iso3"] == "FRA")
+            self.assertAlmostEqual(fra["per_pop"], 5.0)    # 300/60
+            # Matches per_capita() exactly (same denominator core).
+            pc = per_capita("emissions", "pop", data_dir=td)
+            pc_usa = next(r for r in pc["rows"] if r["iso3"] == "USA")
+            self.assertAlmostEqual(usa["per_pop"], pc_usa["per_capita"])
+
+    def test_normalize_skips_zero_denominator(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "x", ["iso3", "year", "x"], [
+                ["USA", "2020", "1000"], ["ZZZ", "2020", "5"],
+            ])
+            _write_csv(td, "den", ["iso3", "year", "d"], [
+                ["USA", "2020", "100"], ["ZZZ", "2020", "0"],  # zero denom -> dropped
+            ])
+            res = join_sources(["x", "den"], normalize_by="den", out_field="rate",
+                               data_dir=td)
+            self.assertEqual(res["normalized_field"], "rate")
+            self.assertEqual(res["n"], 1)
+
+    def test_normalize_by_must_be_a_joined_id(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "a", ["iso3", "year", "va"], [["USA", "2020", "1"]])
+            _write_csv(td, "b", ["iso3", "year", "vb"], [["USA", "2020", "2"]])
+            with self.assertRaises(ValueError):
+                join_sources(["a", "b"], normalize_by="not-joined", data_dir=td)
+
+    def test_normalize_by_cannot_be_the_numerator(self):
+        with tempfile.TemporaryDirectory() as td:
+            _write_csv(td, "a", ["iso3", "year", "va"], [["USA", "2020", "1"]])
+            _write_csv(td, "b", ["iso3", "year", "vb"], [["USA", "2020", "2"]])
+            with self.assertRaises(ValueError):
+                join_sources(["a", "b"], normalize_by="a", data_dir=td)
+
+
+class TestControlFor(unittest.TestCase):
+
+    def _write_confound_case(self, td, n=60):
+        """outcome & predictor both ride a confound -> total_r high, partial_r ~ 0."""
+        iso = [f"C{i:03d}" for i in range(n)]
+        confound = [float(i) for i in range(n)]
+        noise_o = [((i * 7) % 11) - 5 for i in range(n)]
+        noise_p = [((i * 5) % 13) - 6 for i in range(n)]
+        outcome = [3.0 * c + no for c, no in zip(confound, noise_o)]
+        predictor = [2.0 * c + npz for c, npz in zip(confound, noise_p)]
+        _write_csv(td, "outcome", ["iso3", "year", "v"],
+                   [[iso[i], "2020", f"{outcome[i]}"] for i in range(n)])
+        _write_csv(td, "predictor", ["iso3", "year", "v"],
+                   [[iso[i], "2020", f"{predictor[i]}"] for i in range(n)])
+        _write_csv(td, "confound", ["iso3", "year", "v"],
+                   [[iso[i], "2020", f"{confound[i]}"] for i in range(n)])
+
+    def test_decomposition_and_lineage(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._write_confound_case(td)
+            res = control_for("outcome", "predictor", ["confound"], data_dir=td)
+            self.assertEqual(res["op"], "control_for")
+            self.assertEqual(res["derived_from"], ["outcome", "predictor", "confound"])
+            self.assertEqual(res["confound_ids"], ["confound"])
+            s = res["stats"]
+            # The confound accounts for the bulk of the association.
+            self.assertGreater(abs(s["total_r"]), 0.6)
+            self.assertLess(abs(s["adjusted_r"]), 0.25)
+            self.assertGreater(s["share_accounted"], 0.5)
+            # partial_r is surfaced as the focal's adjusted partial.
+            self.assertEqual(s["partial_r"], s["adjusted_r"])
+
+    def test_stats_equal_underlying_decompose_association(self):
+        """control_for must wrap decompose_association's certified core verbatim."""
+        with tempfile.TemporaryDirectory() as td:
+            self._write_confound_case(td)
+            wrapped = control_for("outcome", "predictor", ["confound"], data_dir=td)
+            core = decompose_association("outcome", "predictor", ["confound"], data_dir=td)
+            self.assertAlmostEqual(wrapped["stats"]["total_r"], core["stats"]["total_r"],
+                                   places=12)
+            self.assertAlmostEqual(wrapped["stats"]["adjusted_r"],
+                                   core["stats"]["adjusted_r"], places=12)
+            self.assertAlmostEqual(wrapped["stats"]["share_accounted"],
+                                   core["stats"]["share_accounted"], places=12)
+            self.assertEqual(wrapped["rows"], core["rows"])
+
+    def test_requires_a_confound(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._write_confound_case(td, n=10)
+            with self.assertRaises(ValueError):
+                control_for("outcome", "predictor", [], data_dir=td)
+
+    def test_none_when_underdetermined(self):
+        with tempfile.TemporaryDirectory() as td:
+            self._write_confound_case(td, n=3)  # n <= k+1 -> no model
+            self.assertIsNone(control_for("outcome", "predictor", ["confound"], data_dir=td))
 
 
 if __name__ == "__main__":
