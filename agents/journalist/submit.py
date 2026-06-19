@@ -60,6 +60,7 @@ from core import genre as genre_core
 # here keeps resolve("market-research") working locally — key-free, no POST needed.
 import agents.journalist.genre  # noqa: F401 — import for the self-registration side effect
 import agents.market_research.genre  # noqa: F401 — register the market-research genre too
+import agents.industry_forecaster.genre  # noqa: F401 — register the industry-forecaster genre
 
 # Shared POST-size guard (single source of truth; genre-neutral, now under core/).
 from core import bundle_size
