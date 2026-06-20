@@ -185,6 +185,16 @@ class TestShallowBeat(unittest.TestCase):
         out = _of(coherence.run_coherence_checks(b), "coherence-shallow-beat")
         self.assertEqual(out, [])
 
+    def test_lone_visual_on_derived_dataset_is_not_shallow(self):
+        # b2's lone visual binds a single-source DERIVED device (e.g. a change-point /
+        # typology series) with no stats badge — an analytical cut, not a bare display.
+        b = _clean_bundle()
+        del b["visuals"][1]["stats"]
+        b["datasets"].append({"id": "derived", "derived_from": ["ds2"]})
+        b["visuals"][1]["dataset_id"] = "derived"
+        out = _of(coherence.run_coherence_checks(b), "coherence-shallow-beat")
+        self.assertEqual(out, [])
+
     def test_lone_visual_with_stats_badge_is_not_shallow(self):
         # _clean_bundle's b2 visual already carries stats.relationship — a certified cut.
         out = _of(coherence.run_coherence_checks(_clean_bundle()), "coherence-shallow-beat")

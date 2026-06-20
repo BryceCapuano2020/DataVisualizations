@@ -226,10 +226,12 @@ def _check_thin_synthesis(bundle, findings):
 def _check_shallow_beats(bundle, spine, findings):
     """coherence-shallow-beat (warn): a non-FIRST beat carried by exactly one visual
     that is a bare display chart — no stats badge (no certified analytical cut) and a
-    single root source (no join). Vertical depth: every beat past the establishing one
-    should earn a second lens, an analytical cut, or a cross-source join. The first beat
-    is the deliberate context/establishing beat and is always exempt. Fires at most once
-    per shallow beat; a no-op without `beats` (no first-beat exemption to anchor on)."""
+    dataset bound DIRECTLY to a raw root (no derivation). A derived dataset (join, cluster
+    typology, change-point/segmented series) is itself an analytical cut and is NOT shallow;
+    only a raw-root display with no badge is. Vertical depth: every beat past the
+    establishing one should earn a second lens, an analytical cut, or a derived device.
+    The first beat is the deliberate context/establishing beat and is always exempt. Fires
+    at most once per shallow beat; a no-op without `beats` (no first-beat exemption)."""
     beats = spine.get("beats") if isinstance(spine.get("beats"), list) else []
     beat_ids = [b["id"] for b in beats
                 if isinstance(b, dict) and isinstance(b.get("id"), str)]
@@ -251,9 +253,10 @@ def _check_shallow_beats(bundle, spine, findings):
         stats = v.get("stats")
         if isinstance(stats, dict) and stats.get("relationship"):
             continue  # a certified analytical cut — not shallow.
-        did = v.get("dataset_id")
-        if isinstance(did, str) and len(_root_datasets(bundle, did)) >= 2:
-            continue  # a cross-source join — not shallow.
+        ds = _dataset_by_id(bundle, v.get("dataset_id"))
+        derived = ds.get("derived_from") if isinstance(ds, dict) else None
+        if isinstance(derived, list) and derived:
+            continue  # a derived device (join/typology/change-point) — not shallow.
         findings.append(Finding(
             "coherence-shallow-beat", SEVERITY["coherence-shallow-beat"],
             f"spine beat {beat_id!r} is a lone display chart with no second lens, "
