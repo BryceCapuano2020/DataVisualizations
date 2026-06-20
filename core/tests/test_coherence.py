@@ -39,7 +39,9 @@ def _source(i):
 
 
 def _clean_bundle():
-    """One thesis, two beats, two visuals each on a beat, each binding a real source."""
+    """One thesis, two beats, two visuals each on a beat, each binding a real source.
+    b1 is the exempt establishing beat; b2's visual carries a stats badge (a certified
+    analytical cut) so it is deep, not a shallow lone display chart."""
     return {
         "spine": {
             "thesis": "a clear throughline",
@@ -51,7 +53,8 @@ def _clean_bundle():
         "datasets": [_source(1), _source(2)],
         "visuals": [
             {"id": "v1", "beat_id": "b1", "dataset_id": "ds1"},
-            {"id": "v2", "beat_id": "b2", "dataset_id": "ds2"},
+            {"id": "v2", "beat_id": "b2", "dataset_id": "ds2",
+             "stats": {"relationship": "regression"}},
         ],
     }
 
@@ -153,6 +156,43 @@ class TestThinSynthesis(unittest.TestCase):
         b["datasets"] = b["datasets"][:4]
         b["visuals"] = b["visuals"][:4]
         out = _of(coherence.run_coherence_checks(b), "coherence-thin-synthesis")
+        self.assertEqual(out, [])
+
+
+class TestShallowBeat(unittest.TestCase):
+    def test_first_beat_lone_bare_chart_is_exempt(self):
+        # Strip b2's badge so b1 (first) and b2 are both lone bare single-source charts.
+        b = _clean_bundle()
+        del b["visuals"][1]["stats"]
+        out = _of(coherence.run_coherence_checks(b), "coherence-shallow-beat")
+        # Only the non-first beat warns; the first establishing beat is exempt.
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].where, "b2")
+
+    def test_non_first_lone_bare_single_source_chart_warns(self):
+        b = _clean_bundle()
+        del b["visuals"][1]["stats"]  # b2 becomes a lone bare display chart.
+        out = _of(coherence.run_coherence_checks(b), "coherence-shallow-beat")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].severity, "warn")
+        self.assertEqual(out[0].where, "b2")
+
+    def test_two_visuals_on_beat_is_not_shallow(self):
+        b = _clean_bundle()
+        del b["visuals"][1]["stats"]
+        # A second lens on b2 — deep by construction.
+        b["visuals"].append({"id": "v3", "beat_id": "b2", "dataset_id": "ds1"})
+        out = _of(coherence.run_coherence_checks(b), "coherence-shallow-beat")
+        self.assertEqual(out, [])
+
+    def test_lone_visual_with_stats_badge_is_not_shallow(self):
+        # _clean_bundle's b2 visual already carries stats.relationship — a certified cut.
+        out = _of(coherence.run_coherence_checks(_clean_bundle()), "coherence-shallow-beat")
+        self.assertEqual(out, [])
+
+    def test_no_spine_no_shallow_finding(self):
+        out = _of(coherence.run_coherence_checks({"visuals": [], "datasets": []}),
+                  "coherence-shallow-beat")
         self.assertEqual(out, [])
 
 

@@ -42,6 +42,7 @@ SEVERITY = {
     "coherence-empty-beat": "warn",       # a beat no chart answers
     "coherence-orphan-source": "warn",    # a cited root source doing no work
     "coherence-thin-synthesis": "warn",   # many sources cited, none joined
+    "coherence-shallow-beat": "warn",     # a non-first beat is a lone bare display chart
 }
 
 # A bundle citing at least this many distinct root sources, while joining none, is
@@ -218,6 +219,47 @@ def _check_thin_synthesis(bundle, findings):
     ))
 
 
+def _check_shallow_beats(bundle, spine, findings):
+    """coherence-shallow-beat (warn): a non-FIRST beat carried by exactly one visual
+    that is a bare display chart — no stats badge (no certified analytical cut) and a
+    single root source (no join). Vertical depth: every beat past the establishing one
+    should earn a second lens, an analytical cut, or a cross-source join. The first beat
+    is the deliberate context/establishing beat and is always exempt. Fires at most once
+    per shallow beat; a no-op without `beats` (no first-beat exemption to anchor on)."""
+    beats = spine.get("beats") if isinstance(spine.get("beats"), list) else []
+    beat_ids = [b["id"] for b in beats
+                if isinstance(b, dict) and isinstance(b.get("id"), str)]
+    if len(beat_ids) < 2:
+        return  # nothing past the exempt first beat.
+
+    # Map each beat to the visuals referencing it.
+    by_beat = {}
+    for v in _visuals(bundle):
+        bid = v.get("beat_id")
+        if isinstance(bid, str):
+            by_beat.setdefault(bid, []).append(v)
+
+    for beat_id in beat_ids[1:]:  # first beat is always exempt.
+        vis = by_beat.get(beat_id, [])
+        if len(vis) != 1:
+            continue  # 0 visuals = empty-beat's concern; 2+ = deep by construction.
+        v = vis[0]
+        stats = v.get("stats")
+        if isinstance(stats, dict) and stats.get("relationship"):
+            continue  # a certified analytical cut — not shallow.
+        did = v.get("dataset_id")
+        if isinstance(did, str) and len(_root_datasets(bundle, did)) >= 2:
+            continue  # a cross-source join — not shallow.
+        findings.append(Finding(
+            "coherence-shallow-beat", SEVERITY["coherence-shallow-beat"],
+            f"spine beat {beat_id!r} is a lone display chart with no second lens, "
+            f"analytical cut, or join — past the establishing beat, deepen it with a "
+            f"second visual (another lens on the same question), a certified stats cut, "
+            f"or a cross-source join.",
+            beat_id,
+        ))
+
+
 # ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
@@ -237,4 +279,5 @@ def run_coherence_checks(bundle):
     _check_beat_wiring(bundle, spine, findings)
     _check_orphan_sources(bundle, findings)
     _check_thin_synthesis(bundle, findings)
+    _check_shallow_beats(bundle, spine, findings)
     return findings
