@@ -91,15 +91,6 @@ export const site = {
   },
 
   /**
-   * Expectation → reveal labels. `flip` strikes a wrong prior; `structure`
-   * frames a flat prior the finding adds texture to (see FindingReveal).
-   */
-  findingReveal: {
-    flip: { expectation: 'What most people assume', finding: 'Actually' },
-    structure: { expectation: "You'd expect", finding: 'The shape in the data' },
-  },
-
-  /**
    * Provenance / sourcing vocabulary, shared across the source list, the
    * per-chart transparency footer, and the market-research header.
    */
