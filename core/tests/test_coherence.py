@@ -196,5 +196,52 @@ class TestShallowBeat(unittest.TestCase):
         self.assertEqual(out, [])
 
 
+class TestConvergence(unittest.TestCase):
+    def _four_beats(self, visuals):
+        return {
+            "spine": {"thesis": "t", "beats": [{"id": f"b{i}"} for i in range(1, 5)]},
+            "datasets": [_source(i) for i in range(1, 5)],
+            "visuals": visuals,
+        }
+
+    def test_four_disjoint_beats_warn_once(self):
+        # Each beat draws a different source; no beat shares with any other.
+        b = self._four_beats([
+            {"id": f"v{i}", "beat_id": f"b{i}", "dataset_id": f"ds{i}"}
+            for i in range(1, 5)
+        ])
+        out = _of(coherence.run_coherence_checks(b), "coherence-no-convergence")
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0].severity, "warn")
+
+    def test_hub_beat_joining_two_others_is_silent(self):
+        # b4's visual binds a dataset derived from b1's and b2's sources — a hub
+        # sharing source identity with >= 2 other beats.
+        b = self._four_beats([
+            {"id": "v1", "beat_id": "b1", "dataset_id": "ds1"},
+            {"id": "v2", "beat_id": "b2", "dataset_id": "ds2"},
+            {"id": "v3", "beat_id": "b3", "dataset_id": "ds3"},
+            {"id": "v4", "beat_id": "b4", "dataset_id": "joined"},
+        ])
+        b["datasets"].append({"id": "joined", "derived_from": ["ds1", "ds2"]})
+        out = _of(coherence.run_coherence_checks(b), "coherence-no-convergence")
+        self.assertEqual(out, [])
+
+    def test_three_disjoint_beats_below_threshold_silent(self):
+        b = {
+            "spine": {"thesis": "t", "beats": [{"id": f"b{i}"} for i in range(1, 4)]},
+            "datasets": [_source(i) for i in range(1, 4)],
+            "visuals": [{"id": f"v{i}", "beat_id": f"b{i}", "dataset_id": f"ds{i}"}
+                        for i in range(1, 4)],
+        }
+        out = _of(coherence.run_coherence_checks(b), "coherence-no-convergence")
+        self.assertEqual(out, [])
+
+    def test_no_spine_no_convergence_finding(self):
+        out = _of(coherence.run_coherence_checks({"visuals": [], "datasets": []}),
+                  "coherence-no-convergence")
+        self.assertEqual(out, [])
+
+
 if __name__ == "__main__":
     unittest.main()

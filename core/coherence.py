@@ -43,11 +43,15 @@ SEVERITY = {
     "coherence-orphan-source": "warn",    # a cited root source doing no work
     "coherence-thin-synthesis": "warn",   # many sources cited, none joined
     "coherence-shallow-beat": "warn",     # a non-first beat is a lone bare display chart
+    "coherence-no-convergence": "warn",   # a 4+ beat spine never reconnects its threads
 }
 
 # A bundle citing at least this many distinct root sources, while joining none, is
 # breadth-without-synthesis (charting sources side by side instead of joining them).
 THIN_SYNTHESIS_MIN_SOURCES = 5
+
+# Only spines this large are expected to converge; a focused 2-3 beat story never is.
+CONVERGENCE_MIN_BEATS = 4
 
 
 # ---------------------------------------------------------------------------
@@ -260,6 +264,47 @@ def _check_shallow_beats(bundle, spine, findings):
         ))
 
 
+def _check_convergence(bundle, spine, findings):
+    """coherence-no-convergence (warn, once): an ambitious spine (>= CONVERGENCE_MIN_BEATS
+    beats) where NO beat reconnects the threads. A beat "converges" when its source-identity
+    set shares >= 1 source identity with at least 2 OTHER beats — a hub touching multiple
+    threads (a payoff/synthesis beat). Source IDENTITY (not raw dataset id) is used so a join
+    deriving from another beat's source counts as sharing, mirroring _check_thin_synthesis.
+    A no-op below threshold; fires at most once for the whole bundle."""
+    beats = spine.get("beats") if isinstance(spine.get("beats"), list) else []
+    beat_ids = [b["id"] for b in beats
+                if isinstance(b, dict) and isinstance(b.get("id"), str)]
+    if len(beat_ids) < CONVERGENCE_MIN_BEATS:
+        return  # a focused 2-3 beat story is never expected to converge.
+
+    # Source-identity set per beat: union over its visuals' root-dataset identities.
+    by_beat = {}
+    for v in _visuals(bundle):
+        bid = v.get("beat_id")
+        did = v.get("dataset_id")
+        if isinstance(bid, str) and isinstance(did, str):
+            ids = {_source_identity(bundle, r) for r in _root_datasets(bundle, did)}
+            by_beat.setdefault(bid, set()).update(ids)
+
+    # A beat converges if it shares >= 1 source identity with >= 2 other beats.
+    for bid in beat_ids:
+        srcs = by_beat.get(bid)
+        if not srcs:
+            continue  # no visuals/sources — cannot be a hub.
+        shared = sum(1 for other in beat_ids
+                     if other != bid and srcs & by_beat.get(other, set()))
+        if shared >= 2:
+            return  # a converging hub exists — the threads reconnect.
+
+    findings.append(Finding(
+        "coherence-no-convergence", SEVERITY["coherence-no-convergence"],
+        f"the spine's {len(beat_ids)} beats stay parallel — no beat draws on the data of 2+ "
+        f"other beats, so the threads never reconnect into one joined claim. Add a "
+        f"convergence/payoff beat that JOINS entities from earlier beats (or confirm the "
+        f"throughline is genuinely a single focused population).",
+    ))
+
+
 # ---------------------------------------------------------------------------
 # Entry point.
 # ---------------------------------------------------------------------------
@@ -280,4 +325,5 @@ def run_coherence_checks(bundle):
     _check_orphan_sources(bundle, findings)
     _check_thin_synthesis(bundle, findings)
     _check_shallow_beats(bundle, spine, findings)
+    _check_convergence(bundle, spine, findings)
     return findings
