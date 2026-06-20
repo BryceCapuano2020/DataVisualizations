@@ -180,7 +180,10 @@ voice on one throughline is what a 20-source piece needs, and you hold it by sep
 
 The coherence gate names these failures so you can fix them: **`coherence-dangling-beat`** (FATAL
 — a visual `beat_id` with no matching beat) plus WARNs **`coherence-orphan-visual`**,
-**`coherence-empty-beat`**, **`coherence-orphan-source`**, and **`coherence-thin-synthesis`**.
+**`coherence-empty-beat`**, **`coherence-orphan-source`**, **`coherence-thin-synthesis`**,
+**`coherence-shallow-beat`** (a non-establishing beat carried by one bare display chart — no stats
+badge, single source — needs a second lens or join), and **`coherence-no-convergence`** (a 4+ beat
+spine where no beat draws on the data of 2+ other beats — the threads never reconnect).
 
 ---
 
@@ -920,6 +923,18 @@ Rules for the arc:
   the same throughline from different angles; do not pad with a second view of the same metric.
 - **No repeats.** Each beat adds a new dimension (a new time span, geography, metric, or
   normalization). Don't show the same metric two ways back to back.
+- **Depth is two modes — breadth alone is neither.** More beats ≠ deeper.
+  - **Vertical depth.** Past the establishing first beat, every beat earns a **second lens, a
+    certified analytical cut (a stats badge), or a cross-source join**. A beat carried by one bare
+    display chart is thin (the `coherence-shallow-beat` WARN).
+  - **Convergence.** An ambitious multi-beat spine must not stay a **parallel list** of
+    disconnected illustrations of the same adjective. At least one beat **reconnects the threads**
+    — a payoff/synthesis beat that JOINS entities introduced by earlier beats (the
+    `coherence-no-convergence` WARN on a 4+ beat spine where nothing converges). "More complex
+    throughline" means the beats **interlock into one argument**, not four independent panels.
+  - **Anti-pattern.** N parallel beats each proving *"X is not uniform"* on a fresh axis, never
+    touching each other, is **breadth posing as depth**. Convergence is about JOINING threads, not
+    adding beats — source/chart count stays an OUTCOME, never a target.
 - **Captions are the connective tissue** — one factual sentence each; read top-to-bottom they
   form a coherent, prose-free, causation-free spine.
 - **Vary chart types** for rhythm. At least one visual must encode **3+ dimensions**
