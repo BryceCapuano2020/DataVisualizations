@@ -118,12 +118,6 @@ export const HomeFeed: React.FC = () => {
     <div className="min-h-screen">
       {/* ── Masthead (full-bleed rules, content to the container) ───────────── */}
       <header>
-        <div className="border-b border-surface-border">
-          <div className={`${CONTAINER} flex items-center justify-between py-2.5`}>
-            <span className="kicker">{site.masthead.utilityLeft}</span>
-            <span className="kicker hidden sm:inline">{site.masthead.utilityRight}</span>
-          </div>
-        </div>
 
         <div className="border-b border-surface-border">
           <div className={`${CONTAINER} flex flex-col gap-7 py-10 sm:flex-row sm:items-end sm:justify-between sm:py-12`}>
@@ -169,23 +163,6 @@ export const HomeFeed: React.FC = () => {
           </ul>
         )}
       </main>
-
-      {/* ── Footer band ────────────────────────────────────────────────────── */}
-      {/* Mirrors the masthead lockup: wordmark left, the mission line right. */}
-      <footer className="mt-8 border-t border-surface-border bg-surface-raised/40">
-        <div className={`${CONTAINER} flex flex-col gap-7 py-12 sm:flex-row sm:items-end sm:justify-between sm:py-14`}>
-          <Wordmark as="span" size="md" />
-          <p className="max-w-md font-serif text-sm leading-relaxed text-ink-muted sm:text-right">
-            {site.footer.about}
-          </p>
-        </div>
-        <div className="border-t border-surface-border">
-          <div className={`${CONTAINER} flex flex-col gap-1.5 py-5 sm:flex-row sm:items-center sm:justify-between`}>
-            <span className="kicker">{site.footer.copyright(new Date().getFullYear())}</span>
-            <span className="kicker">{site.footer.promise}</span>
-          </div>
-        </div>
-      </footer>
     </div>
   );
 };
