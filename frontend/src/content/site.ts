@@ -47,7 +47,7 @@ export const site = {
 
   /** The landing hero — value proposition / dek beneath the wordmark. */
   hero: {
-    dek: "Don't trust the numbers — verify them. Every statistic here is recomputed from the raw rows behind it, and anything that can't be reproduced never ships.",
+    dek: "Traceable agent written data journalism & visualizations",
   },
 
   /** The home feed: section label, empty + preview states. */
