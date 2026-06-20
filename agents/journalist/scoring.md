@@ -163,6 +163,15 @@ a target** — padding the spine with off-thesis beats to inflate breadth is bre
 sake and pulls the Synthesis score DOWN, not up (the `coherence-thin-synthesis` WARN flags many
 sources with nothing joined). The unit is the join, not the source.
 
+**Interlock (the top of the band is one argument, not parallel threads).** Beyond joins-per-beat,
+the top band asks whether the beats **interlock**. A spine whose beats stay PARALLEL — each
+independently joining sources but never reconnecting — sits BELOW one with a **convergence/payoff
+beat** that reconnects >= 2 prior threads into a single joined claim (the `coherence-no-convergence`
+WARN flags a >= 4-beat spine where no beat draws on >= 2 others). Likewise a spine carrying a bare
+display-only beat past the establishing one (no second lens/cut/join) sits below a uniformly
+multi-lens one (the `coherence-shallow-beat` WARN). Convergence is still an outcome of a genuinely
+interlocking thesis, never a target.
+
 ## Composite and hard gates
 
 **Hard gates (apply first — a gate failure disqualifies the candidate no matter how high `r` or the
@@ -178,9 +187,12 @@ composite is):**
   coherence gate (`core/coherence.py`, runs in submit when the bundle carries a `spine`) makes a
   **`coherence-dangling-beat` FATAL** — a visual whose `beat_id` matches no spine beat fails the
   bundle. Its WARNs — `coherence-orphan-visual` (a visual on no beat), `coherence-empty-beat` (a
-  beat with no evidence), `coherence-orphan-source` (a source serving no beat), and
-  `coherence-thin-synthesis` (many sources but nothing joined) — are not fatal, but each is a
-  structural defect that should **pull the Synthesis score down**: an orphan/empty/thin spine is a
+  beat with no evidence), `coherence-orphan-source` (a source serving no beat),
+  `coherence-thin-synthesis` (many sources but nothing joined), `coherence-shallow-beat` (a
+  non-establishing beat carried by one bare display chart, no second lens), and
+  `coherence-no-convergence` (a >= 4-beat spine whose beats never reconnect on shared data) — are
+  not fatal, but each is a structural defect that should **pull the Synthesis score down**: an
+  orphan/empty/thin/shallow/non-converging spine is a
   chart-dump masquerading as a multi-beat synthesis, not the joined-panels-on-one-thesis shape that
   earns a 3.
 - (Either lowest-band score is fatal on its own. These mirror Prime directive 1: surprise is the
