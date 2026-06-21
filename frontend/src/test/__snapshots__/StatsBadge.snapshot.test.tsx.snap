@@ -1,0 +1,680 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`StatsBadge snapshots > categorical_decomposition 1`] = `
+<div>
+  <div
+    class="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5"
+  >
+    <div
+      class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+    >
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent"
+      >
+        <span
+          class="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+        />
+        Variance share
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        η² = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          34%
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        2
+         groups
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        n = 
+        <span
+          class="tabular-nums"
+        >
+          168
+        </span>
+      </span>
+    </div>
+    <p
+      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
+    >
+      The share of the variance in women_parliament_share that has_legislated_quota accounts for — not a claim that the grouping causes it.
+    </p>
+  </div>
+</div>
+`;
+
+exports[`StatsBadge snapshots > concentration 1`] = `
+<div>
+  <div
+    class="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5"
+  >
+    <div
+      class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+    >
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent"
+      >
+        <span
+          class="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+        />
+        Concentration
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        Gini = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          0.61
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        top 
+        5
+         = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          58
+          %
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        n = 
+        <span
+          class="tabular-nums"
+        >
+          194
+        </span>
+      </span>
+    </div>
+    <p
+      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
+    >
+      A description of how unevenly co2_emissions is distributed — not a claim about why.
+    </p>
+  </div>
+</div>
+`;
+
+exports[`StatsBadge snapshots > correlation 1`] = `
+<div>
+  <div
+    class="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5"
+  >
+    <div
+      class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+    >
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent"
+      >
+        <span
+          class="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+        />
+        Correlation
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        r = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          0.62
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        n = 
+        <span
+          class="tabular-nums"
+        >
+          40
+        </span>
+      </span>
+    </div>
+    <p
+      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
+    >
+      An association, not proof of cause — the two measures move together, but this chart does not establish that one drives the other.
+    </p>
+  </div>
+</div>
+`;
+
+exports[`StatsBadge snapshots > correlation with ci and robustness 1`] = `
+<div>
+  <div
+    class="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5"
+  >
+    <div
+      class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+    >
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent"
+      >
+        <span
+          class="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+        />
+        Correlation
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        r = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          0.62
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        n = 
+        <span
+          class="tabular-nums"
+        >
+          40
+        </span>
+      </span>
+      <span
+        aria-label="95% confidence interval [0.41–0.78]"
+        class="text-[12px] text-ink-muted"
+      >
+        95% CI
+         
+        <span
+          class="tabular-nums"
+        >
+          [0.41–0.78]
+        </span>
+      </span>
+      <span
+        aria-label="Leave-one-out range [0.55–0.68]"
+        class="text-[12px] text-ink-muted"
+      >
+        Leave-one-out
+         
+        <span
+          class="tabular-nums"
+        >
+          [0.55–0.68]
+        </span>
+      </span>
+    </div>
+    <p
+      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
+    >
+      An association, not proof of cause — the two measures move together, but this chart does not establish that one drives the other.
+    </p>
+  </div>
+</div>
+`;
+
+exports[`StatsBadge snapshots > decomposition 1`] = `
+<div>
+  <div
+    class="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5"
+  >
+    <div
+      class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+    >
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent"
+      >
+        <span
+          class="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+        />
+        Association decomposition
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        unadjusted r = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          +0.72
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        adjusted r = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          +0.01
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        n = 
+        <span
+          class="tabular-nums"
+        >
+          194
+        </span>
+      </span>
+    </div>
+    <p
+      class="mt-2.5 text-[13px] leading-relaxed text-ink-light"
+    >
+      <span
+        class="font-semibold tabular-nums text-ink"
+      >
+        99
+        %
+      </span>
+       of the
+       
+      co2_per_capita
+      –
+      life_expectancy
+       association is accounted for by
+       
+      <span
+        class="text-ink"
+      >
+        gdp_per_capita
+      </span>
+       (the association attenuates from r=
+      +0.72
+       to r=
+      +0.01
+       after adjusting for it).
+    </p>
+    <p
+      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
+    >
+      A descriptive decomposition of an observed association, not evidence of a causal mechanism — adjusting for these covariates shows how much of the association is statistically accounted for by them, not that they transmit an effect.
+    </p>
+  </div>
+</div>
+`;
+
+exports[`StatsBadge snapshots > historical_percentile 1`] = `
+<div>
+  <div
+    class="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5"
+  >
+    <div
+      class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+    >
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent"
+      >
+        <span
+          class="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+        />
+        Historical percentile
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        <span
+          class="font-semibold tabular-nums"
+        >
+          90th percentile
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        observed = 
+        <span
+          class="tabular-nums"
+        >
+          3.2%
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        n = 
+        <span
+          class="tabular-nums"
+        >
+          250
+        </span>
+      </span>
+      <span
+        class="text-[12px] text-ink-muted"
+      >
+        range
+         
+        <span
+          class="tabular-nums"
+        >
+          [
+          −8.1%
+          , 
+          4.5%
+          ]
+        </span>
+      </span>
+    </div>
+    <p
+      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
+    >
+      Where the observed value sits in its own history — descriptive, not a prediction.
+    </p>
+  </div>
+</div>
+`;
+
+exports[`StatsBadge snapshots > period_return 1`] = `
+<div>
+  <div
+    class="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5"
+  >
+    <div
+      class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+    >
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent"
+      >
+        <span
+          class="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+        />
+        Period return
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        return = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          +21.0%
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light tabular-nums"
+      >
+        2019
+         → 
+        2023
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        n = 
+        <span
+          class="tabular-nums"
+        >
+          5
+        </span>
+         periods
+      </span>
+    </div>
+    <p
+      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
+    >
+      A realized past move over a fixed window — descriptive, not a forecast.
+    </p>
+  </div>
+</div>
+`;
+
+exports[`StatsBadge snapshots > regression (multivariate) 1`] = `
+<div>
+  <div
+    class="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5"
+  >
+    <div
+      class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+    >
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent"
+      >
+        <span
+          class="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+        />
+        Multivariate model
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        R² = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          0.71
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        adj R² = 
+        <span
+          class="tabular-nums"
+        >
+          0.68
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        n = 
+        <span
+          class="tabular-nums"
+        >
+          120
+        </span>
+      </span>
+    </div>
+    <p
+      class="mt-2.5 text-[12.5px] leading-relaxed text-ink-muted"
+    >
+      <span
+        class="font-semibold text-ink-light"
+      >
+        Outcome:
+      </span>
+       
+      life_expectancy
+    </p>
+    <ul
+      class="mt-1.5 space-y-1"
+    >
+      <li
+        class="flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink-light"
+      >
+        <span
+          class="text-ink"
+        >
+          gdp_per_capita
+        </span>
+        <span
+          class="text-[11px] text-ink-muted"
+        >
+          (log)
+        </span>
+        <span
+          class="font-serif tabular-nums text-ink"
+        >
+          β
+           = 
+          <span
+            class="font-semibold"
+          >
+            +0.42
+          </span>
+        </span>
+        <span
+          class="text-[12px] text-ink-muted"
+        >
+          partial r 
+          <span
+            class="tabular-nums"
+          >
+            0.55
+          </span>
+        </span>
+      </li>
+      <li
+        class="flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink-light"
+      >
+        <span
+          class="text-ink"
+        >
+          health_spend
+        </span>
+        <span
+          class="font-serif tabular-nums text-ink"
+        >
+          β
+           = 
+          <span
+            class="font-semibold"
+          >
+            −0.18
+          </span>
+        </span>
+        <span
+          class="text-[11.5px] italic text-ink-muted"
+        >
+          collinear (VIF 
+          6.4
+          )
+        </span>
+      </li>
+    </ul>
+    <p
+      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
+    >
+      A model fit, not proof of cause — these predictors track the outcome together, but the fit does not establish that any one of them drives it.
+    </p>
+  </div>
+</div>
+`;
+
+exports[`StatsBadge snapshots > regression (within-entity) 1`] = `
+<div>
+  <div
+    class="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5"
+  >
+    <div
+      class="flex flex-wrap items-center gap-x-2.5 gap-y-1.5"
+    >
+      <span
+        class="inline-flex items-center gap-1.5 rounded-full bg-accent/15 px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-accent"
+      >
+        <span
+          class="inline-block h-1.5 w-1.5 rounded-full bg-accent"
+        />
+        Within-entity model
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink"
+      >
+        R² = 
+        <span
+          class="font-semibold tabular-nums"
+        >
+          0.12
+        </span>
+      </span>
+      <span
+        class="font-serif text-[15px] text-ink-light"
+      >
+        n = 
+        <span
+          class="tabular-nums"
+        >
+          104
+        </span>
+      </span>
+      <span
+        class="text-[12px] text-ink-muted"
+      >
+        fixed effects
+         · 8 entities
+      </span>
+    </div>
+    <p
+      class="mt-2.5 text-[12.5px] leading-relaxed text-ink-muted"
+    >
+      <span
+        class="font-semibold text-ink-light"
+      >
+        Outcome:
+      </span>
+       
+      happiness
+    </p>
+    <ul
+      class="mt-1.5 space-y-1"
+    >
+      <li
+        class="flex flex-wrap items-baseline gap-x-2 text-[13px] text-ink-light"
+      >
+        <span
+          class="text-ink"
+        >
+          gdp_per_capita
+        </span>
+        <span
+          class="text-[11px] text-ink-muted"
+        >
+          (log)
+        </span>
+        <span
+          class="font-serif tabular-nums text-ink"
+        >
+          within β
+           = 
+          <span
+            class="font-semibold"
+          >
+            +0.11
+          </span>
+        </span>
+        <span
+          class="text-[12px] text-ink-muted"
+        >
+          pooled β 
+          <span
+            class="font-serif tabular-nums"
+          >
+            +0.40
+          </span>
+        </span>
+      </li>
+    </ul>
+    <p
+      class="mt-2 text-[12.5px] leading-relaxed text-ink-muted"
+    >
+      <span
+        class="font-semibold text-ink-light"
+      >
+        Within-entity:
+      </span>
+       each variable is demeaned by its entity, so this is the over-time relationship inside entities (stable entity differences are held out) — it can differ from the cross-entity pattern.
+    </p>
+    <p
+      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
+    >
+      A model fit, not proof of cause — these predictors track the outcome together, but the fit does not establish that any one of them drives it.
+    </p>
+  </div>
+</div>
+`;

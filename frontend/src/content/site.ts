@@ -181,6 +181,17 @@ export const site = {
       signFragile: 'sign flips if one point is dropped',
       ariaLabel: (range: string): string => `Leave-one-out range ${range}`,
     },
+    /**
+     * Copy for the StatInspector shell — the presentational host that surfaces a
+     * certified headline value, its source-byte fingerprint reference, and the
+     * "recomputed by the gate" affordance. `fingerprintPrefix` precedes the
+     * truncated digest; `recomputedByGate` is the trust affordance line.
+     */
+    inspector: {
+      recomputedByGate: 'Recomputed by the gate',
+      rowsPrefix: 'n',
+      fingerprintPrefix: 'source',
+    },
     regression: {
       multivariateLabel: 'Multivariate model',
       withinLabel: 'Within-entity model',

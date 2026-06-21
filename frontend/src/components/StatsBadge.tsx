@@ -7,60 +7,10 @@ import type {
   CategoricalDecomposition,
   PeriodReturn,
   HistoricalPercentile,
-  ConfidenceInterval,
-  Robustness,
 } from '../types/story';
 import { site } from '../content/site';
-import { formatValue, formatFixed, formatConfidenceLevel, formatRange } from '../lib/format';
-
-/**
- * Integrity-certified confidence interval, rendered inline as understated,
- * secondary copy next to the badge's headline statistic. `fmt` is the badge's
- * OWN value formatter, so the interval reads in the same unit/magnitude as the
- * headline (a correlation CI like a correlation, a percent CI like a percent).
- * Renders nothing when `ci` is absent — badges without one are unchanged.
- */
-const CiLine: React.FC<{ ci?: ConfidenceInterval; fmt: (n: number) => string }> = ({ ci, fmt }) => {
-  if (!ci || typeof ci.low !== 'number' || typeof ci.high !== 'number') return null;
-  const level = formatConfidenceLevel(ci.level);
-  const range = formatRange(ci.low, ci.high, fmt);
-  return (
-    <span className="text-[12px] text-ink-muted" aria-label={site.statsBadges.ci.ariaLabel(level, range)}>
-      {site.statsBadges.ci.prefix(level)} <span className="tabular-nums">{range}</span>
-    </span>
-  );
-};
-
-/**
- * Integrity-certified leave-one-out robustness, rendered inline as understated,
- * secondary copy next to the badge's headline statistic — consistent with
- * `CiLine`. `fmt` is the badge's OWN value formatter, so the LOO range reads in
- * the same unit/magnitude as the headline. Surfaces the compact, honest signal:
- * the range the estimate spans across all single-point leave-outs, plus — only
- * for a SIGNED stat whose sign reverses (`sign_meaningful && !sign_stable`) — a
- * short factual "sign flips" marker. Renders nothing when `robustness` is absent.
- */
-const RobustnessLine: React.FC<{ robustness?: Robustness; fmt: (n: number) => string }> = ({
-  robustness,
-  fmt,
-}) => {
-  if (
-    !robustness ||
-    typeof robustness.loo_min !== 'number' ||
-    typeof robustness.loo_max !== 'number'
-  )
-    return null;
-  const range = formatRange(robustness.loo_min, robustness.loo_max, fmt);
-  const fragile = robustness.sign_meaningful === true && robustness.sign_stable === false;
-  return (
-    <span className="text-[12px] text-ink-muted" aria-label={site.statsBadges.robustness.ariaLabel(range)}>
-      {site.statsBadges.robustness.prefix} <span className="tabular-nums">{range}</span>
-      {fragile && (
-        <span className="italic"> · {site.statsBadges.robustness.signFragile}</span>
-      )}
-    </span>
-  );
-};
+import { formatValue, formatFixed } from '../lib/format';
+import { CiLine, RobustnessLine } from './StatInspector';
 
 interface StatsBadgeProps {
   stats: VisualStats;
