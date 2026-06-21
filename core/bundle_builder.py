@@ -91,6 +91,7 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     historical_percentile_from_rows,
     bootstrap_ci,
     leave_one_out_influence,
+    leave_one_out_table,
     BOOTSTRAP_LEVEL,
     BOOTSTRAP_ITERATIONS,
     _ols_multi,
@@ -98,6 +99,12 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     multi_join,
     _safe_field as _derive_safe_field,
 )
+
+# Caps how many per-unit jackknife values a bundle carries inline (a bloat guard).
+# When a badge's leave-out unit count exceeds this, `loo_values` is OMITTED entirely
+# (NOT partially truncated — a partial vector would break the gate's positional,
+# element-wise certification) and a one-line note is logged to stderr.
+MAX_LOO_VALUES = 500
 
 # ---------------------------------------------------------------------------
 # Field-name humanizer — used for axis title fallbacks throughout the builder.
@@ -1309,6 +1316,13 @@ class BundleBuilder:
         the bundle's own gate. It then recomputes the summary with catalog.derive.leave_one_out_influence
         and attaches it as stats["robustness"].
 
+        It ALSO attaches the full per-dropped-unit jackknife VECTOR as
+        stats["robustness"]["loo_values"] (via catalog.derive.leave_one_out_table, aligned to the
+        SAME units the summary uses — per-row positions, or sorted entity ids for within/panel
+        badges). To guard bundle bloat the vector is capped at MAX_LOO_VALUES: when the unit count
+        exceeds the cap, loo_values is OMITTED entirely (never partially truncated — a partial
+        vector would break the gate's positional element-wise check) and a note is logged to stderr.
+
         GRACEFUL no-op: a badge with no recomputable statistic (statistic is None), or whose jackknife
         degenerates (n<3 / too few leave-out units — leave_one_out_influence returns None), simply gets
         NO robustness — absent robustness is valid and a gate no-op. Any unexpected failure is also
@@ -1323,6 +1337,21 @@ class BundleBuilder:
             entity_key = _robustness_entity_key_for_badge(
                 {"datasets": self._datasets}, stats)
             rob = leave_one_out_influence(rows, statistic, entity_key=entity_key)
+            if isinstance(rob, dict):
+                # Co-occurs with the summary (same guards) — attach the per-unit vector,
+                # capped to keep the bundle small. Omit (don't truncate) past the cap.
+                table = leave_one_out_table(rows, statistic, entity_key=entity_key)
+                if isinstance(table, dict):
+                    vals = table["loo_values"]
+                    if len(vals) <= MAX_LOO_VALUES:
+                        rob["loo_values"] = vals
+                    else:
+                        print(
+                            f"[bundle_builder] robustness: omitting loo_values "
+                            f"({len(vals)} units > MAX_LOO_VALUES={MAX_LOO_VALUES}) "
+                            f"to keep the bundle small",
+                            file=sys.stderr,
+                        )
         except Exception:
             return
         if isinstance(rob, dict):

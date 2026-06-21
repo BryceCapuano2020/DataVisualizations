@@ -32,6 +32,7 @@ for p in (_CORE_DIR, _REPO_ROOT):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from core import bundle_builder  # noqa: E402
 from core.bundle_builder import BundleBuilder  # noqa: E402
 from core import integrity  # noqa: E402
 
@@ -251,3 +252,93 @@ def test_small_n_badge_omits_robustness_and_still_certifies():
 
     assert _fatal(bundle) == []
     assert _robustness_findings(bundle) == []
+
+
+# ---------------------------------------------------------------------------
+# loo_values: the PER-UNIT jackknife vector attached alongside the summary (commit B2).
+# ---------------------------------------------------------------------------
+
+def test_correlation_loo_values_align_per_row():
+    """Per-ROW badge -> loo_values has one entry per shipped row, and its finite
+    min/max equal the summary's loo_min / loo_max (the same exhaustive jackknife)."""
+    b = BundleBuilder(slug="loo-corr", title="T", dek="D", topic_tags=["x"])
+    b.set_expectation("We expected x and y to be unrelated.")
+    b.add_fresh_dataset("corr-ds", _SCATTER_COLS, _scatter_rows(),
+                        source_url=_SRC, publisher=_PUB, license=_LIC)
+    b.add_scatter("corr-ds", "x", "y", "x vs y", stats_from=("x", "y"))
+    bundle = b.build()
+
+    rob = bundle["visuals"][0]["stats"]["robustness"]
+    assert "loo_values" in rob, "a per-row badge under the cap must carry loo_values"
+    vals = rob["loo_values"]
+    # Per-row alignment: one value per shipped row (n_units == row count for correlation).
+    assert len(vals) == rob["n"] == rob["n_units"] == 8
+    finite = [v for v in vals if v is not None]
+    assert finite, "the jackknife must produce finite recomputes"
+    # Cross-check the vector against the summary range it was distilled from.
+    assert min(finite) == pytest.approx(rob["loo_min"])
+    assert max(finite) == pytest.approx(rob["loo_max"])
+
+    # Still round-trips: the gate ignores loo_values for now (certification lands later).
+    assert _fatal(bundle) == []
+    assert _robustness_findings(bundle) == []
+
+
+def test_within_loo_values_align_per_entity():
+    """Per-ENTITY (within) badge -> loo_values length is the ENTITY count, not the row count."""
+    b = BundleBuilder(slug="loo-within", title="T", dek="D", topic_tags=["x"])
+    b.set_expectation("We expected the driver not to move the outcome within an entity.")
+    b.add_fresh_dataset("panel-ds", _PANEL_COLS, _panel_rows(),
+                        source_url=_SRC, publisher=_PUB, license=_LIC)
+    b.add_within_regression_from_dataset("panel-ds", "iso3", "outcome", ["driver"],
+                                         caption="outcome on driver, within iso3")
+    bundle = b.build()
+
+    rob = bundle["visuals"][0]["stats"]["robustness"]
+    assert "loo_values" in rob
+    # The unit is the ENTITY (4 iso3 values), NOT the 16 rows.
+    assert len(rob["loo_values"]) == rob["n_units"] == 4
+    assert rob["n"] == 16, "row count is still 16; loo_values aligns to entities, not rows"
+
+    assert _fatal(bundle) == []
+    assert _robustness_findings(bundle) == []
+
+
+def test_loo_values_omitted_and_logged_past_cap(monkeypatch, capsys):
+    """When the unit count exceeds MAX_LOO_VALUES the vector is OMITTED (never truncated)
+    and a one-line bloat note is logged to stderr — the summary still attaches."""
+    monkeypatch.setattr(bundle_builder, "MAX_LOO_VALUES", 2)
+
+    b = BundleBuilder(slug="loo-cap", title="T", dek="D", topic_tags=["x"])
+    b.set_expectation("We expected x and y to be unrelated.")
+    # 8 per-row units > the patched cap of 2.
+    b.add_fresh_dataset("corr-ds", _SCATTER_COLS, _scatter_rows(),
+                        source_url=_SRC, publisher=_PUB, license=_LIC)
+    b.add_scatter("corr-ds", "x", "y", "x vs y", stats_from=("x", "y"))
+    bundle = b.build()
+
+    rob = bundle["visuals"][0]["stats"]["robustness"]
+    assert isinstance(rob, dict), "the summary must still attach when the vector is omitted"
+    assert "loo_values" not in rob, "past the cap the vector is OMITTED, not partially truncated"
+
+    err = capsys.readouterr().err
+    assert "omitting loo_values" in err
+    assert "MAX_LOO_VALUES=2" in err
+
+    # Omission keeps the bundle clean (the gate certifies the summary, ignores loo_values).
+    assert _fatal(bundle) == []
+    assert _robustness_findings(bundle) == []
+
+
+def test_small_n_badge_omits_loo_values_with_robustness():
+    """Degenerate small-n -> no robustness AT ALL (so no loo_values either), no crash."""
+    rows = [{"country": "A", "emissions": 1.0}, {"country": "B", "emissions": 9.0}]
+    b = BundleBuilder(slug="loo-small", title="T", dek="D", topic_tags=["x"])
+    b.set_expectation("We expected the two to be even.")
+    b.add_fresh_dataset("sm-ds", _CONC_COLS, rows,
+                        source_url=_SRC, publisher=_PUB, license=_LIC)
+    b.add_concentration("sm-ds", "emissions")
+    bundle = b.build()
+
+    assert "robustness" not in bundle["visuals"][0]["stats"]
+    assert _fatal(bundle) == []
