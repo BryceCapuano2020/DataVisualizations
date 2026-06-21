@@ -67,9 +67,37 @@ The platform is designed against four specific ways an LLM data story goes wrong
 | **Single-winner-on-collinear** | Crowning one "driver" when predictors are collinear | VIF-gated single-winner lint; collinear decompositions fatal |
 | **Stale data** | A "recent" market move quietly months out of date | `as_of` (RFC3339) required + `mr-as-of` fatal on undated market explainers |
 
-Today these guarantees are enforced by the unit/integration suites cited above (see [Testing](#testing));
-an end-to-end adversarial eval (inject corrupted bundles per failure mode, report catch-rate and
-false-positive-rate) is the next milestone.
+## Adversarial self-test
+
+The gate is measured the way a reviewer would measure it: [`eval/`](eval/) injects corrupted bundles
+into a clean corpus — fabricated stats, smuggled causal/forecast/advice language, broken stat linkage,
+malformed dates — pushes each through the full three-layer gate, and reports catch-rate per failure
+mode plus the false-positive rate on the untouched corpus. Run it with `python3 eval/run_eval.py`
+(stdlib-only, deterministic; machine-readable [`eval/results.json`](eval/results.json)).
+
+| Failure mode | Expected finding | Cases | Caught | Severity |
+|---|---|---:|---:|---|
+| Fabricated `pearson_r` | `stat-verification` | 1 | **1/1** | fatal |
+| Fabricated Gini | `stat-verification` | 1 | **1/1** | fatal |
+| Fabricated period return | `stat-verification` | 2 | **2/2** | fatal |
+| Fabricated percentile rank | `stat-verification` | 2 | **2/2** | fatal |
+| Broken stat linkage | `stat-linkage` | 1 | **1/1** | fatal |
+| Causal language (journalist) | `causation-language` | 3 | **3/3** | fatal |
+| Forecast language (market-research) | `mr-forecast` | 1 | **1/1** | fatal |
+| Advice language (market-research) | `mr-advice` | 1 | **1/1** | fatal |
+| Malformed `as_of` | `mr-as-of` | 1 | **1/1** | fatal |
+
+**Overall false-positive rate: 0% (0/5 clean bundles emitted a fatal finding).** Two more modes —
+`mediation-language` and `categorical-causal-language` — are registered with correct mutators but not
+yet exercised, because no committed example carries a decomposition / eta² badge to corrupt; they wait
+on a richer fixture corpus.
+
+This is a **self-test** (cases designed against the gate, run on the gate). The honest next rung is a
+**benchmark**: cases generated independently of the defense and a comparison axis across systems — the
+same `mutate.py` registry plugs straight in. Two boundaries are surfaced, not hidden: a fabricated
+number stated **only in prose** (no badge) has nothing to recompute and is **not** caught (the prose
+gap), and a **well-formed but months-old `as_of`** is **not** flagged (only missing/malformed dates
+are). See [`docs/NORTHSTAR.md`](docs/NORTHSTAR.md) for where this is heading.
 
 ## How it works
 
