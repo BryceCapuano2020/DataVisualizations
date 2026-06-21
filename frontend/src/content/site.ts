@@ -115,6 +115,26 @@ export const site = {
      */
     auditNote: (rowsLabel: string, sourcesPlural: boolean): string =>
       `${rowsLabel} feeding this chart — every plotted value is listed above and traceable to the source${sourcesPlural ? 's' : ''} cited.`,
+    /**
+     * Source-byte fingerprint section in the expanded panel. Surfaces the SHA-256
+     * of the exact raw bytes behind this chart, so the numbers trace to source.
+     */
+    sourceBytes: 'Source bytes',
+    /** Pretty algorithm label from the fingerprint's `algorithm` field, e.g. "SHA-256". */
+    fingerprintAlgo: (algorithm: string): string =>
+      algorithm === 'sha256' ? 'SHA-256' : algorithm.toUpperCase(),
+    /** Byte-count line. `bytes` is pre-formatted (e.g. "12,345"). */
+    fingerprintBytes: (bytes: string): string => `${bytes} bytes`,
+    /** Multi-file fetch note. `files` is pre-formatted (e.g. "51"). */
+    fingerprintFiles: (files: string): string => `${files} files`,
+    /** aria-label on the digest copy button. `publisher` names the source. */
+    copyDigestAriaLabel: (publisher: string): string =>
+      `Copy the full SHA-256 digest of the ${publisher} source bytes`,
+    /** Transient confirmation after a digest is copied to the clipboard. */
+    copied: 'Copied',
+    /** Honest "we recomputed it" line shown beside the audit note in the panel. */
+    recomputedNote:
+      'Every statistic on this chart was recomputed from exactly these rows at publish and certified by the integrity gate.',
   },
 
   /** "Further reading" section heading. */

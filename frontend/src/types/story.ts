@@ -6,6 +6,27 @@ export interface Column {
 
 export type Row = Record<string, string | number | boolean | null>;
 
+/**
+ * Content fingerprint of the RAW bytes a source served at ingest, carried from
+ * the catalog sidecar so a later --reverify can re-fetch and re-hash to prove the
+ * bundled rows trace to those exact bytes. ONLY root fetched datasets carry it;
+ * DERIVED datasets omit it. Mirrors schema/story.schema.json#/$defs/Dataset.source_fingerprint.
+ */
+export interface SourceFingerprint {
+  /** Hash algorithm (currently always 'sha256'). */
+  algorithm: string;
+  /** Lowercase hex SHA-256 digest of the raw fetched bytes. */
+  digest: string;
+  /** Total length in bytes of the hashed payload. */
+  bytes: number;
+  /** Optional. Number of files combined for a multi-file fetch; absent for a single payload. */
+  files?: number;
+  /** Optional. Retrieval URL of the hashed payload (absent for a multi-file fetch). */
+  url?: string;
+  /** Optional. RFC3339 timestamp when the source bytes were fetched and hashed. */
+  retrieved_at?: string;
+}
+
 export interface Dataset {
   id: string;
   columns: Column[];
@@ -17,6 +38,8 @@ export interface Dataset {
   methodology_note?: string;
   /** IDs of other datasets in this story this one was computed from (e.g. a join). */
   derived_from?: string[];
+  /** Optional source-byte fingerprint; present only on ROOT fetched datasets. */
+  source_fingerprint?: SourceFingerprint;
 }
 
 /**

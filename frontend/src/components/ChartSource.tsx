@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import type { Dataset, Visual } from '../types/story';
+import type { Dataset, SourceFingerprint, Visual } from '../types/story';
 import { site } from '../content/site';
 
 interface ChartSourceProps {
@@ -64,6 +64,61 @@ const Chip: React.FC<{ children: React.ReactNode; tone?: 'muted' | 'accent' }> =
   </span>
 );
 
+// Source bytes behind a chart: the dataset's own fingerprint (if it's a root) plus
+// each root ancestor's, paired with the publisher for labelling. De-duplicated by
+// digest so the same upstream payload never lists twice.
+function sourceFingerprints(
+  dataset: Dataset,
+  roots: Dataset[],
+): Array<{ publisher: string; fp: SourceFingerprint }> {
+  const seen = new Set<string>();
+  const out: Array<{ publisher: string; fp: SourceFingerprint }> = [];
+  for (const d of [dataset, ...roots]) {
+    if (d.source_fingerprint && !seen.has(d.source_fingerprint.digest)) {
+      seen.add(d.source_fingerprint.digest);
+      out.push({ publisher: d.publisher, fp: d.source_fingerprint });
+    }
+  }
+  return out;
+}
+
+// One fingerprint row: algorithm + truncated digest + bytes (+ files + date) with a
+// copy-the-full-digest affordance. Clipboard is guarded for non-secure contexts.
+const FingerprintRow: React.FC<{ publisher: string; fp: SourceFingerprint }> = ({
+  publisher,
+  fp,
+}) => {
+  const [copied, setCopied] = useState(false);
+  const copy = (): void => {
+    void navigator.clipboard?.writeText(fp.digest).then(() => {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1500);
+    });
+  };
+  return (
+    <li className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 leading-relaxed">
+      <span className="font-semibold text-ink">{publisher}</span>
+      <Chip>{site.provenance.fingerprintAlgo(fp.algorithm)}</Chip>
+      <code className="rounded bg-surface-card px-1.5 py-0.5 text-[11px] tabular-nums text-ink-muted">
+        {fp.digest.slice(0, 12)}…
+      </code>
+      <button
+        type="button"
+        onClick={copy}
+        aria-label={site.provenance.copyDigestAriaLabel(publisher)}
+        className="rounded border border-surface-border px-1.5 py-0.5 text-[10px] font-medium text-ink-muted transition-colors hover:border-accent/50 hover:text-accent"
+      >
+        {copied ? site.provenance.copied : 'Copy'}
+      </button>
+      <span className="tabular-nums text-ink-muted/70">
+        {site.provenance.fingerprintBytes(fp.bytes.toLocaleString())}
+        {fp.files ? ` · ${site.provenance.fingerprintFiles(fp.files.toLocaleString())}` : ''}
+        {fp.retrieved_at ? ` · ${site.provenance.retrieved} ${formatDate(fp.retrieved_at)}` : ''}
+      </span>
+    </li>
+  );
+};
+
 /**
  * Per-chart transparency footer. Always shows a compact sourcing strip (which
  * dataset, how many rows/columns, license, retrieval date, derived lineage) and
@@ -96,6 +151,7 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
   const ancestors = useMemo(() => ancestry(dataset, byId), [dataset, byId]);
   const roots = ancestors.filter(d => (d.derived_from ?? []).length === 0);
   const isDerived = ancestors.length > 0;
+  const fingerprints = useMemo(() => sourceFingerprints(dataset, roots), [dataset, roots]);
 
   return (
     <div className="mt-4 border-t border-surface-border pt-3 text-xs text-ink-muted">
@@ -164,6 +220,19 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
             </div>
           )}
 
+          {fingerprints.length > 0 && (
+            <div className="rounded-lg bg-surface-inset/60 p-3">
+              <p className="mb-2 font-semibold uppercase tracking-[0.16em] text-[10px] text-ink-muted/80">
+                {site.provenance.sourceBytes}
+              </p>
+              <ul className="space-y-1.5">
+                {fingerprints.map(({ publisher, fp }) => (
+                  <FingerprintRow key={fp.digest} publisher={publisher} fp={fp} />
+                ))}
+              </ul>
+            </div>
+          )}
+
           <div className="max-h-80 overflow-auto rounded-lg border border-surface-border">
             <table className="w-full border-collapse text-left tabular-nums">
               <thead className="sticky top-0 bg-surface-card">
@@ -199,7 +268,8 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
             {site.provenance.auditNote(
               `${nRows.toLocaleString()} ${nRows === 1 ? 'row' : 'rows'}`,
               roots.length > 0,
-            )}
+            )}{' '}
+            {site.provenance.recomputedNote}
           </p>
         </div>
       )}

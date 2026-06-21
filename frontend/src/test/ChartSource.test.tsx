@@ -99,6 +99,54 @@ describe('ChartSource — view the numbers', () => {
   });
 });
 
+describe('ChartSource — source-byte fingerprint', () => {
+  const fingerprinted: Dataset = {
+    ...baseDataset,
+    source_fingerprint: {
+      algorithm: 'sha256',
+      digest: 'abcdef0123456789aabbccddeeff00112233445566778899aabbccddeeff0011',
+      bytes: 1234567,
+      retrieved_at: '2026-01-15T00:00:00Z',
+    },
+  };
+
+  it('renders the fingerprint in the expanded panel, absent until expanded', () => {
+    render(<ChartSource visual={baseVisual} dataset={fingerprinted} datasets={[fingerprinted]} />);
+    // Hidden until the panel is expanded.
+    expect(screen.queryByText('Source bytes')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View the numbers' }));
+    expect(screen.getByText('Source bytes')).toBeInTheDocument();
+    // Pretty algorithm label.
+    expect(screen.getByText('SHA-256')).toBeInTheDocument();
+    // Truncated digest (first 12 hex chars + ellipsis).
+    expect(screen.getByText('abcdef012345…')).toBeInTheDocument();
+    // Formatted byte count and retrieval date (date also appears in the strip).
+    expect(screen.getByText(/1,234,567 bytes/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Retrieved January \d{1,2}, 2026/).length).toBeGreaterThan(0);
+  });
+
+  it('exposes a copy-digest button with an accessible label', () => {
+    render(<ChartSource visual={baseVisual} dataset={fingerprinted} datasets={[fingerprinted]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'View the numbers' }));
+    expect(
+      screen.getByRole('button', { name: /Copy the full SHA-256 digest of the DHS OHSS source bytes/ }),
+    ).toBeInTheDocument();
+  });
+
+  it('renders nothing extra when no dataset or root carries a fingerprint', () => {
+    render(<ChartSource visual={baseVisual} dataset={baseDataset} datasets={[baseDataset]} />);
+    fireEvent.click(screen.getByRole('button', { name: 'View the numbers' }));
+    expect(screen.queryByText('Source bytes')).not.toBeInTheDocument();
+  });
+
+  it('shows the recomputed-from-these-rows note in the expanded panel', () => {
+    render(<ChartSource visual={baseVisual} dataset={baseDataset} datasets={[baseDataset]} />);
+    expect(screen.queryByText(/recomputed from exactly these rows/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'View the numbers' }));
+    expect(screen.getByText(/recomputed from exactly these rows/)).toBeInTheDocument();
+  });
+});
+
 describe('resolveTitle', () => {
   it('prefers the visual title', () => {
     expect(resolveTitle({ ...baseVisual, title: 'My headline' })).toBe('My headline');
