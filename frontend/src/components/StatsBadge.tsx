@@ -10,7 +10,7 @@ import type {
 } from '../types/story';
 import { site } from '../content/site';
 import { formatValue, formatFixed } from '../lib/format';
-import { CiLine, RobustnessLine } from './StatInspector';
+import { CiLine, RobustnessLine, DropOutlierControl, ControlSwapControl } from './StatInspector';
 
 interface StatsBadgeProps {
   stats: VisualStats;
@@ -148,6 +148,8 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
           entity differences are held out) — it can differ from the cross-entity pattern.
         </p>
       )}
+      <ControlSwapControl swap={stats.control_swap} fmt={fmtR} />
+      <DropOutlierControl robustness={stats.robustness} fmt={(n) => fmt(n)} />
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.regression.disclaimer}
       </p>
@@ -203,6 +205,8 @@ const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }
         <span className="text-ink">{adjustorNames}</span> (the association attenuates from r=
         {fmtR(decomp.total_r)} to r={fmtR(decomp.adjusted_r)} after adjusting for it).
       </p>
+      <ControlSwapControl swap={stats.control_swap} fmt={fmtR} />
+      <DropOutlierControl robustness={stats.robustness} fmt={fmtR} />
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.decomposition.disclaimer}
       </p>
@@ -249,6 +253,7 @@ const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> 
         <CiLine ci={stats.ci} fmt={(g) => g.toFixed(2)} />
         <RobustnessLine robustness={stats.robustness} fmt={(g) => g.toFixed(2)} />
       </div>
+      <DropOutlierControl robustness={stats.robustness} fmt={(g) => g.toFixed(2)} />
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.concentration.disclaimer(conc.value_column)}
       </p>
@@ -288,6 +293,7 @@ const CategoricalDecompositionBadge: React.FC<{
         <CiLine ci={stats.ci} fmt={fmtSharePct} />
         <RobustnessLine robustness={stats.robustness} fmt={fmtSharePct} />
       </div>
+      <DropOutlierControl robustness={stats.robustness} fmt={fmtSharePct} />
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.categorical.disclaimer(cat.outcome, cat.group)}
       </p>
@@ -481,6 +487,7 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
         <CiLine ci={stats.ci} fmt={fmt} />
         <RobustnessLine robustness={stats.robustness} fmt={fmt} />
       </div>
+      <DropOutlierControl robustness={stats.robustness} fmt={fmt} />
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.correlation.disclaimer}
       </p>

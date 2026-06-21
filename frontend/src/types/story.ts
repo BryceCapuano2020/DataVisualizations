@@ -270,6 +270,13 @@ export interface VisualStats {
    * renders. See the `Robustness` interface.
    */
   robustness?: Robustness;
+  /**
+   * Integrity-certified control-swap explorer for a decomposition/regression badge's
+   * focal–outcome association. OPTIONAL — present only when the source dataset carries
+   * leftover covariates to screen. Drives the interactive control-swap toggle; absent →
+   * no toggle renders. See the `ControlSwap` interface.
+   */
+  control_swap?: ControlSwap;
 }
 
 /**
@@ -303,6 +310,55 @@ export interface Robustness {
   /** Number of leave-out refits that succeeded. */
   n_loo_ok?: number;
   method?: string;
+  /**
+   * The per-dropped-unit jackknife VECTOR behind the summary — element `i` is the
+   * estimate recomputed with unit `i` left out (null when that refit is undefined),
+   * aligned to the leave-out grain (per-row, or per-entity for within/panel badges).
+   * Certified element-wise by the integrity gate. OPTIONAL — the interactive
+   * drop-outlier control reads these PRECOMPUTED values and never re-fits in the
+   * browser; absent → the control degrades to the static leave-one-out range.
+   */
+  loo_values?: Array<number | null>;
+}
+
+/**
+ * One candidate covariate in a control-swap explorer: the focal's association with
+ * the outcome after adjusting for THIS ONE covariate (a single-adjustor screen).
+ * Every value is recomputed and certified by the integrity gate — the UI only
+ * displays it.
+ */
+export interface ControlSwapCandidate {
+  /** The candidate covariate screened as the single adjustor. */
+  field: string;
+  /** The focal's partial r with the outcome after adjusting for this candidate alone. */
+  adjusted_r: number;
+  /** (|total_r|−|adjusted_r|)/|total_r| — the share of the focal association it accounts for. */
+  share_accounted?: number | null;
+  /** Variance-inflation factor of the candidate in the adjusted fit (collinearity diagnostic). */
+  vif?: number | null;
+}
+
+/**
+ * The certified control-swap explorer: for a focal–outcome association, the focal's
+ * association AFTER adjusting for each candidate covariate one at a time, so a reader
+ * can toggle a control and see the certified attenuation vs the unadjusted `total_r`.
+ * STRICTLY DESCRIPTIVE — each number is the focal's adjusted association controlling
+ * for one covariate, never a mediation/pathway/causal claim. The integrity gate
+ * recomputes every value; the UI only displays the precomputed certified numbers.
+ */
+export interface ControlSwap {
+  /** The outcome column Y the focal association is measured against. */
+  outcome: string;
+  /** The focal variable X (and its functional form) the candidates adjust. */
+  focal: { field: string; transform: 'raw' | 'log' };
+  /** The UNADJUSTED focal–outcome association (the default the toggle swaps away from). */
+  total_r: number;
+  /** Clean rows the screen fit on. */
+  n: number;
+  /** Context only: the covariates the headline model already adjusts for. */
+  base_adjustors?: string[];
+  /** One entry per screenable candidate covariate, each with its certified single-adjustor screen. */
+  candidates: ControlSwapCandidate[];
 }
 
 /**

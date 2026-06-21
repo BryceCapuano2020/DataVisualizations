@@ -182,6 +182,35 @@ export const site = {
       ariaLabel: (range: string): string => `Leave-one-out range ${range}`,
     },
     /**
+     * Copy for the interactive DROP-OUTLIER control — steps through the certified
+     * per-unit leave-one-out vector (`robustness.loo_values`). Every number shown is
+     * precomputed and gate-certified; the control de-emphasizes the dropped unit and
+     * NEVER re-fits in the browser. `dropped(i)`/`fullSample` label the current view.
+     */
+    dropOutlier: {
+      heading: 'Drop a point',
+      fullSample: 'Full sample',
+      dropped: (i: number): string => `Unit ${i} dropped`,
+      prev: 'Previous unit',
+      next: 'Next unit',
+      mostInfluential: 'Most influential',
+      reset: 'Full sample',
+      note: 'Each value is the certified estimate recomputed with that one unit left out — read from the gate, never re-fit here.',
+    },
+    /**
+     * Copy for the interactive CONTROL-SWAP toggle — switches the focal–outcome
+     * association between unadjusted (`control_swap.total_r`) and the certified
+     * single-adjustor screen for each candidate covariate. Every number is precomputed
+     * and gate-certified. `accountsFor(pct)` annotates a candidate's attenuation share.
+     */
+    controlSwap: {
+      heading: 'Control for a covariate',
+      unadjusted: 'Unadjusted',
+      accountsFor: (pct: string): string => `accounts for ${pct}`,
+      baseAdjustors: (names: string): string => `already adjusts for ${names}`,
+      note: 'Each value is the focal association after adjusting for that one covariate — certified by the gate, never re-fit here. Descriptive, not a causal pathway.',
+    },
+    /**
      * Copy for the StatInspector shell — the presentational host that surfaces a
      * certified headline value, its source-byte fingerprint reference, and the
      * "recomputed by the gate" affordance. `fingerprintPrefix` precedes the
