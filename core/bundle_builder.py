@@ -2133,13 +2133,18 @@ class BundleBuilder:
         # same x sweep draws the diagonal an exactly-explained entity would sit on; points
         # off it are the defiers. (A `rule` mark cannot draw a diagonal — it only does
         # horizontal/vertical reference lines — so this must be a line.)
+        # Resolve axis titles ONCE and apply them identically to both layers. Vega-Lite
+        # merges a shared positional scale across layers and joins DISTINCT titles with
+        # ", " — so a ref layer left title-less falls back to the humanized field name
+        # ("Predicted") and the axis renders garbled ("Predicted, X, Predicted"). Giving
+        # both layers the same title string collapses the merge to one clean label.
+        x_axis_title = x_title or f"predicted {out_label} (joint model)"
+        y_axis_title = y_title or f"actual {out_label}"
         point_layer = {
             "mark": {"type": "circle", "opacity": 0.75, "size": 70},
             "encoding": {
-                "x": {"field": "predicted", "type": "quantitative",
-                      "title": x_title or f"predicted {out_label} (joint model)"},
-                "y": {"field": outcome_field, "type": "quantitative",
-                      "title": y_title or f"actual {out_label}"},
+                "x": {"field": "predicted", "type": "quantitative", "title": x_axis_title},
+                "y": {"field": outcome_field, "type": "quantitative", "title": y_axis_title},
                 "tooltip": tooltip if tooltip is not None else [
                     {"field": "country", "type": "nominal"},
                     {"field": outcome_field, "type": "quantitative"},
@@ -2152,8 +2157,8 @@ class BundleBuilder:
             "mark": {"type": "line", "color": "#888", "strokeDash": [4, 4],
                      "opacity": 0.7, "point": False, "tooltip": False},
             "encoding": {
-                "x": {"field": "predicted", "type": "quantitative"},
-                "y": {"field": "predicted", "type": "quantitative"},
+                "x": {"field": "predicted", "type": "quantitative", "title": x_axis_title},
+                "y": {"field": "predicted", "type": "quantitative", "title": y_axis_title},
             },
         }
         spec = {

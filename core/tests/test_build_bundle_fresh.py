@@ -223,6 +223,11 @@ def test_residual_plot_from_dataset_certifies_clean():
             next(d for d in bundle["datasets"]
                  if d["id"] == bundle["visuals"][0]["stats"]["source_dataset_id"])["columns"]}
     assert {"predicted", "residual", "residual_z"} <= cols
+    # Both layers (45-degree ref + points) must carry IDENTICAL axis titles, or Vega-Lite
+    # merges the shared scale and joins the distinct titles -> garbled "Predicted, X, Predicted".
+    ref_enc, pt_enc = (lyr["encoding"] for lyr in bundle["visuals"][0]["vega_lite"]["layer"])
+    assert ref_enc["x"]["title"] == pt_enc["x"]["title"]
+    assert ref_enc["y"]["title"] == pt_enc["y"]["title"]
 
 
 def test_decomposition_from_dataset_certifies_clean():
