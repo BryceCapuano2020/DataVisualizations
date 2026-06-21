@@ -33,6 +33,7 @@ for p in (_CORE_DIR, _REPO_ROOT):
 from core import integrity  # noqa: E402
 from catalog.derive import (  # noqa: E402
     leave_one_out_influence,
+    leave_one_out_table,
     gini_from_rows,
     topk_share_from_rows,
     eta_squared_from_rows,
@@ -43,6 +44,13 @@ from catalog.join import _pearson  # noqa: E402
 
 def _fatals(findings):
     return [f for f in findings if f.is_fatal()]
+
+
+def _with_loo(rob, rows, stat, entity_key=None):
+    """Attach the TRUE per-dropped-unit jackknife vector to a robustness summary so the happy path is
+    genuinely reproducible by the gate's element-wise loo_values certification."""
+    rob["loo_values"] = leave_one_out_table(rows, stat, entity_key=entity_key)["loo_values"]
+    return rob
 
 
 def _checks(findings):
@@ -256,6 +264,59 @@ class TestRobustnessCorrelation(unittest.TestCase):
         b["visuals"][0]["stats"].pop("pearson_r", None)
         self.assertIn("stat-linkage", _checks(_fatals(integrity.run_integrity_checks(b))))
 
+    # ----------------------------------------------------------------- loo_values VECTOR (SIGNED)
+
+    def test_loo_values_clean_passes(self):
+        rows = _corr_rows()
+        b = _build_corr(rows, tamper=lambda c: _with_loo(c, rows, _corr_stat))
+        findings = integrity.run_integrity_checks(b)
+        self.assertEqual(_fatals(findings), [], msg=f"unexpected fatals: {findings}")
+
+    def test_loo_values_tampered_element_is_verification(self):
+        rows = _corr_rows()
+
+        def t(c):
+            _with_loo(c, rows, _corr_stat)
+            c["loo_values"][3] += 0.1
+
+        b = _build_corr(rows, tamper=t)
+        self.assertIn("stat-verification", _checks(_fatals(integrity.run_integrity_checks(b))))
+
+    def test_loo_values_wrong_length_is_verification(self):
+        rows = _corr_rows()
+
+        def t(c):
+            _with_loo(c, rows, _corr_stat)
+            c["loo_values"].pop()
+
+        b = _build_corr(rows, tamper=t)
+        self.assertIn("stat-verification", _checks(_fatals(integrity.run_integrity_checks(b))))
+
+    def test_loo_values_none_swap_is_verification(self):
+        rows = _corr_rows()
+
+        def t(c):
+            _with_loo(c, rows, _corr_stat)
+            c["loo_values"][0] = None  # a finite value forged to null
+
+        b = _build_corr(rows, tamper=t)
+        self.assertIn("stat-verification", _checks(_fatals(integrity.run_integrity_checks(b))))
+
+    def test_loo_values_not_a_list_is_linkage(self):
+        rows = _corr_rows()
+        b = _build_corr(rows, tamper=lambda c: c.update(loo_values="nope"))
+        self.assertIn("stat-linkage", _checks(_fatals(integrity.run_integrity_checks(b))))
+
+    def test_loo_values_string_element_is_linkage(self):
+        rows = _corr_rows()
+
+        def t(c):
+            _with_loo(c, rows, _corr_stat)
+            c["loo_values"][1] = "x"
+
+        b = _build_corr(rows, tamper=t)
+        self.assertIn("stat-linkage", _checks(_fatals(integrity.run_integrity_checks(b))))
+
 
 class TestRobustnessGini(unittest.TestCase):
 
@@ -278,6 +339,22 @@ class TestRobustnessGini(unittest.TestCase):
         b = _build_gini(rows, robustness=leave_one_out_influence(rows, _gini_stat),
                         omit_concentration=True, drop_relationship=True)
         self.assertIn("stat-linkage", _checks(_fatals(integrity.run_integrity_checks(b))))
+
+    def test_loo_values_clean_passes(self):
+        rows = _skewed_rows()
+        b = _build_gini(rows, tamper=lambda c: _with_loo(c, rows, _gini_stat))
+        findings = integrity.run_integrity_checks(b)
+        self.assertEqual(_fatals(findings), [], msg=f"unexpected fatals: {findings}")
+
+    def test_loo_values_tampered_element_is_verification(self):
+        rows = _skewed_rows()
+
+        def t(c):
+            _with_loo(c, rows, _gini_stat)
+            c["loo_values"][2] += 0.1
+
+        b = _build_gini(rows, tamper=t)
+        self.assertIn("stat-verification", _checks(_fatals(integrity.run_integrity_checks(b))))
 
 
 class TestRobustnessEta2(unittest.TestCase):
@@ -310,6 +387,27 @@ class TestRobustnessWithinEntity(unittest.TestCase):
         b = _build_within(rows)
         b["visuals"][0]["stats"]["robustness"] = dict(
             leave_one_out_influence(rows, _within_r2_stat, entity_key=None))
+        self.assertIn("stat-verification", _checks(_fatals(integrity.run_integrity_checks(b))))
+
+    def test_loo_values_per_entity_clean_passes(self):
+        # The per-entity (iso3) jackknife VECTOR must recompute clean — proves the gate resolves the
+        # SAME entity grain for the vector as for the summary.
+        rows = _panel_rows()
+        b = _build_within(
+            rows,
+            tamper=lambda c: _with_loo(c, rows, _within_r2_stat,
+                                       entity_key=lambda r: r["iso3"]))
+        findings = integrity.run_integrity_checks(b)
+        self.assertEqual(_fatals(findings), [], msg=f"unexpected fatals: {findings}")
+
+    def test_loo_values_per_entity_tampered_is_verification(self):
+        rows = _panel_rows()
+
+        def t(c):
+            _with_loo(c, rows, _within_r2_stat, entity_key=lambda r: r["iso3"])
+            c["loo_values"][0] += 0.1
+
+        b = _build_within(rows, tamper=t)
         self.assertIn("stat-verification", _checks(_fatals(integrity.run_integrity_checks(b))))
 
 

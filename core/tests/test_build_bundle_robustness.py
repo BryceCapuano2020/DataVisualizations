@@ -279,7 +279,7 @@ def test_correlation_loo_values_align_per_row():
     assert min(finite) == pytest.approx(rob["loo_min"])
     assert max(finite) == pytest.approx(rob["loo_max"])
 
-    # Still round-trips: the gate ignores loo_values for now (certification lands later).
+    # Round-trips clean: the gate now recomputes loo_values element-wise and certifies them.
     assert _fatal(bundle) == []
     assert _robustness_findings(bundle) == []
 
@@ -325,7 +325,8 @@ def test_loo_values_omitted_and_logged_past_cap(monkeypatch, capsys):
     assert "omitting loo_values" in err
     assert "MAX_LOO_VALUES=2" in err
 
-    # Omission keeps the bundle clean (the gate certifies the summary, ignores loo_values).
+    # Omission keeps the bundle clean: with loo_values absent the element-wise check is a no-op
+    # and the gate certifies the summary alone.
     assert _fatal(bundle) == []
     assert _robustness_findings(bundle) == []
 

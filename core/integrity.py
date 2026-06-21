@@ -312,6 +312,16 @@ except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _leave_one_out_influence = None
     _LOO_CORE_SOURCE = "(unavailable — catalog.derive could not be imported)"
 
+# Same discipline for the per-dropped-unit leave-one-out VECTOR core. leave_one_out_table recomputes
+# the FULL jackknife vector (every leave-out point-stat, aligned to its unit) behind the summary. We
+# IMPORT and call it (never reimplement the jackknife) so a shipped loo_values matches element-wise
+# by construction; if the import fails a loo_values payload is treated as unverifiable (a stat-linkage
+# failure), exactly like the cores above.
+try:
+    from catalog.derive import leave_one_out_table as _leave_one_out_table
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _leave_one_out_table = None
+
 
 def _pearson(xs, ys):
     """Pearson r over paired samples. Returns None if n<3 or a side is constant.
@@ -2678,7 +2688,15 @@ def _verify_robustness(bundle, stats, where, findings):
     stat-verification finding (a forged summary is indistinguishable from a fabricated stat). A
     robustness summary present on a badge with no recomputable statistic, or that the core cannot
     reproduce, is a fatal stat-linkage finding (an unverifiable summary is treated like a fabricated
-    one)."""
+    one).
+
+    When the badge also carries a `loo_values` VECTOR (the per-dropped-unit jackknife, the interactive
+    payload behind the summary), the gate recomputes the full vector with
+    catalog.derive.leave_one_out_table over the SAME rows + statistic + leave-out grain and certifies
+    it ELEMENT-WISE: finite entries to float precision and None entries exactly (a malformed vector, or
+    one the core cannot reproduce, is fatal stat-linkage; a wrong length or any element mismatch is
+    fatal stat-verification). This guarantees a shipped interactive vector is exactly as trustworthy as
+    the published summary."""
     rob = stats.get("robustness")
     if not isinstance(rob, dict):
         return  # defensive — caller only dispatches on an isinstance(dict) robustness.
@@ -2769,6 +2787,89 @@ def _verify_robustness(bundle, stats, where, findings):
                 "rows.",
                 where,
             ))
+
+    # loo_values VECTOR: the per-dropped-unit jackknife behind the summary (the interactive payload).
+    # When present it must recompute element-wise off the SAME rows/statistic/leave-out grain — a
+    # shipped vector the gate cannot reproduce is indistinguishable from a fabricated one.
+    if "loo_values" in rob:
+        claimed_vec = rob["loo_values"]
+        # Shape/type: must be a list of (None | real number).
+        if not isinstance(claimed_vec, list) or any(
+            not (x is None or (isinstance(x, (int, float)) and not isinstance(x, bool)))
+            for x in claimed_vec
+        ):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                "stats.robustness.loo_values must be a list of numbers (or None) to verify the "
+                "leave-one-out vector; a malformed vector cannot be certified.",
+                where,
+            ))
+            return
+        if _leave_one_out_table is None:
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                "stats.robustness.loo_values is present but the shared jackknife-vector core "
+                "(catalog.derive.leave_one_out_table) could not be imported, so the vector cannot be "
+                "recomputed and certified.",
+                where,
+            ))
+            return
+        try:
+            rec_tbl = _leave_one_out_table(rows, statistic, entity_key=entity_key)
+        except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.robustness.loo_values ({headline}) could not be recomputed: the shared "
+                f"jackknife-vector core raised {type(e).__name__}: {e}.",
+                where,
+            ))
+            return
+        if not isinstance(rec_tbl, dict):
+            findings.append(Finding(
+                "stat-linkage", SEVERITY["stat-linkage"],
+                f"stats.robustness.loo_values ({headline}) could not be recomputed from the shipped "
+                "rows: the jackknife vector is undefined on this sample. A vector the gate cannot "
+                "reproduce is treated like a fabricated one.",
+                where,
+            ))
+            return
+        rec_vec = rec_tbl["loo_values"]
+        if len(claimed_vec) != len(rec_vec):
+            findings.append(Finding(
+                "stat-verification", SEVERITY["stat-verification"],
+                f"stats.robustness.loo_values has length {len(claimed_vec)} but the deterministic "
+                f"leave-one-out jackknife over the shipped rows ({headline}) produces {len(rec_vec)} "
+                "values. A vector of the wrong length cannot be the certified jackknife — fix "
+                "stats.robustness or the rows.",
+                where,
+            ))
+            return
+        for i, (claimed, actual) in enumerate(zip(claimed_vec, rec_vec)):
+            if claimed is None and actual is None:
+                continue
+            if (claimed is None) != (actual is None):
+                findings.append(Finding(
+                    "stat-verification", SEVERITY["stat-verification"],
+                    f"stats.robustness.loo_values[{i}]={claimed!r} does NOT match the value recomputed "
+                    f"by the deterministic leave-one-out jackknife over the shipped rows ({headline}): "
+                    f"actual {actual!r}. A null where a finite value was recomputed (or vice versa) "
+                    "means the vector does not trace to the rows — fix stats.robustness or the rows.",
+                    where,
+                ))
+                break
+            if abs(float(claimed) - float(actual)) > ROBUSTNESS_TOLERANCE:
+                findings.append(Finding(
+                    "stat-verification", SEVERITY["stat-verification"],
+                    f"stats.robustness.loo_values[{i}]={float(claimed):+.6f} does NOT match the value "
+                    f"recomputed by the deterministic leave-one-out jackknife over the shipped rows "
+                    f"({headline}): actual {float(actual):+.6f} (|Δ|="
+                    f"{abs(float(claimed) - float(actual)):.6g} > tol {ROBUSTNESS_TOLERANCE:g}). The "
+                    "jackknife is exhaustive and deterministic, so a clean vector matches to float "
+                    "precision — a number you did not compute is prose. Fix stats.robustness or the rows.",
+                    where,
+                ))
+                break
+
     # else (all fields matched): verified clean — silence == pass.
 
 
