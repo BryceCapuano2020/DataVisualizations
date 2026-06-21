@@ -37,6 +37,14 @@ export const site = {
   /** The standard tagline (the verification thesis in one line). */
   tagline,
 
+  /**
+   * The loud caution band copy (DemoDataBanner) shown ONLY when the live API is
+   * unreachable and the UI has fallen back to the bundled example story. Worded
+   * to be unmistakable so demo data is never read as live published content.
+   */
+  demoBanner:
+    'Demo data — the API is unreachable, so this is the bundled example story, not live published content.',
+
   /** Top utility strip on the landing masthead. */
   masthead: {
     /** Left utility line — what the publication is. */
@@ -54,8 +62,6 @@ export const site = {
   feed: {
     /** Eyebrow above the latest-stories grid. */
     latest: 'Latest',
-    /** Banner shown when the live API is unreachable and the example is shown. */
-    previewBanner: 'Preview mode — showing the bundled example story (live API not reachable).',
     empty: {
       title: 'No stories yet',
       body: 'The next edition is in the works. Every piece ships only once its numbers are traced to a committed, sourced dataset.',
@@ -80,8 +86,6 @@ export const site = {
     backToBrand: '← Back to Throughline',
     /** Date fallback in the story header when a story is unpublished. */
     unpublished: 'Unpublished',
-    /** Banner shown when the live API is unreachable and the example is shown. */
-    previewBanner: 'Preview mode — rendering the bundled example story (live API not reachable).',
     /** Error set when a non-example slug fails to load and the API is down. */
     loadError: 'Story not found or API unavailable.',
     notFound: {

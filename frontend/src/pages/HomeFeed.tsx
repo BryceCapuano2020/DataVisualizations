@@ -4,6 +4,7 @@ import { listStories } from '../api/client';
 import type { StorySummary } from '../types/story';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
+import { DemoDataBanner } from '../components/DemoDataBanner';
 import { site } from '../content/site';
 
 function formatDate(iso: string | null): string {
@@ -132,11 +133,7 @@ export const HomeFeed: React.FC = () => {
       </header>
 
       <main className={`${CONTAINER} py-12 sm:py-14`}>
-        {usingMock && (
-          <div className="mb-10 rounded-md border border-accent/25 bg-accent-tint px-4 py-2.5 text-sm text-ink-light">
-            {site.feed.previewBanner}
-          </div>
-        )}
+        {usingMock && <DemoDataBanner className="mb-10" />}
 
         <div className="mb-7 flex items-baseline justify-between">
           <h2 className="kicker !text-ink">{site.feed.latest}</h2>

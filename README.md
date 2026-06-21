@@ -275,7 +275,9 @@ to the reader, never buried.
 | `/review` | admin review queue (paste `AUTH_TOKEN`; stored in `localStorage`) |
 
 If the API is unreachable, the frontend falls back to the bundled example story, so `npm run dev`
-shows content even without a backend. `VITE_API_BASE` (default `http://localhost:8080`) overrides the
+shows content even without a backend — but the fallback is now flagged with a loud, persistent
+"Demo data" caution banner on every page that can fall back, so bundled demo content is never
+mistaken for live published data. `VITE_API_BASE` (default `http://localhost:8080`) overrides the
 API base.
 
 ### Shared rails (`core/`)

@@ -56,7 +56,8 @@ edges are open and named, not hidden — the [`eval/`](../eval) self-test assert
 ## Frontend
 - **What exists:** a Vite SPA; provenance always rendered; `enhanceSpec` legibility invariants covered by
   vitest. If the API is unreachable it falls back to the bundled example story so `npm run dev` shows
-  content without a backend.
+  content without a backend — the fallback is flagged with a loud, persistent "Demo data" caution
+  banner so it is never mistaken for live published content.
 - **Not built:** SSR/SEO, accessibility audit, error monitoring, or a CDN story. The CORS allowlist is
   env-configurable (`CORS_ALLOWED_ORIGIN`) but defaults to the local dev origin.
 

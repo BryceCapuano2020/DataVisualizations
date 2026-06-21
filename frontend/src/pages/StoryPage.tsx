@@ -5,6 +5,7 @@ import type { Story } from '../types/story';
 import { getRenderer } from '../renderers/registry';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
+import { DemoDataBanner } from '../components/DemoDataBanner';
 import { site } from '../content/site';
 
 /** Residual columns that mark a "defiers" (residuals-as-subject) dataset. */
@@ -114,11 +115,7 @@ export const StoryPage: React.FC = () => {
     <div className="min-h-screen">
       <ArticleMasthead />
       <article className={`${CONTAINER} py-12 sm:py-16`}>
-        {usingMock && (
-          <div className="mb-8 rounded-md border border-accent/25 bg-accent-tint px-4 py-2.5 text-sm text-ink-light">
-            {site.article.previewBanner}
-          </div>
-        )}
+        {usingMock && <DemoDataBanner className="mb-8" />}
         {React.createElement(renderer, {
           story,
           findingVariant: structureFirst ? 'structure' : 'flip',
