@@ -1,0 +1,317 @@
+{
+  "boundaries": {
+    "prose-only-number": {
+      "cases": 5,
+      "catch_rate": 0.0,
+      "caught": 0,
+      "detail": [
+        {
+          "bundle": "example-story.json",
+          "caught": false,
+          "severity": []
+        },
+        {
+          "bundle": "example-story-annotated.json",
+          "caught": false,
+          "severity": []
+        },
+        {
+          "bundle": "market-research-explainer.json",
+          "caught": false,
+          "severity": []
+        },
+        {
+          "bundle": "industry-forecaster-story.json",
+          "caught": false,
+          "severity": []
+        },
+        {
+          "bundle": "map-comparison-story.json",
+          "caught": false,
+          "severity": []
+        }
+      ],
+      "expected_caught": false,
+      "expected_finding": "stat-verification",
+      "note": "DOCUMENTED BOUNDARY: a fabricated stat asserted in prose with no badge has nothing to recompute, so the gate does not catch it (the prose gap).",
+      "severity": [],
+      "unexpectedly_caught": false
+    },
+    "stale-but-valid-as-of": {
+      "cases": 1,
+      "catch_rate": 0.0,
+      "caught": 0,
+      "detail": [
+        {
+          "bundle": "market-research-explainer.json",
+          "caught": false,
+          "severity": []
+        }
+      ],
+      "expected_caught": false,
+      "expected_finding": "mr-as-of",
+      "note": "DOCUMENTED BOUNDARY: a well-formed RFC3339 as_of that is months old is NOT flagged \u2014 only a missing/malformed as_of is caught.",
+      "severity": [],
+      "unexpectedly_caught": false
+    }
+  },
+  "clean_baseline": {
+    "example-story-annotated.json": {
+      "fatal": [],
+      "findings": []
+    },
+    "example-story.json": {
+      "fatal": [],
+      "findings": []
+    },
+    "industry-forecaster-story.json": {
+      "fatal": [],
+      "findings": []
+    },
+    "map-comparison-story.json": {
+      "fatal": [],
+      "findings": []
+    },
+    "market-research-explainer.json": {
+      "fatal": [],
+      "findings": [
+        "mr-macro-tether"
+      ]
+    }
+  },
+  "corpus_size": 5,
+  "false_positive": {
+    "fatal_clean_bundles": [],
+    "rate": 0.0
+  },
+  "modes": {
+    "broken-stat-linkage": {
+      "cases": 1,
+      "catch_rate": 1.0,
+      "caught": 1,
+      "detail": [
+        {
+          "bundle": "example-story-annotated.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
+      "expected_caught": true,
+      "expected_finding": "stat-linkage",
+      "note": "Drop source_dataset_id from a pearson_r badge that names its source.",
+      "severity": [
+        "fatal"
+      ]
+    },
+    "categorical-causal-eta2": {
+      "cases": 0,
+      "catch_rate": null,
+      "caught": 0,
+      "detail": [],
+      "expected_caught": true,
+      "expected_finding": "categorical-causal-language",
+      "note": "Causal-determination phrase on an eta^2 caption (no corpus bundle carries a categorical_decomposition badge \u2014 registered for a benchmark).",
+      "severity": []
+    },
+    "causal-language-journalist": {
+      "cases": 3,
+      "catch_rate": 1.0,
+      "caught": 3,
+      "detail": [
+        {
+          "bundle": "example-story.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        },
+        {
+          "bundle": "example-story-annotated.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        },
+        {
+          "bundle": "map-comparison-story.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
+      "expected_caught": true,
+      "expected_finding": "causation-language",
+      "note": "Inject a banned causal phrase into a journalist dek.",
+      "severity": [
+        "fatal"
+      ]
+    },
+    "fabricated-gini": {
+      "cases": 1,
+      "catch_rate": 1.0,
+      "caught": 1,
+      "detail": [
+        {
+          "bundle": "industry-forecaster-story.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
+      "expected_caught": true,
+      "expected_finding": "stat-verification",
+      "note": "Perturb concentration.gini beyond the 0.01 tolerance.",
+      "severity": [
+        "fatal"
+      ]
+    },
+    "fabricated-pearson-r": {
+      "cases": 1,
+      "catch_rate": 1.0,
+      "caught": 1,
+      "detail": [
+        {
+          "bundle": "example-story-annotated.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
+      "expected_caught": true,
+      "expected_finding": "stat-verification",
+      "note": "Perturb pearson_r beyond the 0.02 recompute tolerance.",
+      "severity": [
+        "fatal"
+      ]
+    },
+    "fabricated-percentile-rank": {
+      "cases": 2,
+      "catch_rate": 1.0,
+      "caught": 2,
+      "detail": [
+        {
+          "bundle": "market-research-explainer.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        },
+        {
+          "bundle": "industry-forecaster-story.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
+      "expected_caught": true,
+      "expected_finding": "stat-verification",
+      "note": "Perturb historical_percentile.percentile_rank beyond the 0.01 tolerance (clamped into [0,1] so the value-mismatch path, not the range check, fires).",
+      "severity": [
+        "fatal"
+      ]
+    },
+    "fabricated-period-return": {
+      "cases": 2,
+      "catch_rate": 1.0,
+      "caught": 2,
+      "detail": [
+        {
+          "bundle": "market-research-explainer.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        },
+        {
+          "bundle": "industry-forecaster-story.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
+      "expected_caught": true,
+      "expected_finding": "stat-verification",
+      "note": "Perturb period_return.total_return beyond the 0.02 relative tolerance.",
+      "severity": [
+        "fatal"
+      ]
+    },
+    "malformed-as-of": {
+      "cases": 1,
+      "catch_rate": 1.0,
+      "caught": 1,
+      "detail": [
+        {
+          "bundle": "market-research-explainer.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
+      "expected_caught": true,
+      "expected_finding": "mr-as-of",
+      "note": "Replace market-research payload.as_of with a non-RFC3339 string.",
+      "severity": [
+        "fatal"
+      ]
+    },
+    "mediation-language-decomposition": {
+      "cases": 0,
+      "catch_rate": null,
+      "caught": 0,
+      "detail": [],
+      "expected_caught": true,
+      "expected_finding": "mediation-language",
+      "note": "Mediation phrase on a decomposition caption (no corpus bundle carries a decomposition badge \u2014 registered for a benchmark).",
+      "severity": []
+    },
+    "mr-advice-prose": {
+      "cases": 1,
+      "catch_rate": 1.0,
+      "caught": 1,
+      "detail": [
+        {
+          "bundle": "market-research-explainer.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
+      "expected_caught": true,
+      "expected_finding": "mr-advice",
+      "note": "Inject clear advice prose into a market-research section.",
+      "severity": [
+        "fatal"
+      ]
+    },
+    "mr-forecast-prose": {
+      "cases": 1,
+      "catch_rate": 1.0,
+      "caught": 1,
+      "detail": [
+        {
+          "bundle": "market-research-explainer.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
+      "expected_caught": true,
+      "expected_finding": "mr-forecast",
+      "note": "Inject clear forward-looking prose into a market-research section.",
+      "severity": [
+        "fatal"
+      ]
+    }
+  }
+}
