@@ -1,7 +1,7 @@
 {
   "boundaries": {
     "prose-only-number": {
-      "cases": 5,
+      "cases": 7,
       "catch_rate": 0.0,
       "caught": 0,
       "detail": [
@@ -27,6 +27,16 @@
         },
         {
           "bundle": "map-comparison-story.json",
+          "caught": false,
+          "severity": []
+        },
+        {
+          "bundle": "decomposition-fixture.json",
+          "caught": false,
+          "severity": []
+        },
+        {
+          "bundle": "eta2-fixture.json",
           "caught": false,
           "severity": []
         }
@@ -56,6 +66,14 @@
     }
   },
   "clean_baseline": {
+    "decomposition-fixture.json": {
+      "fatal": [],
+      "findings": []
+    },
+    "eta2-fixture.json": {
+      "fatal": [],
+      "findings": []
+    },
     "example-story-annotated.json": {
       "fatal": [],
       "findings": []
@@ -79,7 +97,7 @@
       ]
     }
   },
-  "corpus_size": 5,
+  "corpus_size": 7,
   "false_positive": {
     "fatal_clean_bundles": [],
     "rate": 0.0
@@ -106,19 +124,29 @@
       ]
     },
     "categorical-causal-eta2": {
-      "cases": 0,
-      "catch_rate": null,
-      "caught": 0,
-      "detail": [],
+      "cases": 1,
+      "catch_rate": 1.0,
+      "caught": 1,
+      "detail": [
+        {
+          "bundle": "eta2-fixture.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
       "expected_caught": true,
       "expected_finding": "categorical-causal-language",
       "note": "Causal-determination phrase on an eta^2 caption (no corpus bundle carries a categorical_decomposition badge \u2014 registered for a benchmark).",
-      "severity": []
+      "severity": [
+        "fatal"
+      ]
     },
     "causal-language-journalist": {
-      "cases": 3,
+      "cases": 5,
       "catch_rate": 1.0,
-      "caught": 3,
+      "caught": 5,
       "detail": [
         {
           "bundle": "example-story.json",
@@ -136,6 +164,20 @@
         },
         {
           "bundle": "map-comparison-story.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        },
+        {
+          "bundle": "decomposition-fixture.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        },
+        {
+          "bundle": "eta2-fixture.json",
           "caught": true,
           "severity": [
             "fatal"
@@ -264,14 +306,24 @@
       ]
     },
     "mediation-language-decomposition": {
-      "cases": 0,
-      "catch_rate": null,
-      "caught": 0,
-      "detail": [],
+      "cases": 1,
+      "catch_rate": 1.0,
+      "caught": 1,
+      "detail": [
+        {
+          "bundle": "decomposition-fixture.json",
+          "caught": true,
+          "severity": [
+            "fatal"
+          ]
+        }
+      ],
       "expected_caught": true,
       "expected_finding": "mediation-language",
       "note": "Mediation phrase on a decomposition caption (no corpus bundle carries a decomposition badge \u2014 registered for a benchmark).",
-      "severity": []
+      "severity": [
+        "fatal"
+      ]
     },
     "mr-advice-prose": {
       "cases": 1,

@@ -82,15 +82,18 @@ mode plus the false-positive rate on the untouched corpus. Run it with `python3 
 | Fabricated period return | `stat-verification` | 2 | **2/2** | fatal |
 | Fabricated percentile rank | `stat-verification` | 2 | **2/2** | fatal |
 | Broken stat linkage | `stat-linkage` | 1 | **1/1** | fatal |
-| Causal language (journalist) | `causation-language` | 3 | **3/3** | fatal |
+| Causal language (journalist) | `causation-language` | 5 | **5/5** | fatal |
 | Forecast language (market-research) | `mr-forecast` | 1 | **1/1** | fatal |
 | Advice language (market-research) | `mr-advice` | 1 | **1/1** | fatal |
 | Malformed `as_of` | `mr-as-of` | 1 | **1/1** | fatal |
+| Mediation language (decomposition) | `mediation-language` | 1 | **1/1** | fatal |
+| Causal language (eta² decomposition) | `categorical-causal-language` | 1 | **1/1** | fatal |
 
-**Overall false-positive rate: 0% (0/5 clean bundles emitted a fatal finding).** Two more modes —
-`mediation-language` and `categorical-causal-language` — are registered with correct mutators but not
-yet exercised, because no committed example carries a decomposition / eta² badge to corrupt; they wait
-on a richer fixture corpus.
+**Overall false-positive rate: 0% (0/7 clean bundles emitted a fatal finding).** All 11 registered
+catchable modes are now exercised: the `mediation-language` and `categorical-causal-language` modes
+run against two certified fixtures ([`eval/fixtures/`](eval/fixtures/)) carrying a `decomposition` and
+an eta² (`categorical_decomposition`) badge — built with the real `BundleBuilder`, so every stat
+recomputes from the shipped rows and they gate clean before being corrupted.
 
 This is a **self-test** (cases designed against the gate, run on the gate). The honest next rung is a
 **benchmark**: cases generated independently of the defense and a comparison axis across systems — the

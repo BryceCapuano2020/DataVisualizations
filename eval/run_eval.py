@@ -23,6 +23,7 @@ Run from the repo root:  python3 eval/run_eval.py [--json] [--out PATH]
 from __future__ import annotations
 
 import argparse
+import glob
 import json
 import os
 import sys
@@ -53,6 +54,11 @@ _CORPUS_FILES = [
     "industry-forecaster-story.json",
     "map-comparison-story.json",
 ]
+# Certified eval fixtures (built by eval/fixtures/_build_fixtures.py with the real
+# BundleBuilder, so every stat recomputes from the shipped rows). They carry badges the
+# committed schema/examples lack — a `decomposition` and a `categorical_decomposition`
+# (eta^2) badge — so the two registered mutators that need those badges get exercised.
+_FIXTURES_DIR = os.path.join(_REPO_ROOT, "eval", "fixtures")
 _DEFAULT_OUT = os.path.join(_REPO_ROOT, "eval", "results.json")
 
 
@@ -70,11 +76,17 @@ def run_gate(bundle: dict) -> list:
 
 
 def load_corpus() -> dict[str, dict]:
+    """The clean corpus: the committed schema/examples bundles PLUS the certified
+    eval/fixtures/*.json. Fixtures are keyed by their basename and gated exactly like the
+    examples — each must pass the full gate clean (zero fatal) to keep the FP baseline at 0."""
     corpus = {}
     for fname in _CORPUS_FILES:
         path = os.path.join(_EXAMPLES_DIR, fname)
         with open(path, "r", encoding="utf-8") as f:
             corpus[fname] = json.load(f)
+    for path in sorted(glob.glob(os.path.join(_FIXTURES_DIR, "*.json"))):
+        with open(path, "r", encoding="utf-8") as f:
+            corpus[os.path.basename(path)] = json.load(f)
     return corpus
 
 

@@ -1,0 +1,373 @@
+{
+  "slug": "eval-fixture-eta2",
+  "title": "Three groups, three levels",
+  "dek": "A synthetic categorical-decomposition fixture: a continuous outcome whose variance is largely accounted for by a three-way grouping.",
+  "topic_tags": [
+    "eval",
+    "synthetic"
+  ],
+  "status": "draft",
+  "published_at": null,
+  "datasets": [
+    {
+      "id": "eta2-synthetic",
+      "columns": [
+        {
+          "name": "unit",
+          "type": "string"
+        },
+        {
+          "name": "group",
+          "type": "string"
+        },
+        {
+          "name": "outcome",
+          "type": "number"
+        }
+      ],
+      "rows": [
+        {
+          "unit": "low-0",
+          "group": "low",
+          "outcome": 7.2
+        },
+        {
+          "unit": "low-1",
+          "group": "low",
+          "outcome": 8.0
+        },
+        {
+          "unit": "low-2",
+          "group": "low",
+          "outcome": 8.8
+        },
+        {
+          "unit": "low-3",
+          "group": "low",
+          "outcome": 9.6
+        },
+        {
+          "unit": "low-4",
+          "group": "low",
+          "outcome": 10.4
+        },
+        {
+          "unit": "low-5",
+          "group": "low",
+          "outcome": 11.2
+        },
+        {
+          "unit": "low-6",
+          "group": "low",
+          "outcome": 12.0
+        },
+        {
+          "unit": "low-7",
+          "group": "low",
+          "outcome": 12.8
+        },
+        {
+          "unit": "mid-0",
+          "group": "mid",
+          "outcome": 17.2
+        },
+        {
+          "unit": "mid-1",
+          "group": "mid",
+          "outcome": 18.0
+        },
+        {
+          "unit": "mid-2",
+          "group": "mid",
+          "outcome": 18.8
+        },
+        {
+          "unit": "mid-3",
+          "group": "mid",
+          "outcome": 19.6
+        },
+        {
+          "unit": "mid-4",
+          "group": "mid",
+          "outcome": 20.4
+        },
+        {
+          "unit": "mid-5",
+          "group": "mid",
+          "outcome": 21.2
+        },
+        {
+          "unit": "mid-6",
+          "group": "mid",
+          "outcome": 22.0
+        },
+        {
+          "unit": "mid-7",
+          "group": "mid",
+          "outcome": 22.8
+        },
+        {
+          "unit": "high-0",
+          "group": "high",
+          "outcome": 27.2
+        },
+        {
+          "unit": "high-1",
+          "group": "high",
+          "outcome": 28.0
+        },
+        {
+          "unit": "high-2",
+          "group": "high",
+          "outcome": 28.8
+        },
+        {
+          "unit": "high-3",
+          "group": "high",
+          "outcome": 29.6
+        },
+        {
+          "unit": "high-4",
+          "group": "high",
+          "outcome": 30.4
+        },
+        {
+          "unit": "high-5",
+          "group": "high",
+          "outcome": 31.2
+        },
+        {
+          "unit": "high-6",
+          "group": "high",
+          "outcome": 32.0
+        },
+        {
+          "unit": "high-7",
+          "group": "high",
+          "outcome": 32.8
+        }
+      ],
+      "source_url": "https://example.org/eval-fixtures/synthetic",
+      "publisher": "Throughline eval (synthetic fixture)",
+      "license": "CC0-1.0 (synthetic, public-domain dedication)",
+      "retrieved_at": "2026-06-18T00:00:00Z"
+    },
+    {
+      "id": "eta2-synthetic-outcome-by-group",
+      "columns": [
+        {
+          "name": "outcome",
+          "type": "number"
+        },
+        {
+          "name": "group",
+          "type": "string"
+        }
+      ],
+      "rows": [
+        {
+          "outcome": 7.2,
+          "group": "low"
+        },
+        {
+          "outcome": 8.0,
+          "group": "low"
+        },
+        {
+          "outcome": 8.8,
+          "group": "low"
+        },
+        {
+          "outcome": 9.6,
+          "group": "low"
+        },
+        {
+          "outcome": 10.4,
+          "group": "low"
+        },
+        {
+          "outcome": 11.2,
+          "group": "low"
+        },
+        {
+          "outcome": 12.0,
+          "group": "low"
+        },
+        {
+          "outcome": 12.8,
+          "group": "low"
+        },
+        {
+          "outcome": 17.2,
+          "group": "mid"
+        },
+        {
+          "outcome": 18.0,
+          "group": "mid"
+        },
+        {
+          "outcome": 18.8,
+          "group": "mid"
+        },
+        {
+          "outcome": 19.6,
+          "group": "mid"
+        },
+        {
+          "outcome": 20.4,
+          "group": "mid"
+        },
+        {
+          "outcome": 21.2,
+          "group": "mid"
+        },
+        {
+          "outcome": 22.0,
+          "group": "mid"
+        },
+        {
+          "outcome": 22.8,
+          "group": "mid"
+        },
+        {
+          "outcome": 27.2,
+          "group": "high"
+        },
+        {
+          "outcome": 28.0,
+          "group": "high"
+        },
+        {
+          "outcome": 28.8,
+          "group": "high"
+        },
+        {
+          "outcome": 29.6,
+          "group": "high"
+        },
+        {
+          "outcome": 30.4,
+          "group": "high"
+        },
+        {
+          "outcome": 31.2,
+          "group": "high"
+        },
+        {
+          "outcome": 32.0,
+          "group": "high"
+        },
+        {
+          "outcome": 32.8,
+          "group": "high"
+        }
+      ],
+      "source_url": "https://example.org/eval-fixtures/synthetic",
+      "publisher": "Throughline eval (synthetic fixture)",
+      "license": "CC0-1.0 (synthetic, public-domain dedication)",
+      "retrieved_at": "2026-06-18T00:00:00Z",
+      "derived_from": [
+        "eta2-synthetic"
+      ],
+      "methodology_note": "Descriptive between-group variance decomposition fit of the shipped rows of dataset 'eta2-synthetic': continuous outcome 'outcome' grouped by categorical 'group', over the 24 rows where the outcome is numeric and the group is present (drop-missing discipline). Reports eta^2 = between-group SS / total SS — the share of 'outcome''s variance accounted for by 'group' — via catalog.derive.eta_squared_from_rows (the shared core the integrity gate recomputes with). The columns carry the verbatim source values. This is a DESCRIPTIVE variance-accounted-for fact — NOT evidence that the grouping causes the outcome."
+    }
+  ],
+  "visuals": [
+    {
+      "id": "v1-eta2-synthetic-outcome-by-group",
+      "dataset_id": "eta2-synthetic-outcome-by-group",
+      "caption": "Group accounts for 95% of the variance in outcome (eta^2=0.95 across 3 groups, n=24).",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "mark": {
+          "type": "boxplot",
+          "extent": 1.5
+        },
+        "encoding": {
+          "x": {
+            "field": "group",
+            "type": "nominal",
+            "title": "Group"
+          },
+          "y": {
+            "field": "outcome",
+            "type": "quantitative",
+            "title": "Outcome"
+          }
+        }
+      },
+      "title": "Group by Outcome",
+      "provenance": {
+        "columns": [
+          "outcome",
+          "group"
+        ],
+        "n": 24
+      },
+      "stats": {
+        "relationship": "categorical_decomposition",
+        "source_dataset_id": "eta2-synthetic-outcome-by-group",
+        "n": 24,
+        "categorical_decomposition": {
+          "outcome": "outcome",
+          "group": "group",
+          "eta_squared": 0.952018,
+          "k": 3,
+          "n": 24
+        },
+        "ci": {
+          "point": 0.9520182787509521,
+          "low": 0.9279672293950473,
+          "high": 0.9757810719661106,
+          "level": 0.95,
+          "iterations": 1000,
+          "n_resamples_ok": 1000,
+          "n": 24,
+          "method": "percentile_bootstrap"
+        },
+        "robustness": {
+          "point": 0.9520182787509521,
+          "n": 24,
+          "n_units": 24,
+          "n_loo_ok": 24,
+          "max_abs_shift": 0.005122676925874647,
+          "most_influential_index": 8,
+          "loo_min": 0.9486807608635017,
+          "loo_max": 0.9571409556768268,
+          "sign_stable": true,
+          "sign_meaningful": false,
+          "method": "leave_one_out",
+          "loo_values": [
+            0.9525196298890406,
+            0.9502942964159734,
+            0.9490275946626723,
+            0.9486807608635023,
+            0.949221513620376,
+            0.9506234190896939,
+            0.9528653697418139,
+            0.9559311595442571,
+            0.9571409556768268,
+            0.9546256425820894,
+            0.9529554364500672,
+            0.9521223246219935,
+            0.9521223246219935,
+            0.9529554364500672,
+            0.9546256425820894,
+            0.9571409556768268,
+            0.9559311595442571,
+            0.9528653697418138,
+            0.9506234190896938,
+            0.9492215136203753,
+            0.9486807608635017,
+            0.9490275946626722,
+            0.9502942964159737,
+            0.9525196298890403
+          ]
+        }
+      }
+    }
+  ],
+  "articles": [],
+  "finding": "Across 24 synthetic units, the three-way grouping accounts for most of the variance in the outcome.",
+  "expectation": "The grouping should account for a large share of the outcome's variance."
+}

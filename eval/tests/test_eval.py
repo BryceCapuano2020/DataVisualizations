@@ -1,9 +1,11 @@
 """Fast, deterministic self-test of the adversarial eval harness.
 
-Asserts the eval's three load-bearing claims against the REAL gate + real corpus:
-  (a) every CATCHABLE injector that an exercised on a supporting bundle raises its expected finding;
-  (b) the clean corpus has zero fatal findings (the FP baseline holds → FP rate 0);
-  (c) the two DOCUMENTED-BOUNDARY modes are NOT caught.
+Asserts the eval's load-bearing claims against the REAL gate + real corpus:
+  (a) every CATCHABLE injector that is exercised on a supporting bundle raises its expected finding;
+  (b) the clean corpus (committed examples + certified eval fixtures) has zero fatal findings
+      (the FP baseline holds → FP rate 0);
+  (c) the two DOCUMENTED-BOUNDARY modes are NOT caught;
+  (d) the two fixture-backed modes (decomposition / eta^2) are now exercised and catch at 100%.
 
 Run with the project's pytest interpreter (/opt/homebrew/bin/python3):
     /opt/homebrew/bin/python3 -m pytest eval/tests
@@ -28,8 +30,14 @@ class EvalHarnessTest(unittest.TestCase):
         cls.corpus = load_corpus()
         cls.results = evaluate(cls.corpus)
 
-    # (b) FP baseline: zero fatal on every clean bundle, FP rate 0.
+    # The certified fixtures must be part of the clean corpus (so the decomposition / eta^2
+    # mutators have a supporting bundle to perturb).
+    _FIXTURE_BUNDLES = ("decomposition-fixture.json", "eta2-fixture.json")
+
+    # (b) FP baseline: zero fatal on every clean bundle (examples + fixtures), FP rate 0.
     def test_clean_corpus_has_no_fatal_findings(self):
+        for name in self._FIXTURE_BUNDLES:
+            self.assertIn(name, self.corpus, f"fixture {name} not loaded into the corpus")
         for name, bundle in self.corpus.items():
             findings = run_gate(bundle)
             fatals = [f.check for f in findings if f.is_fatal(strict=False)]
@@ -62,6 +70,19 @@ class EvalHarnessTest(unittest.TestCase):
                     inj.expected_finding, checks,
                     f"{inj.mode}: expected {inj.expected_finding!r} not raised; got {checks}",
                 )
+
+    # (d) The two fixture-backed modes are now exercised (cases > 0) and catch at 100%.
+    def test_fixture_backed_modes_are_exercised(self):
+        modes = self.results["modes"]
+        for mode in ("mediation-language-decomposition", "categorical-causal-eta2"):
+            self.assertIn(mode, modes, f"{mode} missing from results modes")
+            r = modes[mode]
+            self.assertGreater(
+                r["cases"], 0,
+                f"{mode} is not exercised (no supporting fixture) — corpus wiring regression?")
+            self.assertEqual(
+                r["caught"], r["cases"],
+                f"{mode} caught {r['caught']}/{r['cases']} (expected all); detail={r['detail']}")
 
     # (c) The documented boundaries are NOT caught.
     def test_documented_boundaries_not_caught(self):

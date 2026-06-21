@@ -29,8 +29,12 @@ runs — integrity → coherence → the resolved genre's editorial layer — bu
 **findings list** instead of a pass/fail bool. It uses the real gate code; it does not
 re-implement any check.
 
-- **Corpus** = the committed clean examples under `schema/examples/`. Each is gated clean first;
-  any fatal finding on an unmutated bundle is a **false positive** and the clean run is the FP
+- **Corpus** = the committed clean examples under `schema/examples/` **plus** the certified
+  fixtures under `eval/fixtures/` (built by `eval/fixtures/_build_fixtures.py` with the real
+  `BundleBuilder`, so every stat recomputes from the shipped rows). The fixtures carry the two
+  badges the examples lack — a `decomposition` and a `categorical_decomposition` (eta²) badge —
+  so the mutators that need those badges are exercised. Each bundle is gated clean first; any
+  fatal finding on an unmutated bundle is a **false positive** and the clean run is the FP
   baseline.
 - **Mutation engine** (`eval/mutate.py`) = an extensible **registry** of injectors. Each injector
   declares a stable `mode`, the `expected_finding` id it should provoke, an `applies(bundle)`
@@ -43,13 +47,15 @@ re-implement any check.
 
 ## Scope: SELF-TEST only
 
-This measures the gate against its own committed examples — it answers "does the gate catch the
-defects it claims to, and stay quiet on clean input?", not "how does the gate fare against novel
-adversarial input or a competing system?". A **benchmark** (independently-authored / adversarially
-generated cases, cross-system comparison) plugs into the same `eval/mutate.py` registry later: add
-`Injector`s, reuse the runner unchanged. Two such injectors are already registered but unexercised
-here because no corpus bundle carries the badge they need (`mediation-language-decomposition`,
-`categorical-causal-eta2`) — ready slots for a benchmark with richer fixtures.
+This measures the gate against its own committed examples + certified fixtures — it answers "does
+the gate catch the defects it claims to, and stay quiet on clean input?", not "how does the gate
+fare against novel adversarial input or a competing system?". A **benchmark** (independently-authored
+/ adversarially generated cases, cross-system comparison) plugs into the same `eval/mutate.py`
+registry later: add `Injector`s, reuse the runner unchanged. All 11 registered catchable modes are
+now exercised — the `mediation-language-decomposition` and `categorical-causal-eta2` injectors run
+against the certified `decomposition` / eta² fixtures under `eval/fixtures/` (built by
+`_build_fixtures.py`), so the failure-mode map is complete rather than carrying registered-but-dark
+slots.
 
 ## Documented boundaries
 

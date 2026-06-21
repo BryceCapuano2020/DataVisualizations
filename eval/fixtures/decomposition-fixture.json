@@ -1,0 +1,495 @@
+{
+  "slug": "eval-fixture-decomposition",
+  "title": "A partially-confounded association",
+  "dek": "A synthetic decomposition fixture: the focal–outcome link attenuates only partly after adjusting for one mildly-correlated adjustor.",
+  "topic_tags": [
+    "eval",
+    "synthetic"
+  ],
+  "status": "draft",
+  "published_at": null,
+  "datasets": [
+    {
+      "id": "decomp-synthetic",
+      "columns": [
+        {
+          "name": "unit",
+          "type": "string"
+        },
+        {
+          "name": "outcome",
+          "type": "number"
+        },
+        {
+          "name": "focal",
+          "type": "number"
+        },
+        {
+          "name": "adjustor",
+          "type": "number"
+        }
+      ],
+      "rows": [
+        {
+          "unit": "u00",
+          "outcome": 3.9,
+          "focal": 2.5,
+          "adjustor": 1.5
+        },
+        {
+          "unit": "u01",
+          "outcome": -0.3,
+          "focal": 1.0,
+          "adjustor": -0.5
+        },
+        {
+          "unit": "u02",
+          "outcome": 3.3,
+          "focal": 6.5,
+          "adjustor": 0.5
+        },
+        {
+          "unit": "u03",
+          "outcome": 11.7,
+          "focal": 11.0,
+          "adjustor": 4.5
+        },
+        {
+          "unit": "u04",
+          "outcome": 13.5,
+          "focal": 13.5,
+          "adjustor": 2.5
+        },
+        {
+          "unit": "u05",
+          "outcome": 4.5,
+          "focal": 3.0,
+          "adjustor": 3.5
+        },
+        {
+          "unit": "u06",
+          "outcome": 12.9,
+          "focal": 11.5,
+          "adjustor": 7.5
+        },
+        {
+          "unit": "u07",
+          "outcome": 11.7,
+          "focal": 10.0,
+          "adjustor": 5.5
+        },
+        {
+          "unit": "u08",
+          "outcome": 18.3,
+          "focal": 15.5,
+          "adjustor": 6.5
+        },
+        {
+          "unit": "u09",
+          "outcome": 23.7,
+          "focal": 20.0,
+          "adjustor": 10.5
+        },
+        {
+          "unit": "u10",
+          "outcome": 12.9,
+          "focal": 10.5,
+          "adjustor": 8.5
+        },
+        {
+          "unit": "u11",
+          "outcome": 16.5,
+          "focal": 12.0,
+          "adjustor": 9.5
+        },
+        {
+          "unit": "u12",
+          "outcome": 27.9,
+          "focal": 20.5,
+          "adjustor": 13.5
+        },
+        {
+          "unit": "u13",
+          "outcome": 23.7,
+          "focal": 19.0,
+          "adjustor": 11.5
+        },
+        {
+          "unit": "u14",
+          "outcome": 27.3,
+          "focal": 24.5,
+          "adjustor": 12.5
+        },
+        {
+          "unit": "u15",
+          "outcome": 26.1,
+          "focal": 17.0,
+          "adjustor": 16.5
+        },
+        {
+          "unit": "u16",
+          "outcome": 27.9,
+          "focal": 19.5,
+          "adjustor": 14.5
+        },
+        {
+          "unit": "u17",
+          "outcome": 28.5,
+          "focal": 21.0,
+          "adjustor": 15.5
+        },
+        {
+          "unit": "u18",
+          "outcome": 36.9,
+          "focal": 29.5,
+          "adjustor": 19.5
+        },
+        {
+          "unit": "u19",
+          "outcome": 35.7,
+          "focal": 28.0,
+          "adjustor": 17.5
+        },
+        {
+          "unit": "u20",
+          "outcome": 32.7,
+          "focal": 21.5,
+          "adjustor": 18.5
+        },
+        {
+          "unit": "u21",
+          "outcome": 38.1,
+          "focal": 26.0,
+          "adjustor": 22.5
+        },
+        {
+          "unit": "u22",
+          "outcome": 36.9,
+          "focal": 28.5,
+          "adjustor": 20.5
+        },
+        {
+          "unit": "u23",
+          "outcome": 40.5,
+          "focal": 30.0,
+          "adjustor": 21.5
+        }
+      ],
+      "source_url": "https://example.org/eval-fixtures/synthetic",
+      "publisher": "Throughline eval (synthetic fixture)",
+      "license": "CC0-1.0 (synthetic, public-domain dedication)",
+      "retrieved_at": "2026-06-18T00:00:00Z"
+    },
+    {
+      "id": "decomp-synthetic-decomp-focal-by-adjustor",
+      "columns": [
+        {
+          "name": "unit",
+          "type": "string"
+        },
+        {
+          "name": "outcome",
+          "type": "number"
+        },
+        {
+          "name": "focal",
+          "type": "number"
+        },
+        {
+          "name": "adjustor",
+          "type": "number"
+        }
+      ],
+      "rows": [
+        {
+          "unit": "u00",
+          "outcome": 3.9,
+          "focal": 2.5,
+          "adjustor": 1.5
+        },
+        {
+          "unit": "u01",
+          "outcome": -0.3,
+          "focal": 1.0,
+          "adjustor": -0.5
+        },
+        {
+          "unit": "u02",
+          "outcome": 3.3,
+          "focal": 6.5,
+          "adjustor": 0.5
+        },
+        {
+          "unit": "u03",
+          "outcome": 11.7,
+          "focal": 11.0,
+          "adjustor": 4.5
+        },
+        {
+          "unit": "u04",
+          "outcome": 13.5,
+          "focal": 13.5,
+          "adjustor": 2.5
+        },
+        {
+          "unit": "u05",
+          "outcome": 4.5,
+          "focal": 3.0,
+          "adjustor": 3.5
+        },
+        {
+          "unit": "u06",
+          "outcome": 12.9,
+          "focal": 11.5,
+          "adjustor": 7.5
+        },
+        {
+          "unit": "u07",
+          "outcome": 11.7,
+          "focal": 10.0,
+          "adjustor": 5.5
+        },
+        {
+          "unit": "u08",
+          "outcome": 18.3,
+          "focal": 15.5,
+          "adjustor": 6.5
+        },
+        {
+          "unit": "u09",
+          "outcome": 23.7,
+          "focal": 20.0,
+          "adjustor": 10.5
+        },
+        {
+          "unit": "u10",
+          "outcome": 12.9,
+          "focal": 10.5,
+          "adjustor": 8.5
+        },
+        {
+          "unit": "u11",
+          "outcome": 16.5,
+          "focal": 12.0,
+          "adjustor": 9.5
+        },
+        {
+          "unit": "u12",
+          "outcome": 27.9,
+          "focal": 20.5,
+          "adjustor": 13.5
+        },
+        {
+          "unit": "u13",
+          "outcome": 23.7,
+          "focal": 19.0,
+          "adjustor": 11.5
+        },
+        {
+          "unit": "u14",
+          "outcome": 27.3,
+          "focal": 24.5,
+          "adjustor": 12.5
+        },
+        {
+          "unit": "u15",
+          "outcome": 26.1,
+          "focal": 17.0,
+          "adjustor": 16.5
+        },
+        {
+          "unit": "u16",
+          "outcome": 27.9,
+          "focal": 19.5,
+          "adjustor": 14.5
+        },
+        {
+          "unit": "u17",
+          "outcome": 28.5,
+          "focal": 21.0,
+          "adjustor": 15.5
+        },
+        {
+          "unit": "u18",
+          "outcome": 36.9,
+          "focal": 29.5,
+          "adjustor": 19.5
+        },
+        {
+          "unit": "u19",
+          "outcome": 35.7,
+          "focal": 28.0,
+          "adjustor": 17.5
+        },
+        {
+          "unit": "u20",
+          "outcome": 32.7,
+          "focal": 21.5,
+          "adjustor": 18.5
+        },
+        {
+          "unit": "u21",
+          "outcome": 38.1,
+          "focal": 26.0,
+          "adjustor": 22.5
+        },
+        {
+          "unit": "u22",
+          "outcome": 36.9,
+          "focal": 28.5,
+          "adjustor": 20.5
+        },
+        {
+          "unit": "u23",
+          "outcome": 40.5,
+          "focal": 30.0,
+          "adjustor": 21.5
+        }
+      ],
+      "source_url": "https://example.org/eval-fixtures/synthetic",
+      "publisher": "Throughline eval (synthetic fixture)",
+      "license": "CC0-1.0 (synthetic, public-domain dedication)",
+      "retrieved_at": "2026-06-18T00:00:00Z",
+      "derived_from": [
+        "decomp-synthetic"
+      ],
+      "methodology_note": "Descriptive association-decomposition fit of the shipped rows of dataset 'decomp-synthetic': outcome 'outcome', focal 'focal' (transform 'raw'), adjustors ['adjustor'], over the 24 rows where every needed column is numeric (drop-missing discipline). Reports the UNADJUSTED Pearson association of the focal with the outcome (total_r), the ADJUSTED (partial) association after adjusting for adjustor via catalog.derive.decompose_association_from_rows (the shared certified OLS core the integrity gate recomputes with), and the share of the association accounted for by the adjustor set. The columns carry the verbatim source values. This is a DESCRIPTIVE decomposition of an observational association — NOT evidence of a causal mechanism."
+    }
+  ],
+  "visuals": [
+    {
+      "id": "v1-decomp-synthetic-decomp-focal-by-adjustor",
+      "dataset_id": "decomp-synthetic-decomp-focal-by-adjustor",
+      "caption": "The unadjusted association between focal and outcome is r=+0.98; after adjusting for adjustor it attenuates to r=+0.93. About 5% of the association is accounted for by the adjustor set.",
+      "vega_lite": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "mark": {
+          "type": "circle",
+          "opacity": 0.8,
+          "size": 70
+        },
+        "encoding": {
+          "x": {
+            "field": "focal",
+            "type": "quantitative",
+            "title": "Focal"
+          },
+          "y": {
+            "field": "outcome",
+            "type": "quantitative",
+            "title": "Outcome"
+          },
+          "color": {
+            "field": "adjustor",
+            "type": "quantitative",
+            "title": "Adjustor"
+          },
+          "tooltip": [
+            {
+              "field": "unit",
+              "type": "nominal"
+            },
+            {
+              "field": "focal",
+              "type": "quantitative"
+            },
+            {
+              "field": "outcome",
+              "type": "quantitative"
+            },
+            {
+              "field": "adjustor",
+              "type": "quantitative"
+            }
+          ]
+        }
+      },
+      "title": "Focal by Outcome",
+      "provenance": {
+        "columns": [
+          "unit",
+          "outcome",
+          "focal",
+          "adjustor"
+        ],
+        "n": 24
+      },
+      "stats": {
+        "relationship": "decomposition",
+        "source_dataset_id": "decomp-synthetic-decomp-focal-by-adjustor",
+        "n": 24,
+        "decomposition": {
+          "outcome": "outcome",
+          "focal": {
+            "name": "focal",
+            "transform": "raw",
+            "vif": 6.26267
+          },
+          "adjustors": [
+            {
+              "name": "adjustor",
+              "transform": "raw",
+              "vif": 6.26267
+            }
+          ],
+          "total_r": 0.978379,
+          "adjusted_r": 0.928795,
+          "share_accounted": 0.05068,
+          "n": 24
+        },
+        "ci": {
+          "point": 0.9287950957937283,
+          "low": 0.868921610347152,
+          "high": 0.9667992682910995,
+          "level": 0.95,
+          "iterations": 1000,
+          "n_resamples_ok": 1000,
+          "n": 24,
+          "method": "percentile_bootstrap"
+        },
+        "robustness": {
+          "point": 0.9287950957937283,
+          "n": 24,
+          "n_units": 24,
+          "n_loo_ok": 24,
+          "max_abs_shift": 0.012232851287770297,
+          "most_influential_index": 4,
+          "loo_min": 0.916562244505958,
+          "loo_max": 0.9377199946908836,
+          "sign_stable": true,
+          "sign_meaningful": false,
+          "method": "leave_one_out",
+          "loo_values": [
+            0.9327444518889968,
+            0.926419535432316,
+            0.9377199946908836,
+            0.9281580677504941,
+            0.916562244505958,
+            0.9203544522157877,
+            0.9341059816290906,
+            0.9287167622610207,
+            0.9275191758006246,
+            0.9248301326664962,
+            0.930048762852998,
+            0.9263968465490215,
+            0.9336287610146887,
+            0.9280311765028348,
+            0.9307762249866434,
+            0.9187049064482695,
+            0.9350440794110713,
+            0.9286969140848191,
+            0.93408228770634,
+            0.92430524605045,
+            0.9349062079694896,
+            0.9251577973864972,
+            0.9346647748336286,
+            0.9282310071726978
+          ]
+        }
+      }
+    }
+  ],
+  "articles": [],
+  "finding": "Across 24 synthetic units, the focal predictor's association with the outcome attenuates only partially after adjusting for the adjustor.",
+  "expectation": "The adjustor should account for some, but not most, of the focal–outcome association."
+}
