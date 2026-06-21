@@ -2778,6 +2778,27 @@ def bootstrap_ci(rows, statistic, level=BOOTSTRAP_LEVEL, iterations=BOOTSTRAP_IT
 # REVERSED on the >1M-population subset — findings really do flip on one point.
 # ---------------------------------------------------------------------------
 
+def _leave_out_units(rows, entity_key=None):
+    """The ONE drift-prone piece shared by the leave-one-out summary and table cores: the
+    ordered list of leave-out UNITS, each a ``(unit_id, drop_positions_tuple)`` pair.
+
+    Per-row (``entity_key is None``) each unit is a single 0-based position, in natural order::
+        [(0, (0,)), (1, (1,)), ...]
+    Per-entity each unit is ALL positions sharing an entity id, and units are emitted in
+    SORTED entity-id order so iteration (and thus any tie-break that consumes it) is
+    order-independent::
+        [(gid, (i, j, ...)), ...] for gid in sorted(groups)
+
+    Both the influence SUMMARY and the per-unit TABLE consume this so their vectors align to the
+    SAME units in the SAME order — they must never re-derive units independently."""
+    if entity_key is None:
+        return [(i, (i,)) for i in range(len(rows))]
+    groups = {}
+    for i, r in enumerate(rows):
+        groups.setdefault(entity_key(r), []).append(i)
+    return [(gid, tuple(groups[gid])) for gid in sorted(groups)]
+
+
 def leave_one_out_influence(rows, statistic, entity_key=None):
     """DETERMINISTIC leave-one-out (jackknife) influence recompute core (the integrity-gate
     target): a generic wrapper that measures how much the HEADLINE scalar of ANY certified
@@ -2849,16 +2870,10 @@ def leave_one_out_influence(rows, statistic, entity_key=None):
     if point is None or not math.isfinite(point):
         return None
 
-    # Build the leave-out units: a list of (unit_id, set-of-row-positions-to-drop). Per-row each
-    # unit is one position; per-entity each unit is all positions sharing an entity id. Entity
-    # ids are sorted so iteration (and thus tie-breaking) is order-independent.
-    if entity_key is None:
-        units = [(i, (i,)) for i in range(n)]
-    else:
-        groups = {}
-        for i, r in enumerate(rows):
-            groups.setdefault(entity_key(r), []).append(i)
-        units = [(gid, tuple(groups[gid])) for gid in sorted(groups)]
+    # Build the leave-out units via the shared helper so this summary and leave_one_out_table
+    # align to the SAME units in the SAME order: per-row positions, or per-entity sorted-id
+    # groups (sorting keeps iteration and tie-breaking order-independent).
+    units = _leave_out_units(rows, entity_key)
 
     if len(units) < 3:
         return None
@@ -2909,6 +2924,80 @@ def leave_one_out_influence(rows, statistic, entity_key=None):
         # always-non-negative magnitude (gini/eta^2/r^2/percentile) never trips this, so its
         # trivially-True sign_stable is correctly flagged uninformative.
         "sign_meaningful": any_neg,
+        "method": "leave_one_out",
+    }
+
+
+def leave_one_out_table(rows, statistic, entity_key=None):
+    """The full PER-DROPPED-UNIT point-stat VECTOR behind the leave_one_out_influence SUMMARY:
+    the same deterministic jackknife, but returning every leave-out recompute aligned to its
+    unit rather than collapsing them into a range/worst-case. Same `statistic: rows -> scalar|
+    None` contract as leave_one_out_influence and bootstrap_ci.
+
+    It recomputes `statistic` on the full sample (the POINT estimate) and once per leave-out
+    UNIT with that unit's rows removed (`entity_key` controls per-row vs per-entity units, exactly
+    as in leave_one_out_influence), returning the recomputes IN UNIT ORDER.
+
+    DETERMINISM / ALIGNMENT CONTRACT (the whole point — the integrity gate recomputes THIS exact
+    vector element-wise by position): units come from the SHARED `_leave_out_units` helper, so the
+    vector aligns to the SAME units in the SAME order as the summary — per-row 0-based positions,
+    per-entity SORTED ids. The jackknife is exhaustive and order-independent (no seed/RNG), so the
+    same rows + same statistic give a byte-identical table.
+
+    CRITICAL — NULLS PRESERVE ALIGNMENT: `loo_values[k]` is the recompute for `units[k]`. When a
+    drop degenerates (statistic returns None or a non-finite value) the entry is `None` AT THAT
+    POSITION — never dropped — so index<->unit alignment holds and the gate's element-wise check
+    stays valid. Full float precision, no rounding.
+
+    Returns a dict (None under the SAME guards as leave_one_out_influence, so the summary and the
+    table appear or vanish TOGETHER — the builder attaches both off one call path):
+
+        {
+          "point": float,                     # statistic(rows) on the full sample
+          "n": int,                           # row count
+          "n_units": int,                     # leave-out units (entities if entity_key else rows)
+          "units": [unit_id, ...],            # ordered: row positions, or sorted entity ids
+          "loo_values": [float | None, ...],  # ALIGNED to units; None where a drop degenerates
+          "method": "leave_one_out",
+        }
+
+    Guards (return None): fewer than 3 rows, a point estimate that is None or non-finite, fewer
+    than 3 leave-out units, or FEWER THAN TWO finite leave-out recomputes."""
+    n = len(rows)
+    if n < 3:
+        return None
+
+    point = statistic(rows)
+    if point is None or not math.isfinite(point):
+        return None
+
+    units = _leave_out_units(rows, entity_key)
+    if len(units) < 3:
+        return None
+
+    unit_ids = []
+    loo_values = []
+    n_ok = 0
+    for unit_id, drop in units:
+        drop_set = set(drop)
+        subset = [r for j, r in enumerate(rows) if j not in drop_set]
+        s = statistic(subset)
+        unit_ids.append(unit_id)
+        if s is None or not math.isfinite(s):
+            loo_values.append(None)          # keep the slot so index<->unit alignment holds
+        else:
+            loo_values.append(s)
+            n_ok += 1
+
+    if n_ok < 2:
+        return None
+
+    return {
+        "point": point,
+        "n": n,
+        "n_units": len(units),
+        "units": unit_ids,
+        "loo_values": loo_values,
         "method": "leave_one_out",
     }
 
