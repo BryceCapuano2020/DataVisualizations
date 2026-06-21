@@ -5,6 +5,7 @@ import { StatsBadge } from './StatsBadge';
 import { ChartSource } from './ChartSource';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
 import { usesGeoshape } from './enhanceSpec';
+import { resolveTitle } from './resolveTitle';
 import type { Visual, Dataset } from '../types/story';
 
 interface VisualBlockProps {
@@ -12,18 +13,6 @@ interface VisualBlockProps {
   dataset: Dataset;
   /** All story datasets — passed through so ChartSource can trace derived lineage. */
   datasets: Dataset[];
-}
-
-// The chart heading: prefer the visual's own `title`, else fall back to a title
-// embedded in the Vega spec (which may be a string or a {text} object).
-export function resolveTitle(visual: Visual): string | undefined {
-  if (visual.title && visual.title.trim()) return visual.title.trim();
-  const t = (visual.vega_lite as { title?: unknown }).title;
-  if (typeof t === 'string' && t.trim()) return t.trim();
-  if (t && typeof t === 'object' && typeof (t as { text?: unknown }).text === 'string') {
-    return ((t as { text: string }).text).trim() || undefined;
-  }
-  return undefined;
 }
 
 export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datasets }) => {

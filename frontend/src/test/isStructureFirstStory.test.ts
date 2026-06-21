@@ -5,7 +5,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { isStructureFirstStory } from '../pages/StoryPage';
+import { isStructureFirstStory } from '../pages/storyKind';
 import type { Story, Column } from '../types/story';
 
 function storyWithColumns(columns: Column[]): Story {
