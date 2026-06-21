@@ -1471,5 +1471,61 @@ class TestVisualTitleLints(unittest.TestCase):
             )
 
 
+class TestBlankRender(unittest.TestCase):
+    """The blank-render guard: a chart that PROVABLY plots nothing is fatal."""
+
+    _COLS = [{"name": "x", "type": "number"}, {"name": "y", "type": "number"}]
+
+    def _run(self, rows, vega=None):
+        ds = _ds("d", self._COLS, rows)
+        vis = {"id": "v1", "dataset_id": "d", "caption": "c",
+               "vega_lite": vega or {"mark": "circle", "encoding": {
+                   "x": {"field": "x", "type": "quantitative"},
+                   "y": {"field": "y", "type": "quantitative"}}}}
+        return render_lint.run_render_checks(_bundle([ds], [vis]))
+
+    def _fatal(self, findings):
+        return [f for f in findings if f.check == "blank-render" and f.severity == "fatal"]
+
+    def test_empty_dataset_is_fatal(self):
+        self.assertTrue(self._fatal(self._run([])))
+
+    def test_all_filtered_out_is_fatal(self):
+        rows = [{"x": 1.0, "y": 2.0}, {"x": 3.0, "y": 4.0}]
+        vega = {"mark": "circle",
+                "transform": [{"filter": "datum.x > 100"}],
+                "encoding": {"x": {"field": "x", "type": "quantitative"},
+                             "y": {"field": "y", "type": "quantitative"}}}
+        self.assertTrue(self._fatal(self._run(rows, vega)))
+
+    def test_quantitative_axis_all_null_is_fatal(self):
+        rows = [{"x": None, "y": 2.0}, {"x": None, "y": 4.0}]
+        self.assertTrue(self._fatal(self._run(rows)))
+
+    def test_healthy_scatter_is_clean(self):
+        rows = [{"x": 1.0, "y": 2.0}, {"x": 3.0, "y": 4.0}]
+        self.assertEqual(self._fatal(self._run(rows)), [])
+
+    def test_nominal_axis_no_numeric_not_flagged(self):
+        # A nominal/category axis positions fine on string values — not our case.
+        cols = [{"name": "name", "type": "string"}, {"name": "y", "type": "number"}]
+        ds = _ds("d", cols, [{"name": "A", "y": 2.0}, {"name": "B", "y": 4.0}])
+        vis = {"id": "v1", "dataset_id": "d", "caption": "c",
+               "vega_lite": {"mark": "bar", "encoding": {
+                   "x": {"field": "name", "type": "nominal"},
+                   "y": {"field": "y", "type": "quantitative"}}}}
+        findings = render_lint.run_render_checks(_bundle([ds], [vis]))
+        self.assertEqual([f for f in findings if f.check == "blank-render"], [])
+
+    def test_unsimulable_filter_skips_no_false_positive(self):
+        # A filter we can't simulate -> we must NOT claim the chart is blank.
+        rows = [{"x": 1.0, "y": 2.0}, {"x": 3.0, "y": 4.0}]
+        vega = {"mark": "circle",
+                "transform": [{"filter": "indexof(datum.tags, 'z') >= 0"}],
+                "encoding": {"x": {"field": "x", "type": "quantitative"},
+                             "y": {"field": "y", "type": "quantitative"}}}
+        self.assertEqual(self._fatal(self._run(rows, vega)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

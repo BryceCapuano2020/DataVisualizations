@@ -1085,6 +1085,10 @@ python3 core/render_lint.py --strict bundle.json
 legibly. `render_lint.py` statically inspects each visual's `vega_lite` together with its
 dataset rows and flags the legibility tells that otherwise only surface in a browser
 screenshot — so you don't author a spec that renders badly. It catches:
+- **blank render** (*fatal*, always blocks) — a chart that PROVABLY draws nothing: no rows
+  survive the spec's filters, or a quantitative positional axis binds a column with no numeric
+  value in any rendered row. Fix the data/filter so marks actually plot (this is the silent
+  blank-chart bug that used to only surface by screenshot).
 - **point-label crowding** — a connected scatter (or a point/line with a text-label layer)
   plotting too many points (the real 57-year case the frontend auto-labels into "an
   unreadable mess"). Fix: label only a few anchor points via `annotations`, sample, or split.

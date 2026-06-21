@@ -20,9 +20,10 @@ Public API (mirrors integrity.py / critique.py):
     findings = run_render_checks(bundle)   -> list[Finding]
     fatal    = [f for f in findings if f.is_fatal(strict)]
 
-Each Finding has: .check, .severity ("warn"|"advisory"), .message, .where. Severity is
-FIXED here (auditable in one place); --strict promotes warnings to fatal. Advisories are
-pure coaching and are NEVER promoted.
+Each Finding has: .check, .severity ("fatal"|"warn"|"advisory"), .message, .where.
+Severity is FIXED here (auditable in one place); --strict promotes warnings to fatal.
+A "fatal" finding (a chart PROVABLY drawing nothing — empty data) always blocks, strict
+or not, since it can never be legible. Advisories are pure coaching and NEVER promoted.
 
 CLI (mirrors submit.py / critique.py):
 
@@ -1575,6 +1576,68 @@ def _check_visual_title_lints(vis, where, findings):
 # Entry point.
 # ---------------------------------------------------------------------------
 
+def _positional_field_channels(vega_lite):
+    """Every (axis, channel) pair for the x/y positional encodings across the top
+    encoding AND any layer/concat/facet children — the channels a mark needs in
+    order to be POSITIONED. Used to prove a chart would draw blank."""
+    out = []
+
+    def walk(spec):
+        if not isinstance(spec, dict):
+            return
+        enc = _top_encoding(spec)
+        for axis in ("x", "y"):
+            ch = _channel(enc, axis)
+            if ch:
+                out.append((axis, ch))
+        for key in ("layer", "concat", "hconcat", "vconcat"):
+            arr = spec.get(key)
+            if isinstance(arr, list):
+                for child in arr:
+                    walk(child)
+        walk(spec.get("spec"))
+
+    walk(vega_lite)
+    return out
+
+
+def _check_blank_render(bundle, vis, where, findings):
+    """The chart PROVABLY draws nothing — the silent blank-render bug that otherwise
+    only surfaces by screenshot. Two deterministic tells: (a) no rows survive the
+    spec's filters (empty dataset or everything filtered out); (b) a channel declared
+    `quantitative` on a positional axis binds a dataset column that holds no numeric
+    value in any rendered row, so no mark can be placed. Restricted to EXPLICIT
+    quantitative channels bound to real columns to stay false-positive-free (a
+    field-less aggregate, a geoshape lookup, or a nominal/temporal axis is untouched)."""
+    vl = vis.get("vega_lite")
+    if not isinstance(vl, dict):
+        return
+    ds = _dataset_by_id(bundle, vis.get("dataset_id"))
+    if ds is None:
+        return  # unresolved dataset_id is a structural error, reported elsewhere
+    rows, simulable = _effective_rows(ds, vl)
+    if not simulable:
+        return  # filter present but not simulable — never risk a false positive
+    if len(rows) == 0:
+        findings.append(Finding(
+            "blank-render", "fatal",
+            "no rows render (dataset empty or every row filtered out) — chart draws blank",
+            where))
+        return
+    colnames = {c.get("name") for c in ds.get("columns", []) if isinstance(c, dict)}
+    for axis, ch in _positional_field_channels(vl):
+        field = ch.get("field")
+        if not field or field not in colnames or ch.get("type") != "quantitative":
+            continue  # only explicit quantitative axes bound to a real column can blank this way
+        vals, sim = _effective_numeric_values(ds, vl, field)
+        if sim and not vals:
+            findings.append(Finding(
+                "blank-render", "fatal",
+                f"{axis}-axis field {field!r} is quantitative but has no numeric value in any "
+                f"rendered row — marks cannot be positioned, chart draws blank", where))
+            return
+
+
 def run_render_checks(bundle):
     """Run all render-quality checks over a (structurally-valid) bundle. Returns
     list[Finding]. Severity per the SEVERITY table; callers decide blocking via
@@ -1587,6 +1650,7 @@ def run_render_checks(bundle):
         if not isinstance(vis, dict):
             continue
         where = f"visuals[{i}]"
+        _check_blank_render(bundle, vis, where, findings)
         _check_point_label_crowding(bundle, vis, where, findings)
         _check_too_many_series(bundle, vis, where, findings)
         _check_annotation_range(bundle, vis, where, findings)
