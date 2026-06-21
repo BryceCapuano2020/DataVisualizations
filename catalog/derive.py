@@ -1153,6 +1153,23 @@ def screen_confounds_from_rows(rows, outcome_field, focal_field, candidate_field
     }
 
 
+def control_swap_candidate_fields(columns, outcome_field, focal_field, base_adjustors):
+    """The deterministic LEFTOVER-covariate candidate set for a control-swap screen — the SINGLE
+    SOURCE OF TRUTH shared by the bundle builder (which stamps stats.control_swap) and the
+    integrity gate (which recomputes & certifies it), so the two agree on WHICH covariates are
+    screened by construction.
+
+    A candidate is every declared NUMBER column that is NOT part of the headline model (not the
+    `outcome_field`, not the `focal_field`, not one of `base_adjustors`) and NOT a synthetic
+    added-variable residual column (`resid_<model field>`, which the regression path ships as a
+    derived artifact of the fit — never a genuine covariate to screen). Order follows `columns`
+    (stable). `columns` is the dataset's column dicts ({"name", "type", ...})."""
+    model_fields = {outcome_field, focal_field} | set(base_adjustors)
+    used = set(model_fields) | {f"resid_{f}" for f in model_fields}
+    return [c["name"] for c in columns
+            if isinstance(c, dict) and c.get("type") == "number" and c.get("name") not in used]
+
+
 # ---------------------------------------------------------------------------
 # Descriptive between-group variance decomposition (the "how much of the spread in a
 # continuous outcome does a CATEGORICAL grouping account for?" primitive). STRICTLY

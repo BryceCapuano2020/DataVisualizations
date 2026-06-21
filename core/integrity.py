@@ -322,6 +322,20 @@ try:
 except Exception:  # pragma: no cover - layout/path fallback for the agent env
     _leave_one_out_table = None
 
+# Same discipline for the single-adjustor confound-screen core behind stats.control_swap (the
+# interactive control-swap explorer). screen_confounds_from_rows recomputes, for EACH leftover
+# covariate, the focal's adjusted association with the outcome controlling for that one candidate;
+# control_swap_candidate_fields derives the EXACT candidate set the builder screened. We IMPORT and
+# call both (never reimplement the screen) so a shipped control_swap matches element-wise by
+# construction; if the import fails a control_swap payload is treated as unverifiable (a stat-linkage
+# failure), exactly like the cores above.
+try:
+    from catalog.derive import screen_confounds_from_rows as _screen_confounds_from_rows
+    from catalog.derive import control_swap_candidate_fields as _control_swap_candidate_fields
+except Exception:  # pragma: no cover - layout/path fallback for the agent env
+    _screen_confounds_from_rows = None
+    _control_swap_candidate_fields = None
+
 
 def _pearson(xs, ys):
     """Pearson r over paired samples. Returns None if n<3 or a side is constant.
@@ -599,6 +613,18 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     # callable over the shipped rows, and recomputes the summary via catalog.derive.leave_one_out_influence.
     if isinstance(stats.get("robustness"), dict):
         _verify_robustness(bundle, stats, where, findings)
+
+    # --- Check 1j: control-swap explorer badge — recompute & certify the SINGLE-ADJUSTOR confound
+    # screen behind the interactive control-swap toggle: for EACH leftover covariate, the focal's
+    # adjusted association with the outcome controlling for that ONE candidate. Fires only when
+    # stats.control_swap is present (a NO-OP otherwise — absent control_swap never fails a story).
+    # The gate derives the SAME candidate set the builder screened (control_swap_candidate_fields)
+    # over the source dataset's columns and recomputes every candidate via screen_confounds_from_rows
+    # over the shipped rows, certifying total_r and each candidate's adjusted_r / share_accounted /
+    # vif element-wise (FATAL on a missing/extra candidate or any value mismatch). A shipped
+    # interactive control-swap value is exactly as trustworthy as the published headline.
+    if isinstance(stats.get("control_swap"), dict):
+        _verify_control_swap(bundle, stats, where, findings)
 
     # --- Check 5: n consistency (independent of whether r is present) ---
     # This is the LEGACY heuristic for bivariate correlation badges WITHOUT explicit
@@ -2871,6 +2897,241 @@ def _verify_robustness(bundle, stats, where, findings):
                 break
 
     # else (all fields matched): verified clean — silence == pass.
+
+
+def _verify_control_swap(bundle, stats, where, findings):
+    """Recompute & certify a stats.control_swap explorer: the SINGLE-ADJUSTOR confound screen
+    behind the interactive control-swap toggle. For EACH leftover covariate, control_swap ships
+    the focal's adjusted association with the outcome controlling for that ONE candidate — the
+    precomputed value the UI swaps in when a reader toggles that control.
+
+    The gate trusts NOTHING the UI displays that it has not reproduced from the rows:
+      * The focal/outcome basis is taken from the HEADLINE model (the decomposition / regression
+        badge this gate already certifies), NOT from the control_swap object's own self-reported
+        labels — so a relabelled explorer cannot smuggle in a different, more flattering screen.
+        control_swap's declared outcome / focal / base_adjustors MUST equal the model's (a
+        mismatch is a fatal stat-linkage: a mislabelled explorer is unverifiable).
+      * The candidate SET is re-derived with the SAME shared core the builder used
+        (control_swap_candidate_fields over the source dataset's columns), so a dropped or
+        injected candidate is fatal (stat-verification — a screen you did not compute is prose).
+      * total_r, n, and every candidate's adjusted_r / share_accounted / vif are recomputed with
+        catalog.derive.screen_confounds_from_rows over the SAME shipped rows and certified
+        element-wise: finite values to float precision (|Δ| > ROBUSTNESS_TOLERANCE is fatal),
+        None exactly (a null where a finite value was recomputed, or vice versa, is fatal). The
+        screen is deterministic, so a clean explorer matches to float precision.
+
+    Absent control_swap is a clean no-op (the caller only dispatches on an isinstance(dict))."""
+    swap = stats.get("control_swap")
+    if not isinstance(swap, dict):
+        return  # defensive — caller only dispatches on an isinstance(dict) control_swap.
+
+    if _screen_confounds_from_rows is None or _control_swap_candidate_fields is None:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.control_swap is present but the shared confound-screen core "
+            "(catalog.derive.screen_confounds_from_rows) could not be imported, so the explorer "
+            "cannot be recomputed and certified.",
+            where,
+        ))
+        return
+
+    # Resolve the focal/outcome basis from the HEADLINE model — never from control_swap's own
+    # labels. control_swap only attaches to a decomposition or regression badge.
+    decomposition = stats.get("decomposition")
+    model = stats.get("model")
+    if isinstance(decomposition, dict):
+        outcome = decomposition.get("outcome")
+        focal = decomposition.get("focal") or {}
+        focal_field = focal.get("name")
+        focal_transform = focal.get("transform")
+        base_adjustors = [a.get("name") for a in decomposition.get("adjustors", [])
+                          if isinstance(a, dict)]
+    elif isinstance(model, dict):
+        preds = model.get("predictors") or []
+        outcome = model.get("outcome")
+        focal_field = preds[0].get("name") if preds and isinstance(preds[0], dict) else None
+        focal_transform = preds[0].get("transform") if preds and isinstance(preds[0], dict) else None
+        base_adjustors = [p.get("name") for p in preds[1:] if isinstance(p, dict)]
+    else:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.control_swap is present but the visual carries no decomposition or regression "
+            "model to screen against, so the control-swap explorer cannot be recomputed and "
+            "certified. A control-swap explorer the gate cannot reproduce is treated like a "
+            "fabricated one — drop stats.control_swap or attach it to a model badge.",
+            where,
+        ))
+        return
+
+    if not (isinstance(outcome, str) and isinstance(focal_field, str)
+            and focal_transform in ("raw", "log")):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.control_swap is present but the headline model's outcome/focal could not be "
+            "resolved, so the control-swap explorer cannot be recomputed and certified.",
+            where,
+        ))
+        return
+
+    # The explorer's self-reported labels MUST match the model basis the gate screens with —
+    # otherwise the toggle would be displayed against a different model than it was computed for.
+    claimed_focal = swap.get("focal") if isinstance(swap.get("focal"), dict) else {}
+    label_mismatches = []
+    if swap.get("outcome") != outcome:
+        label_mismatches.append(f"outcome {swap.get('outcome')!r}!={outcome!r}")
+    if claimed_focal.get("field") != focal_field:
+        label_mismatches.append(f"focal.field {claimed_focal.get('field')!r}!={focal_field!r}")
+    if claimed_focal.get("transform") != focal_transform:
+        label_mismatches.append(
+            f"focal.transform {claimed_focal.get('transform')!r}!={focal_transform!r}")
+    if "base_adjustors" in swap and list(swap["base_adjustors"]) != base_adjustors:
+        label_mismatches.append(
+            f"base_adjustors {swap['base_adjustors']!r}!={base_adjustors!r}")
+    if label_mismatches:
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.control_swap's labels do NOT match the headline model it is attached to "
+            f"({'; '.join(label_mismatches)}). The explorer would be displayed against a model "
+            "it was not computed for — fix stats.control_swap or the model.",
+            where,
+        ))
+        return
+
+    # Resolve the SOURCE dataset rows the builder screened (source_dataset_id), and re-derive the
+    # candidate set with the SAME shared core, so builder & gate screen identical candidates.
+    ds = _dataset_by_id(bundle, stats.get("source_dataset_id"))
+    if ds is None or not isinstance(ds.get("rows"), list):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.control_swap is present but its source dataset (stats.source_dataset_id) could "
+            "not be resolved, so the control-swap explorer cannot be recomputed over the shipped "
+            "rows and certified.",
+            where,
+        ))
+        return
+
+    candidate_fields = _control_swap_candidate_fields(
+        ds.get("columns", []), outcome, focal_field, base_adjustors)
+
+    try:
+        rec = _screen_confounds_from_rows(
+            ds["rows"], outcome, focal_field, candidate_fields, focal_transform=focal_transform)
+    except Exception as e:  # pragma: no cover - core is defensive; never crash the gate
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            f"stats.control_swap could not be recomputed: the shared confound-screen core raised "
+            f"{type(e).__name__}: {e}.",
+            where,
+        ))
+        return
+    if not isinstance(rec, dict) or not rec.get("candidates"):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.control_swap is present but the confound screen is undefined over the shipped "
+            "rows (no candidate covariate screens), so the explorer cannot be reproduced. A "
+            "control-swap explorer the gate cannot recompute is treated like a fabricated one.",
+            where,
+        ))
+        return
+
+    # total_r and n are scalar, identical across candidates. Match total_r to float precision and
+    # n exactly (the screen is deterministic).
+    claimed_total = swap.get("total_r")
+    if not isinstance(claimed_total, (int, float)) or isinstance(claimed_total, bool):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.control_swap.total_r must be a number to verify the control-swap explorer.",
+            where,
+        ))
+        return
+    if abs(float(claimed_total) - float(rec["total_r"])) > ROBUSTNESS_TOLERANCE:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.control_swap.total_r={float(claimed_total):+.6f} does NOT match the unadjusted "
+            f"focal–outcome association recomputed by the deterministic single-adjustor screen over "
+            f"the shipped rows: actual {float(rec['total_r']):+.6f} (|Δ|="
+            f"{abs(float(claimed_total) - float(rec['total_r'])):.6g} > tol {ROBUSTNESS_TOLERANCE:g}). "
+            "Fix stats.control_swap or the rows.",
+            where,
+        ))
+        return
+    if swap.get("n") != rec["n"]:
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            f"stats.control_swap.n={swap.get('n')!r} does NOT match the clean row count the screen "
+            f"fit on over the shipped rows: actual {rec['n']!r}. Fix stats.control_swap or the rows.",
+            where,
+        ))
+        return
+
+    # The candidate SET must match EXACTLY — a dropped candidate hides a covariate, an injected one
+    # shows a screen the rows never produced. Both are fatal (the explorer must trace to the rows).
+    claimed = swap.get("candidates")
+    if not isinstance(claimed, list) or any(not isinstance(c, dict) for c in claimed):
+        findings.append(Finding(
+            "stat-linkage", SEVERITY["stat-linkage"],
+            "stats.control_swap.candidates must be a list of objects to verify the control-swap "
+            "explorer; a malformed candidates list cannot be certified.",
+            where,
+        ))
+        return
+    claimed_by_field = {c.get("field"): c for c in claimed}
+    rec_by_field = {c["field"]: c for c in rec["candidates"]}
+    if set(claimed_by_field) != set(rec_by_field):
+        missing = sorted(set(rec_by_field) - set(claimed_by_field))
+        extra = sorted(set(claimed_by_field) - set(rec_by_field))
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            "stats.control_swap.candidates do NOT match the covariates the deterministic screen "
+            f"produces over the shipped rows (missing {missing}, extra {extra}). The candidate set "
+            "is derived from the source dataset's leftover numeric columns — a set you did not "
+            "compute is prose. Fix stats.control_swap or the rows.",
+            where,
+        ))
+        return
+
+    # Element-wise: every candidate's adjusted_r / share_accounted / vif must trace to the rows.
+    for field, rc in rec_by_field.items():
+        cc = claimed_by_field[field]
+        for key in ("adjusted_r", "share_accounted", "vif"):
+            claimed_v = cc.get(key)
+            actual_v = rc.get(key)
+            # None must match None exactly (share_accounted/vif are legitimately null sometimes).
+            if claimed_v is None and actual_v is None:
+                continue
+            if (claimed_v is None) != (actual_v is None):
+                findings.append(Finding(
+                    "stat-verification", SEVERITY["stat-verification"],
+                    f"stats.control_swap candidate {field!r}.{key}={claimed_v!r} does NOT match the "
+                    f"value recomputed by the deterministic single-adjustor screen over the shipped "
+                    f"rows: actual {actual_v!r}. A null where a finite value was recomputed (or vice "
+                    "versa) means the explorer does not trace to the rows — fix stats.control_swap "
+                    "or the rows.",
+                    where,
+                ))
+                return
+            if not isinstance(claimed_v, (int, float)) or isinstance(claimed_v, bool):
+                findings.append(Finding(
+                    "stat-linkage", SEVERITY["stat-linkage"],
+                    f"stats.control_swap candidate {field!r}.{key} must be a number (or null) to "
+                    "verify the control-swap explorer.",
+                    where,
+                ))
+                return
+            if abs(float(claimed_v) - float(actual_v)) > ROBUSTNESS_TOLERANCE:
+                findings.append(Finding(
+                    "stat-verification", SEVERITY["stat-verification"],
+                    f"stats.control_swap candidate {field!r}.{key}={float(claimed_v):+.6f} does NOT "
+                    f"match the value recomputed by the deterministic single-adjustor screen over the "
+                    f"shipped rows: actual {float(actual_v):+.6f} (|Δ|="
+                    f"{abs(float(claimed_v) - float(actual_v)):.6g} > tol {ROBUSTNESS_TOLERANCE:g}). "
+                    "The screen is deterministic, so a clean explorer matches to float precision — a "
+                    "number you did not compute is prose. Fix stats.control_swap or the rows.",
+                    where,
+                ))
+                return
+
+    # else (labels, candidate set, and every element matched): verified clean — silence == pass.
 
 
 # Checks 2/3/4 (hypothesis-before-correlation, causation-language, robustness-nudge) are

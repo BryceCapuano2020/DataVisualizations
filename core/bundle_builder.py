@@ -83,6 +83,8 @@ from catalog.derive import (  # noqa: E402  (certified multivariate engine + sha
     segment_series_from_rows,
     decompose_association,
     decompose_association_from_rows,
+    screen_confounds_from_rows,
+    control_swap_candidate_fields,
     categorical_decompose,
     eta_squared_from_rows,
     gini_from_rows,
@@ -1254,6 +1256,7 @@ class BundleBuilder:
             vis["stats"] = stats
             self._attach_bootstrap_ci(stats)
             self._attach_robustness(stats)
+            self._attach_control_swap(stats)
         if beat_id is not None:
             vis["beat_id"] = beat_id
         self._visuals.append(vis)
@@ -1356,6 +1359,83 @@ class BundleBuilder:
             return
         if isinstance(rob, dict):
             stats["robustness"] = rob
+
+    def _attach_control_swap(self, stats):
+        """Stamp an OPTIONAL control_swap object onto a DECOMPOSITION or REGRESSION badge.
+
+        Screens the source dataset's LEFTOVER numeric columns (every declared number column
+        NOT already in the headline model — i.e. not the outcome, not the focal, not a base
+        adjustor) as SINGLE-ADJUSTOR confound candidates, via the shared certified
+        catalog.derive.screen_confounds_from_rows. Each candidate is decomposed as the lone
+        adjustor of (outcome ~ focal), so a reader can toggle "what if I controlled for THIS
+        one covariate?" against the headline focal association.
+
+        base_adjustors is CONTEXT only — the headline model's own adjustors (decomposition
+        adjustors / the regression's non-focal predictors). It is NOT part of the single-
+        adjustor screen; each candidate is screened ALONE, not on top of the base set.
+
+        STRICTLY DESCRIPTIVE: a high share_accounted means the covariate statistically
+        accounts for much of the observed focal–outcome association, NOT that it is the cause
+        or that the focal effect is spurious. The integrity gate RECOMPUTES and certifies this
+        object. It relies on the SAME rows (ds["rows"]) the gate recomputes over, so builder
+        and gate agree by construction.
+
+        GRACEFUL no-op: a non-dict stats, an already-present control_swap, a non-decomposition/
+        non-regression badge, an unresolved source dataset, NO leftover numeric candidates (the
+        common case), or a screen that returns None / no candidates — all yield NO control_swap.
+        Any unexpected failure is swallowed (enrichment, never load-bearing)."""
+        if not isinstance(stats, dict) or "control_swap" in stats:
+            return
+        try:
+            decomposition = stats.get("decomposition")
+            model = stats.get("model")
+            if isinstance(decomposition, dict):
+                outcome = decomposition["outcome"]
+                focal_field = decomposition["focal"]["name"]
+                focal_transform = decomposition["focal"]["transform"]
+                base_adjustors = [a["name"] for a in decomposition["adjustors"]]
+            elif isinstance(model, dict):
+                predictors = model["predictors"]
+                outcome = model["outcome"]
+                focal_field = predictors[0]["name"]
+                focal_transform = predictors[0]["transform"]
+                base_adjustors = [p["name"] for p in predictors[1:]]
+            else:
+                return  # not a decomposition/regression badge — nothing to screen.
+
+            source_id = stats.get("source_dataset_id")
+            ds = next((d for d in self._datasets if d["id"] == source_id), None)
+            if ds is None:
+                return  # unresolved source dataset — no-op.
+
+            # The leftover-covariate candidate set — every declared number column NOT in the
+            # headline model and NOT a synthetic added-variable residual (`resid_<model field>`).
+            # Derived via the SHARED core so the integrity gate screens the EXACT same candidates.
+            candidate_fields = control_swap_candidate_fields(
+                ds["columns"], outcome, focal_field, base_adjustors)
+            if not candidate_fields:
+                return  # no leftover numeric columns to screen — clean no-op (common case).
+
+            rec = screen_confounds_from_rows(
+                ds["rows"], outcome, focal_field, candidate_fields,
+                focal_transform=focal_transform)
+            if rec is None or not rec["candidates"]:
+                return
+
+            stats["control_swap"] = {
+                "outcome": outcome,
+                "focal": {"field": focal_field, "transform": focal_transform},
+                "total_r": rec["total_r"],
+                "n": rec["n"],
+                **({"base_adjustors": base_adjustors} if base_adjustors else {}),
+                "candidates": [
+                    {"field": c["field"], "adjusted_r": c["adjusted_r"],
+                     "share_accounted": c["share_accounted"], "vif": c["vif"]}
+                    for c in rec["candidates"]
+                ],
+            }
+        except Exception:
+            return
 
     @staticmethod
     def _default_title_for(fields, caption):
