@@ -828,6 +828,48 @@
             }
           }
         },
+        "control_swap": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["outcome", "focal", "total_r", "n", "candidates"],
+          "description": "OPTIONAL. The certified control-swap explorer for a focal–outcome association: for EACH candidate covariate, the focal's association with the outcome AFTER adjusting for that ONE candidate (a single-adjustor screen), so a reader can toggle a candidate and see the certified attenuation vs the unadjusted total_r. STRICTLY DESCRIPTIVE — each number is the focal's adjusted association controlling for one covariate, NEVER a mediation, pathway, or causal claim. The integrity gate recomputes every candidate with catalog.derive.screen_confounds_from_rows over the shipped rows and certifies total_r and each candidate's adjusted_r / share_accounted / vif element-wise (FATAL on mismatch), plus the degenerate (near-zero unadjusted association) and severe-collinearity (VIF>10) guards.",
+          "properties": {
+            "outcome": { "type": "string", "minLength": 1, "description": "The outcome column Y the focal association is measured against." },
+            "focal": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["field", "transform"],
+              "description": "The focal variable X (and its functional form) whose association with the outcome the candidates adjust.",
+              "properties": {
+                "field": { "type": "string", "minLength": 1, "description": "The focal column name." },
+                "transform": { "type": "string", "enum": ["raw", "log"], "description": "Functional form applied to the focal before the association (raw or natural log)." }
+              }
+            },
+            "total_r": { "type": "number", "description": "The UNADJUSTED focal–outcome association (Pearson r of the transformed focal vs the outcome). Gate-recomputed; identical across candidates." },
+            "n": { "type": "integer", "minimum": 1, "description": "Clean (drop-missing) rows the screen fit on. Gate-recomputed." },
+            "base_adjustors": {
+              "type": "array",
+              "items": { "type": "string", "minLength": 1 },
+              "description": "OPTIONAL context only: the covariates the HEADLINE model already adjusts for, shown to the reader. NOT part of the single-adjustor screen — each candidate is screened alone."
+            },
+            "candidates": {
+              "type": "array",
+              "minItems": 1,
+              "description": "One entry per SCREENABLE candidate covariate, each carrying its certified single-adjustor screen.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["field", "adjusted_r"],
+                "properties": {
+                  "field": { "type": "string", "minLength": 1, "description": "The candidate covariate screened as the single adjustor." },
+                  "adjusted_r": { "type": "number", "description": "The focal's partial r with the outcome after adjusting for this candidate alone. Gate-recomputed." },
+                  "share_accounted": { "type": ["number", "null"], "description": "(|total_r|-|adjusted_r|)/|total_r| — share of the focal–outcome association this candidate statistically accounts for. Gate-recomputed (null when total_r is ~0)." },
+                  "vif": { "type": ["number", "null"], "description": "Variance-inflation factor of the candidate in the adjusted fit (collinearity diagnostic). Gate-recomputed; null when undefined." }
+                }
+              }
+            }
+          }
+        },
         "categorical_decomposition": {
           "type": "object",
           "additionalProperties": false,

@@ -1003,6 +1003,96 @@ func TestRobustnessStringValidates(t *testing.T) {
 	}
 }
 
+// controlSwapObject returns a well-formed certified control-swap explorer.
+func controlSwapObject() map[string]any {
+	return map[string]any{
+		"outcome": "life_expectancy",
+		"focal": map[string]any{
+			"field":     "gdp_per_capita",
+			"transform": "log",
+		},
+		"total_r":        0.74,
+		"n":              140,
+		"base_adjustors": []any{"region"},
+		"candidates": []any{
+			map[string]any{
+				"field":           "health_spending",
+				"adjusted_r":      0.41,
+				"share_accounted": 0.45,
+				"vif":             2.3,
+			},
+			map[string]any{
+				"field":           "education_index",
+				"adjusted_r":      0.62,
+				"share_accounted": nil,
+				"vif":             nil,
+			},
+		},
+	}
+}
+
+// withControlSwap attaches a stats block carrying control_swap to the first visual.
+func withControlSwap(cs any) map[string]any {
+	m := baseStory()
+	visuals := m["visuals"].([]any)
+	v := visuals[0].(map[string]any)
+	v["stats"] = map[string]any{
+		"relationship": "decomposition",
+		"control_swap": cs,
+	}
+	return m
+}
+
+// TestControlSwapObjectValidates: a well-formed control_swap object validates.
+func TestControlSwapObjectValidates(t *testing.T) {
+	m := withControlSwap(controlSwapObject())
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected a well-formed control_swap object to validate, got: %v", err)
+	}
+}
+
+// TestControlSwapMissingRequiredRejected: dropping a required top-level field fails.
+func TestControlSwapMissingRequiredRejected(t *testing.T) {
+	cs := controlSwapObject()
+	delete(cs, "total_r")
+	m := withControlSwap(cs)
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected a control_swap missing 'total_r' to be rejected, got nil")
+	}
+}
+
+// TestControlSwapCandidateMissingFieldRejected: a candidate without 'field' fails.
+func TestControlSwapCandidateMissingFieldRejected(t *testing.T) {
+	cs := controlSwapObject()
+	cands := cs["candidates"].([]any)
+	cand := cands[0].(map[string]any)
+	delete(cand, "field")
+	m := withControlSwap(cs)
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected a candidate missing 'field' to be rejected, got nil")
+	}
+}
+
+// TestControlSwapUnknownPropertyRejected: an extra property fails (additionalProperties:false).
+func TestControlSwapUnknownPropertyRejected(t *testing.T) {
+	cs := controlSwapObject()
+	cs["strongest"] = "health_spending"
+	m := withControlSwap(cs)
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected an unknown property on control_swap to be rejected, got nil")
+	}
+}
+
+// TestControlSwapFocalTransformEnumRejected: a focal transform outside the enum fails.
+func TestControlSwapFocalTransformEnumRejected(t *testing.T) {
+	cs := controlSwapObject()
+	cs["focal"].(map[string]any)["transform"] = "sqrt"
+	m := withControlSwap(cs)
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected a focal transform 'sqrt' (not in enum) to be rejected, got nil")
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 ||
 		func() bool {
