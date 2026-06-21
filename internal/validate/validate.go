@@ -139,7 +139,11 @@ type Stats struct {
 	N            *int     `json:"n,omitempty"`
 	CILow        *float64 `json:"ci_low,omitempty"`
 	CIHigh       *float64 `json:"ci_high,omitempty"`
-	Robustness   string   `json:"robustness,omitempty"`
+	// Robustness is EITHER the certified leave-one-out object OR a legacy
+	// free-text note (see the Stats.robustness oneOf in story.schema.json).
+	// Held raw so the strict decoder accepts both shapes; the JSON-Schema
+	// oneOf is the authoritative shape validator.
+	Robustness json.RawMessage `json:"robustness,omitempty"`
 }
 
 // allowedAnnotationTypes is the closed vocabulary of annotation kinds. Kept in

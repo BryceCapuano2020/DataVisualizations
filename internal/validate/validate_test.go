@@ -927,6 +927,82 @@ func TestBogusTopLevelKeyStillRejected(t *testing.T) {
 	}
 }
 
+// robustnessObject returns a well-formed certified leave-one-out object.
+func robustnessObject() map[string]any {
+	return map[string]any{
+		"point":                  0.42,
+		"n":                      12,
+		"max_abs_shift":          0.08,
+		"most_influential_index": 3,
+		"loo_min":                0.31,
+		"loo_max":                0.49,
+		"sign_stable":            true,
+		"sign_meaningful":        true,
+		"method":                 "leave_one_out",
+	}
+}
+
+// withRobustness attaches a stats block carrying robustness to the first visual.
+func withRobustness(robustness any) map[string]any {
+	m := baseStory()
+	visuals := m["visuals"].([]any)
+	v := visuals[0].(map[string]any)
+	v["stats"] = map[string]any{
+		"relationship": "correlation",
+		"robustness":   robustness,
+	}
+	return m
+}
+
+// TestRobustnessObjectValidates: a well-formed leave-one-out OBJECT validates.
+func TestRobustnessObjectValidates(t *testing.T) {
+	m := withRobustness(robustnessObject())
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected a well-formed robustness object to validate, got: %v", err)
+	}
+}
+
+// TestRobustnessLooValuesValidates: the object with a loo_values array of
+// numbers (including a null) validates.
+func TestRobustnessLooValuesValidates(t *testing.T) {
+	r := robustnessObject()
+	r["loo_values"] = []any{0.31, 0.40, nil, 0.49}
+	m := withRobustness(r)
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected robustness with loo_values to validate, got: %v", err)
+	}
+}
+
+// TestRobustnessLooValuesStringRejected: a string element in loo_values fails
+// (items must be number|null).
+func TestRobustnessLooValuesStringRejected(t *testing.T) {
+	r := robustnessObject()
+	r["loo_values"] = []any{0.31, "oops", 0.49}
+	m := withRobustness(r)
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected a string element in loo_values to be rejected, got nil")
+	}
+}
+
+// TestRobustnessMissingRequiredRejected: an object missing a required field fails.
+func TestRobustnessMissingRequiredRejected(t *testing.T) {
+	r := robustnessObject()
+	delete(r, "method")
+	m := withRobustness(r)
+	if err := mustValidate(t, m); err == nil {
+		t.Fatal("expected a robustness object missing 'method' to be rejected, got nil")
+	}
+}
+
+// TestRobustnessStringValidates: a legacy free-text robustness string still
+// validates (back-compat).
+func TestRobustnessStringValidates(t *testing.T) {
+	m := withRobustness("survives drop-top-outlier")
+	if err := mustValidate(t, m); err != nil {
+		t.Fatalf("expected a legacy robustness string to validate, got: %v", err)
+	}
+}
+
 func contains(s, sub string) bool {
 	return len(s) >= len(sub) && (s == sub || len(sub) == 0 ||
 		func() bool {

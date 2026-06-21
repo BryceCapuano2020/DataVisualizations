@@ -1003,61 +1003,76 @@
           }
         },
         "robustness": {
-          "type": "object",
-          "additionalProperties": false,
-          "required": ["point", "n", "max_abs_shift", "most_influential_index", "loo_min", "loo_max", "sign_stable", "sign_meaningful", "method"],
-          "description": "OPTIONAL (additive, backward-compatible). A DETERMINISTIC leave-one-out (jackknife) influence summary for the HEADLINE scalar of this visual's certified statistic (the badge's pearson_r / beta_std / r2 / eta_squared / gini / top_k_share / total_return / percentile_rank, per its relationship — the SAME headline stats.ci certifies). STRICTLY DESCRIPTIVE — a sensitivity fact about how much that one number depends on a single observation (or, for within/panel badges, a single ENTITY), NOT a significance test or causal claim. Ship it EXACTLY as catalog/derive.py::leave_one_out_influence returns it. When present, the integrity gate determines which certified statistic this badge carries, rebuilds the SAME callable over the shipped rows, recomputes the summary with catalog.derive.leave_one_out_influence (the jackknife is exhaustive and order-independent — identical rows yield a byte-identical summary), and FAILS on a mismatch in any field (numeric fields > tolerance; booleans/counts must match exactly) or when the badge carries no recomputable statistic to attach the summary to.",
-          "properties": {
-            "point": {
-              "type": "number",
-              "description": "The statistic's point estimate on the FULL shipped sample (no leave-out). The gate recomputes it."
+          "description": "OPTIONAL (additive, backward-compatible). EITHER the certified leave-one-out (jackknife) influence OBJECT below (recomputed and certified by the integrity gate — element-wise for loo_values), OR a short free-text robustness note string (a legacy join-diagnostic sentence, editorial copy only).",
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["point", "n", "max_abs_shift", "most_influential_index", "loo_min", "loo_max", "sign_stable", "sign_meaningful", "method"],
+              "description": "OPTIONAL (additive, backward-compatible). A DETERMINISTIC leave-one-out (jackknife) influence summary for the HEADLINE scalar of this visual's certified statistic (the badge's pearson_r / beta_std / r2 / eta_squared / gini / top_k_share / total_return / percentile_rank, per its relationship — the SAME headline stats.ci certifies). STRICTLY DESCRIPTIVE — a sensitivity fact about how much that one number depends on a single observation (or, for within/panel badges, a single ENTITY), NOT a significance test or causal claim. Ship it EXACTLY as catalog/derive.py::leave_one_out_influence returns it. When present, the integrity gate determines which certified statistic this badge carries, rebuilds the SAME callable over the shipped rows, recomputes the summary with catalog.derive.leave_one_out_influence (the jackknife is exhaustive and order-independent — identical rows yield a byte-identical summary), and FAILS on a mismatch in any field (numeric fields > tolerance; booleans/counts must match exactly) or when the badge carries no recomputable statistic to attach the summary to.",
+              "properties": {
+                "point": {
+                  "type": "number",
+                  "description": "The statistic's point estimate on the FULL shipped sample (no leave-out). The gate recomputes it."
+                },
+                "n": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "description": "Row count the summary was computed over (len(rows)) — at least 3 for a jackknife. The gate recomputes it."
+                },
+                "max_abs_shift": {
+                  "type": "number",
+                  "minimum": 0,
+                  "description": "Largest |loo - point| over all valid leave-outs (the worst-case wobble). The gate recomputes it."
+                },
+                "most_influential_index": {
+                  "type": ["integer", "string"],
+                  "description": "The leave-out unit that produced max_abs_shift: a 0-based row position (per-row leave-out) or the entity id (per-entity leave-out). The gate recomputes it; ties break toward the smallest unit identifier."
+                },
+                "loo_min": {
+                  "type": "number",
+                  "description": "Minimum of the leave-out recomputes (the low end of the jackknife range). The gate recomputes it; loo_min <= loo_max."
+                },
+                "loo_max": {
+                  "type": "number",
+                  "description": "Maximum of the leave-out recomputes (the high end of the jackknife range). The gate recomputes it; loo_max >= loo_min."
+                },
+                "sign_stable": {
+                  "type": "boolean",
+                  "description": "True iff EVERY valid leave-out keeps point's sign (the direction-survives-dropping-any-one-unit signal). Informative only for SIGNED statistics — see sign_meaningful. The gate recomputes it; must match exactly."
+                },
+                "sign_meaningful": {
+                  "type": "boolean",
+                  "description": "True iff a NEGATIVE value was actually reached (point or some leave-out), i.e. the statistic can be signed so sign_stable carries information. False for always-non-negative magnitudes (gini/eta^2/r^2/percentile), where sign_stable is trivially True and uninformative. The gate recomputes it; must match exactly."
+                },
+                "n_units": {
+                  "type": "integer",
+                  "minimum": 3,
+                  "description": "OPTIONAL. Number of leave-out units (entities if leave-out is per-entity, else rows). The number of recomputes is n_units, not n."
+                },
+                "n_loo_ok": {
+                  "type": "integer",
+                  "minimum": 2,
+                  "description": "OPTIONAL. Number of leave-outs whose statistic was a finite scalar (context)."
+                },
+                "loo_values": {
+                  "type": "array",
+                  "items": { "type": ["number", "null"] },
+                  "description": "OPTIONAL. The full per-dropped-unit leave-one-out (jackknife) VECTOR behind this summary: each entry is the headline scalar recomputed with one leave-out unit removed, ALIGNED to its unit (per-row positions, or sorted entity ids for within/panel badges); a degenerate drop is null IN PLACE to preserve the alignment. The integrity gate recomputes this exact vector with catalog.derive.leave_one_out_table and certifies it ELEMENT-WISE (finite entries to ~1e-6, null entries exactly) — a value it cannot reproduce is fatal. The builder omits it past a length cap (a bundle-bloat guard), so absent is valid."
+                },
+                "method": {
+                  "type": "string",
+                  "enum": ["leave_one_out"],
+                  "description": "The robustness method; only the deterministic exhaustive leave-one-out (jackknife) is certifiable."
+                }
+              }
             },
-            "n": {
-              "type": "integer",
-              "minimum": 3,
-              "description": "Row count the summary was computed over (len(rows)) — at least 3 for a jackknife. The gate recomputes it."
-            },
-            "max_abs_shift": {
-              "type": "number",
-              "minimum": 0,
-              "description": "Largest |loo - point| over all valid leave-outs (the worst-case wobble). The gate recomputes it."
-            },
-            "most_influential_index": {
-              "type": ["integer", "string"],
-              "description": "The leave-out unit that produced max_abs_shift: a 0-based row position (per-row leave-out) or the entity id (per-entity leave-out). The gate recomputes it; ties break toward the smallest unit identifier."
-            },
-            "loo_min": {
-              "type": "number",
-              "description": "Minimum of the leave-out recomputes (the low end of the jackknife range). The gate recomputes it; loo_min <= loo_max."
-            },
-            "loo_max": {
-              "type": "number",
-              "description": "Maximum of the leave-out recomputes (the high end of the jackknife range). The gate recomputes it; loo_max >= loo_min."
-            },
-            "sign_stable": {
-              "type": "boolean",
-              "description": "True iff EVERY valid leave-out keeps point's sign (the direction-survives-dropping-any-one-unit signal). Informative only for SIGNED statistics — see sign_meaningful. The gate recomputes it; must match exactly."
-            },
-            "sign_meaningful": {
-              "type": "boolean",
-              "description": "True iff a NEGATIVE value was actually reached (point or some leave-out), i.e. the statistic can be signed so sign_stable carries information. False for always-non-negative magnitudes (gini/eta^2/r^2/percentile), where sign_stable is trivially True and uninformative. The gate recomputes it; must match exactly."
-            },
-            "n_units": {
-              "type": "integer",
-              "minimum": 3,
-              "description": "OPTIONAL. Number of leave-out units (entities if leave-out is per-entity, else rows). The number of recomputes is n_units, not n."
-            },
-            "n_loo_ok": {
-              "type": "integer",
-              "minimum": 2,
-              "description": "OPTIONAL. Number of leave-outs whose statistic was a finite scalar (context)."
-            },
-            "method": {
+            {
               "type": "string",
-              "enum": ["leave_one_out"],
-              "description": "The robustness method; only the deterministic exhaustive leave-one-out (jackknife) is certifiable."
+              "minLength": 1,
+              "description": "OPTIONAL. Short note on robustness checks, e.g. 'survives drop-top-outlier and log-x'."
             }
-          }
+          ]
         },
         "pearson_r": {
           "type": "number",
@@ -1089,11 +1104,6 @@
         "ci_high": {
           "type": "number",
           "description": "OPTIONAL. Upper bound of the confidence interval for the statistic."
-        },
-        "robustness": {
-          "type": "string",
-          "minLength": 1,
-          "description": "OPTIONAL. Short note on robustness checks, e.g. 'survives drop-top-outlier and log-x'."
         }
       }
     },
