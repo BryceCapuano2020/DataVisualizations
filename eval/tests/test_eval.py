@@ -24,6 +24,23 @@ from eval import mutate
 from eval.run_eval import evaluate, load_corpus, run_gate
 
 
+class CorpusLoadingTest(unittest.TestCase):
+    """Regression: load_corpus() must yield ONLY Story-bundle objects. The fixtures dir also holds
+    recompute_parity.json (a LIST of TS<->Python parity cases) — globbing it into the corpus fed a
+    list into the gate and crashed setUpClass with `'list' object has no attribute 'get'`."""
+
+    def test_corpus_is_only_dict_bundles(self):
+        corpus = load_corpus()
+        self.assertTrue(corpus, "corpus is empty")
+        for name, bundle in corpus.items():
+            self.assertIsInstance(
+                bundle, dict, f"{name} loaded into the corpus is not a Story-bundle object")
+
+    def test_non_bundle_parity_artifact_excluded(self):
+        self.assertNotIn("recompute_parity.json", load_corpus(),
+                         "the recompute-parity artifact must not be loaded as a corpus bundle")
+
+
 class EvalHarnessTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

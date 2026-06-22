@@ -61,6 +61,13 @@ _CORPUS_FILES = [
 _FIXTURES_DIR = os.path.join(_REPO_ROOT, "eval", "fixtures")
 _DEFAULT_OUT = os.path.join(_REPO_ROOT, "eval", "results.json")
 
+# Non-bundle artifacts that legitimately live alongside the story fixtures in eval/fixtures/ but
+# are NOT corpus bundles. recompute_parity.json is the TS<->Python recompute-parity fixture (a LIST
+# of {fn, args, expected} cases emitted by gen_recompute_parity.py) consumed by the frontend parity
+# test — not a Story. Excluding it keeps the corpus story-bundles-only; feeding its list shape into
+# the gate is what crashed eval setUpClass with `'list' object has no attribute 'get'`.
+_NON_BUNDLE_FIXTURES = {"recompute_parity.json"}
+
 
 # ---------------------------------------------------------------------------
 # The composed gate — EXACT composition from submit.run_integrity_report, returning findings.
@@ -85,8 +92,20 @@ def load_corpus() -> dict[str, dict]:
         with open(path, "r", encoding="utf-8") as f:
             corpus[fname] = json.load(f)
     for path in sorted(glob.glob(os.path.join(_FIXTURES_DIR, "*.json"))):
+        name = os.path.basename(path)
+        if name in _NON_BUNDLE_FIXTURES:
+            continue
         with open(path, "r", encoding="utf-8") as f:
-            corpus[os.path.basename(path)] = json.load(f)
+            bundle = json.load(f)
+        # Clear guard: a corpus bundle is always a Story OBJECT. A non-dict fixture here is either a
+        # known non-bundle artifact (excluded above) or a genuinely malformed bundle — fail loudly
+        # rather than silently feed a non-bundle into the gate.
+        if not isinstance(bundle, dict):
+            raise TypeError(
+                f"eval fixture {name!r} is a {type(bundle).__name__}, not a Story-bundle object. "
+                f"If it is a non-bundle artifact, add it to _NON_BUNDLE_FIXTURES; otherwise fix the file."
+            )
+        corpus[name] = bundle
     return corpus
 
 
