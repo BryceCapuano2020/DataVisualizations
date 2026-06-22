@@ -3,12 +3,11 @@ import { Chart } from './Chart';
 import { StatCallout } from './StatCallout';
 import { StatsBadge } from './StatsBadge';
 import { TamperStudio, pickTamperDataset } from './TamperStudio';
-import { RealIncident } from './RealIncident';
-import { FindTheLimit } from './FindTheLimit';
 import { ChartSource } from './ChartSource';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
 import { usesGeoshape } from './enhanceSpec';
 import { resolveTitle } from './resolveTitle';
+import { useVerificationMode } from '../context/VerificationMode';
 import type { Visual, Dataset } from '../types/story';
 
 interface VisualBlockProps {
@@ -33,10 +32,12 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
   const isMap = usesGeoshape(visual.vega_lite as Record<string, unknown>);
 
   // Interactive-verification seam: mount the tamper studio ONLY for a visual whose
-  // stats carry a client-recomputable statistic with explicit dataset linkage.
-  // `pickTamperDataset` resolves the source dataset (from ALL story datasets) and
-  // gates the mount, so it generalizes yet appears only where the recompute is real.
-  // Later depths (real-incident, rigor panel, Depth 2/3) plug in here the same way.
+  // stats carry a client-recomputable statistic with explicit dataset linkage, and
+  // ONLY in verification mode. `pickTamperDataset` resolves the source dataset (from
+  // ALL story datasets) and gates the mount; `enabled` gates the whole layer so the
+  // default reading view stays a clean article. Page-level furniture (real-incident,
+  // find-the-limit, rigor panel) lives in StoryPage, mounted once per page.
+  const { enabled } = useVerificationMode();
   const tamperDataset = pickTamperDataset(visual.stats, datasets);
 
   return (
@@ -68,22 +69,9 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
     <figcaption className="mt-5 border-t border-surface-border pt-4 font-serif text-sm italic leading-relaxed text-ink-muted">
       {visual.caption}
     </figcaption>
-    {visual.stats && <StatsBadge stats={visual.stats} />}
-    {visual.stats && tamperDataset && (
+    {visual.stats && <StatsBadge stats={visual.stats} datasets={datasets} />}
+    {enabled && visual.stats && tamperDataset && (
       <TamperStudio stats={visual.stats} dataset={tamperDataset} />
-    )}
-    {/* The anti-"it's circular" anchor: a real fabrication a real agent shipped,
-        sited beside the synthetic slider. Gated to the SAME flagship visual the
-        tamper studio mounts on (reusing `tamperDataset` as the resolved gate),
-        so the real receipt always appears next to the synthetic demo. */}
-    {visual.stats && tamperDataset && <RealIncident />}
-    {/* Depth 3 — find-the-limit: the interactive counterpart of the real
-        incident. Route the same lie as a badge (recomputed → REJECTED) or as
-        prose (nothing to recompute → slips through), surfacing the named prose
-        gap. Gated to the SAME flagship visual via the shared `tamperDataset`
-        seam, sited after the real-incident anchor it dramatizes. */}
-    {visual.stats && tamperDataset && (
-      <FindTheLimit stats={visual.stats} dataset={tamperDataset} />
     )}
     <ChartSource visual={visual} dataset={dataset} datasets={datasets} />
   </figure>

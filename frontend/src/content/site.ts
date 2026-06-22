@@ -142,19 +142,27 @@ export const site = {
   },
 
   /**
-   * The ORIENT banner (NORTHSTAR polish: "headline interaction obvious on
-   * landing"). A concise frame shown high in a flagship story that actually
-   * carries the interactive verification surface, so a cold visitor — usually on
-   * a phone — grasps the premise and knows the hook is below before they bounce.
-   * Pure UI prose; gated to stories with a tamperable visual (see StoryPage).
+   * The reading↔verification toggle (genre-agnostic, reader-facing). Reading mode
+   * is a clean article; flipping into verification mode reveals the interactive
+   * layer (tamper studios + real-incident + find-the-limit + rigor panel). Shown
+   * only when the story carries verifiable content. Pure UI prose.
    */
-  verifyHook: {
-    /** Eyebrow / pill marking the page as interactive + machine-verified. */
-    label: 'Interactive',
-    /** The one-line premise — the verification thesis, in the visitor's voice. */
-    line: 'Every number in this story is recomputed from its raw rows before it can publish — fabricate one and the gate rejects it.',
-    /** The invitation pointing down to the hook. */
-    cta: 'Try to fool it below ↓',
+  verificationToggle: {
+    /** Eyebrow / pill marking the verification surface. */
+    label: 'Verification',
+    /** The premise + invitation, shown while in READING mode (absorbs the old hook). */
+    readingTitle: 'Try to fool the gate',
+    readingLine:
+      'Every number here is recomputed from its raw rows before it can publish. Switch to verification mode to tamper with the data and watch the gate reject it.',
+    /** The switch label while OFF (reading) — flips INTO verification mode. */
+    enable: 'Verification mode',
+    /** The header + invitation, shown while IN verification mode. */
+    verifyingTitle: 'Verification mode',
+    verifyingLine: 'Tamper with the numbers below — recomputed claims get rejected.',
+    /** The switch label while ON — flips back to a clean read. */
+    disable: 'Back to reading',
+    /** Accessible name for the switch control itself. */
+    switchLabel: 'Toggle verification mode',
   },
 
   /** "Further reading" section heading. */

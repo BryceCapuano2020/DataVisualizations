@@ -6,16 +6,18 @@
  * rows → REJECTED with the recomputed value) and SLIPS when routed through prose
  * (no structured number to recompute → it passes, and the boundary is stated
  * plainly). We also assert HONESTY: the prose path must not be framed as caught,
- * and the boundary copy must name the gap without implying it is closed. Gated to
- * the flagship recomputable-correlation visual via the shared tamper seam.
+ * and the boundary copy must name the gap without implying it is closed.
+ *
+ * Placement note: FindTheLimit is now PAGE-LEVEL verification furniture (mounted
+ * once in StoryPage when verification mode is on), not per-visual. Its mount
+ * gating is covered by the verification-mode context + toggle tests.
  */
 
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { FindTheLimit } from '../components/FindTheLimit';
-import { VisualBlock } from '../components/VisualBlock';
 import { pearson } from '../lib/recompute';
-import type { Dataset, Story, Visual, VisualStats } from '../types/story';
+import type { Dataset, Story, VisualStats } from '../types/story';
 import exampleStory from '../data/example-story.json';
 
 const datasets: Dataset[] = (exampleStory as Story).datasets;
@@ -86,39 +88,5 @@ describe('FindTheLimit — prose channel (the same lie slips through)', () => {
     const text = screen.getByTestId('find-the-limit').textContent ?? '';
     expect(text).toMatch(/not closed/i);
     expect(text).not.toMatch(/gap is closed|now closed|fully solved/i);
-  });
-});
-
-// ── Gating: only beside the flagship recomputable-correlation visual. ──
-
-const flagshipVisual = (stats: Visual['stats']): Visual =>
-  ({
-    id: 'vis-rate-vs-income',
-    caption: 'Child mortality vs income.',
-    vega_lite: { mark: 'point' },
-    stats,
-  }) as unknown as Visual;
-
-describe('FindTheLimit — gated to the flagship visual', () => {
-  it('mounts for a recomputable correlation', () => {
-    render(
-      <VisualBlock
-        visual={flagshipVisual(flagshipStats)}
-        dataset={flagship}
-        datasets={datasets}
-      />,
-    );
-    expect(screen.getByTestId('find-the-limit')).toBeInTheDocument();
-  });
-
-  it('does NOT mount on a visual with no recomputable linkage', () => {
-    render(
-      <VisualBlock
-        visual={flagshipVisual({ relationship: 'concentration', gini: 0.4 } as Visual['stats'])}
-        dataset={flagship}
-        datasets={datasets}
-      />,
-    );
-    expect(screen.queryByTestId('find-the-limit')).not.toBeInTheDocument();
   });
 });

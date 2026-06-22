@@ -20,6 +20,7 @@ import {
   RecomputeProof,
 } from './StatInspector';
 import exampleStory from '../data/example-story.json';
+import { useVerificationMode } from '../context/VerificationMode';
 
 interface StatsBadgeProps {
   stats: VisualStats;
@@ -443,6 +444,10 @@ const HistoricalPercentileBadge: React.FC<{
  * an honest reminder that this is an association, not a cause.
  */
 export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats, datasets }) => {
+  // The RecomputeProof is part of the interactive verification layer — shown only
+  // in verification mode. Outside a provider (e.g. in isolated tests) this defaults
+  // to false, so the badge body renders clean.
+  const { enabled } = useVerificationMode();
   if (
     stats.relationship === 'categorical_decomposition' ||
     stats.categorical_decomposition
@@ -507,7 +512,7 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats, datasets }) => {
         <RobustnessLine robustness={stats.robustness} fmt={fmt} />
       </div>
       <DropOutlierControl robustness={stats.robustness} fmt={fmt} />
-      <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />
+      {enabled && <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.correlation.disclaimer}
       </p>

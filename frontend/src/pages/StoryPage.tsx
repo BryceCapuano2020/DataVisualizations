@@ -7,6 +7,15 @@ import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
 import { DemoDataBanner } from '../components/DemoDataBanner';
 import { RigorPanel } from '../components/RigorPanel';
+import { RealIncident } from '../components/RealIncident';
+import { FindTheLimit } from '../components/FindTheLimit';
+import { VerificationToggle } from '../components/VerificationToggle';
+import {
+  VerificationModeProvider,
+  useVerificationMode,
+} from '../context/VerificationMode';
+import { storyVerifiableVisuals } from '../lib/verification';
+import { pickTamperDataset } from '../components/TamperStudio';
 import { site } from '../content/site';
 import { isStructureFirstStory } from './storyKind';
 
@@ -92,22 +101,16 @@ export const StoryPage: React.FC = () => {
     );
   }
 
-  const structureFirst = isStructureFirstStory(story);
-  const renderer = getRenderer(story.agent_type);
+  const verifiable = storyVerifiableVisuals(story);
 
   return (
     <div className="min-h-screen">
       <ArticleMasthead />
       <article className={`${CONTAINER} py-12 sm:py-16`}>
         {usingMock && <DemoDataBanner className="mb-8" />}
-        {React.createElement(renderer, {
-          story,
-          findingVariant: structureFirst ? 'structure' : 'flip',
-        })}
-        {/* Aggregate gate behaviour — mounted ONCE per page, not per visual. */}
-        <div className="mt-12">
-          <RigorPanel />
-        </div>
+        <VerificationModeProvider available={verifiable.length > 0}>
+          <StoryBody story={story} />
+        </VerificationModeProvider>
         <div className="mt-16">
           <ThroughRule />
           <div className="flex items-center justify-between pt-6">
@@ -122,5 +125,48 @@ export const StoryPage: React.FC = () => {
         </div>
       </article>
     </div>
+  );
+};
+
+/**
+ * The loaded-story body, inside the verification-mode provider. Renders the
+ * genre body, the reader-facing toggle (self-gated to verifiable stories), and —
+ * ONLY in verification mode — the page-level verification furniture (real
+ * incident, find-the-limit, rigor panel), each mounted ONCE per page.
+ */
+const StoryBody: React.FC<{ story: Story }> = ({ story }) => {
+  const { enabled } = useVerificationMode();
+  const structureFirst = isStructureFirstStory(story);
+  const renderer = getRenderer(story.agent_type);
+
+  // The flagship verifiable visual backs the find-the-limit furniture, resolved
+  // through the SAME tamper seam the toggle's availability is computed from.
+  const flagship = storyVerifiableVisuals(story)[0];
+  const flagshipDataset = flagship ? pickTamperDataset(flagship.stats, story.datasets) : null;
+
+  return (
+    <>
+      {/* Genre-agnostic reading↔verification toggle, mounted prominently at the
+          top — replaces the old in-renderer VerifyHook; self-gated to stories
+          with verifiable content. */}
+      <VerificationToggle />
+      {React.createElement(renderer, {
+        story,
+        findingVariant: structureFirst ? 'structure' : 'flip',
+      })}
+      {enabled && (
+        <div className="mt-12 flex flex-col gap-8">
+          {/* Page-level verification furniture — mounted ONCE, not per visual. */}
+          {flagship?.stats && flagshipDataset && (
+            <>
+              <RealIncident />
+              <FindTheLimit stats={flagship.stats} dataset={flagshipDataset} />
+            </>
+          )}
+          {/* Aggregate gate behaviour. */}
+          <RigorPanel />
+        </div>
+      )}
+    </>
   );
 };
