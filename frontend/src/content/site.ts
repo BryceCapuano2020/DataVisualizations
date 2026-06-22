@@ -141,6 +141,22 @@ export const site = {
       'Every statistic on this chart was recomputed from exactly these rows at publish and certified by the integrity gate.',
   },
 
+  /**
+   * The ORIENT banner (NORTHSTAR polish: "headline interaction obvious on
+   * landing"). A concise frame shown high in a flagship story that actually
+   * carries the interactive verification surface, so a cold visitor — usually on
+   * a phone — grasps the premise and knows the hook is below before they bounce.
+   * Pure UI prose; gated to stories with a tamperable visual (see StoryPage).
+   */
+  verifyHook: {
+    /** Eyebrow / pill marking the page as interactive + machine-verified. */
+    label: 'Interactive',
+    /** The one-line premise — the verification thesis, in the visitor's voice. */
+    line: 'Every number in this story is recomputed from its raw rows before it can publish — fabricate one and the gate rejects it.',
+    /** The invitation pointing down to the hook. */
+    cta: 'Try to fool it below ↓',
+  },
+
   /** "Further reading" section heading. */
   relatedArticles: {
     heading: 'Further Reading',

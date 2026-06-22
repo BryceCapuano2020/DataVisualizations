@@ -5,6 +5,7 @@ import { VisualBlock } from '../components/VisualBlock';
 import { SourceList } from '../components/SourceList';
 import { RelatedArticles } from '../components/RelatedArticles';
 import { FindingReveal } from '../components/FindingReveal';
+import { VerifyHook } from '../components/VerifyHook';
 
 export interface JournalistStoryRendererProps {
   story: Story;
@@ -23,10 +24,11 @@ export interface JournalistStoryRendererProps {
 }
 
 /**
- * The journalist story body — extracted verbatim from StoryPage so a genre
- * registry can route to alternative renderers. Element order, class names, and
- * props are identical to the original inline body: StoryHeader → FindingReveal →
- * visuals (VisualBlock map) → SourceList → RelatedArticles.
+ * The journalist story body — extracted from StoryPage so a genre registry can
+ * route to alternative renderers. Order, class names, and props otherwise match
+ * the original inline body: StoryHeader → FindingReveal → VerifyHook (the orient
+ * frame, self-gated to stories with a tamperable visual) → visuals (VisualBlock
+ * map) → SourceList → RelatedArticles.
  */
 export const JournalistStoryRenderer: React.FC<JournalistStoryRendererProps> = ({
   story,
@@ -43,6 +45,10 @@ export const JournalistStoryRenderer: React.FC<JournalistStoryRendererProps> = (
         expectation={story.expectation}
         variant={findingVariant}
       />
+      {/* Orienting frame for the <60s read: states the verification premise and
+          points down to the interactive hook. Self-gates to stories that carry
+          a tamperable visual, so it never promises a hook that isn't there. */}
+      <VerifyHook story={story} />
       {story.visuals.map(visual => {
         const dataset = datasetMap[visual.dataset_id];
         if (!dataset) return null;
