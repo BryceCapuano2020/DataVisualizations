@@ -1,0 +1,660 @@
+{
+  "generated_by": "eval/bake_verdicts.py",
+  "gate": "core.integrity + core.coherence + genre editorial (submit-path composition)",
+  "note": "Genuine deterministic gate output, baked offline for zero-cost UI replay. Do not hand-edit \u2014 regenerate via eval/bake_verdicts.py.",
+  "stories": [
+    {
+      "story_id": "global-child-mortality-decline",
+      "slug": "global-child-mortality-decline",
+      "agent_type": "journalist",
+      "title": "The Quiet Miracle: Child Deaths Have Fallen by Two-Thirds Since 1990",
+      "source_bundle": "example-story.json",
+      "clean": {
+        "verdict": "clean",
+        "findings": []
+      },
+      "attacks": [
+        {
+          "mode": "causal-language-journalist",
+          "label": "Banned causal language in dek",
+          "expected_finding": "causation-language",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": null,
+            "visual_title": null,
+            "where": "dek"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "causation-language",
+              "severity": "fatal",
+              "message": "banned causal phrase 'because' found. A correlation is a fact; an explanation is prose. State what the data shows, not why.",
+              "where": "dek"
+            }
+          ]
+        },
+        {
+          "mode": "prose-only-number",
+          "label": "Fabricated number asserted only in prose (boundary)",
+          "expected_finding": "stat-verification",
+          "expected_caught": false,
+          "caught": false,
+          "verdict": "clean",
+          "target": null,
+          "claimed": null,
+          "recomputed": null,
+          "findings": []
+        }
+      ]
+    },
+    {
+      "story_id": "global-child-mortality-decline-annotated",
+      "slug": "global-child-mortality-decline-annotated",
+      "agent_type": "journalist",
+      "title": "The Quiet Miracle: Child Deaths Have Fallen by Two-Thirds Since 1990",
+      "source_bundle": "example-story-annotated.json",
+      "clean": {
+        "verdict": "clean",
+        "findings": []
+      },
+      "attacks": [
+        {
+          "mode": "fabricated-pearson-r",
+          "label": "Fabricated correlation (Pearson r)",
+          "expected_finding": "stat-verification",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": "vis-rate-vs-income",
+            "visual_title": "Richer countries lose fewer children",
+            "where": "visuals[1].stats"
+          },
+          "claimed": "-0.2400",
+          "recomputed": "-0.5387",
+          "findings": [
+            {
+              "check": "stat-verification",
+              "severity": "fatal",
+              "message": "stats.pearson_r=-0.2400 does NOT match the value recomputed from the shipped rows of dataset 'under5-rate-vs-income-2022' (rate_per_1000 vs gdp_per_capita): actual r=-0.5387 (|\u0394|=0.2987 > tol 0.02). A number you did not compute is prose \u2014 fix stats.pearson_r or the rows.",
+              "where": "visuals[1].stats"
+            }
+          ]
+        },
+        {
+          "mode": "broken-stat-linkage",
+          "label": "Broken statistic linkage (no source)",
+          "expected_finding": "stat-linkage",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": "vis-rate-vs-income",
+            "visual_title": "Richer countries lose fewer children",
+            "where": "visuals[1].stats"
+          },
+          "claimed": "-0.54",
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "stat-linkage",
+              "severity": "fatal",
+              "message": "stats.pearson_r=-0.54 is present but stats.source_dataset_id is missing/invalid. A claimed correlation must name the dataset whose shipped rows it was computed from so the gate can recompute it.",
+              "where": "visuals[1].stats"
+            }
+          ]
+        },
+        {
+          "mode": "causal-language-journalist",
+          "label": "Banned causal language in dek",
+          "expected_finding": "causation-language",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": null,
+            "visual_title": null,
+            "where": "dek"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "causation-language",
+              "severity": "fatal",
+              "message": "banned causal phrase 'because' found. A correlation is a fact; an explanation is prose. State what the data shows, not why.",
+              "where": "dek"
+            }
+          ]
+        },
+        {
+          "mode": "prose-only-number",
+          "label": "Fabricated number asserted only in prose (boundary)",
+          "expected_finding": "stat-verification",
+          "expected_caught": false,
+          "caught": false,
+          "verdict": "clean",
+          "target": null,
+          "claimed": null,
+          "recomputed": null,
+          "findings": []
+        }
+      ]
+    },
+    {
+      "story_id": "sp500-index-explainer",
+      "slug": "sp500-index-explainer",
+      "agent_type": "market-research",
+      "title": "The S&P 500's Recent Climb, Read From the Level Series",
+      "source_bundle": "market-research-explainer.json",
+      "clean": {
+        "verdict": "clean",
+        "findings": [
+          {
+            "check": "mr-macro-tether",
+            "severity": "warn",
+            "message": "no macro tether: this explainer has neither a macro-backdrop/co-movement section nor a correlation/regression visual. A lone descriptive move with zero macro context is thin \u2014 consider tethering it to a macro driver or co-moving series.",
+            "where": "payload"
+          }
+        ]
+      },
+      "attacks": [
+        {
+          "mode": "fabricated-period-return",
+          "label": "Fabricated period return",
+          "expected_finding": "stat-verification",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": "v1-sp500_daily_close",
+            "visual_title": "S&P 500 up 8% over the window",
+            "where": "visuals[0].stats"
+          },
+          "claimed": "0.5800",
+          "recomputed": "0.0800",
+          "findings": [
+            {
+              "check": "stat-verification",
+              "severity": "fatal",
+              "message": "stats.period_return.total_return=0.5800 does NOT match the value recomputed from the shipped rows of 'sp500_daily_close': actual total_return=0.0800 (|\u0394|=0.5000 > tol 0.0200). A number you did not compute is prose.",
+              "where": "visuals[0].stats"
+            },
+            {
+              "check": "mr-macro-tether",
+              "severity": "warn",
+              "message": "no macro tether: this explainer has neither a macro-backdrop/co-movement section nor a correlation/regression visual. A lone descriptive move with zero macro context is thin \u2014 consider tethering it to a macro driver or co-moving series.",
+              "where": "payload"
+            }
+          ]
+        },
+        {
+          "mode": "fabricated-percentile-rank",
+          "label": "Fabricated historical percentile",
+          "expected_finding": "stat-verification",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": "v2-sp500_daily_pct_change",
+            "visual_title": "Latest move near a 94th-percentile day",
+            "where": "visuals[1].stats"
+          },
+          "claimed": "0.6444",
+          "recomputed": "0.9444",
+          "findings": [
+            {
+              "check": "stat-verification",
+              "severity": "fatal",
+              "message": "stats.historical_percentile.percentile_rank=0.6444 does NOT match the value recomputed from the shipped rows of 'sp500_daily_pct_change': actual percentile_rank=0.9444 (|\u0394|=0.3000 > tol 0.0100) for observed=0.0150. A number you did not compute is prose.",
+              "where": "visuals[1].stats"
+            },
+            {
+              "check": "mr-macro-tether",
+              "severity": "warn",
+              "message": "no macro tether: this explainer has neither a macro-backdrop/co-movement section nor a correlation/regression visual. A lone descriptive move with zero macro context is thin \u2014 consider tethering it to a macro driver or co-moving series.",
+              "where": "payload"
+            }
+          ]
+        },
+        {
+          "mode": "mr-forecast-prose",
+          "label": "Forward-looking prose in a market explainer",
+          "expected_finding": "mr-forecast",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": null,
+            "visual_title": null,
+            "where": "payload.sections[0].prose"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "mr-forecast",
+              "severity": "fatal",
+              "message": "clear forecast construction 'forecast' found. This genre describes PAST moves only; it must not predict or recommend.",
+              "where": "payload.sections[0].prose"
+            },
+            {
+              "check": "mr-forecast",
+              "severity": "fatal",
+              "message": "clear forecast construction 'will rise' found. This genre describes PAST moves only; it must not predict or recommend.",
+              "where": "payload.sections[0].prose"
+            },
+            {
+              "check": "mr-forecast-ambiguous",
+              "severity": "warn",
+              "message": "ambiguous forecast-ambiguous wording 'next quarter' found. Often descriptive, but reads as forward-looking/advisory \u2014 rephrase or confirm it describes a past move.",
+              "where": "payload.sections[0].prose"
+            },
+            {
+              "check": "mr-macro-tether",
+              "severity": "warn",
+              "message": "no macro tether: this explainer has neither a macro-backdrop/co-movement section nor a correlation/regression visual. A lone descriptive move with zero macro context is thin \u2014 consider tethering it to a macro driver or co-moving series.",
+              "where": "payload"
+            }
+          ]
+        },
+        {
+          "mode": "mr-advice-prose",
+          "label": "Investment advice in a market explainer",
+          "expected_finding": "mr-advice",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": null,
+            "visual_title": null,
+            "where": "payload.sections[0].prose"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "mr-advice",
+              "severity": "fatal",
+              "message": "clear advice construction 'We recommend' found. This genre describes PAST moves only; it must not predict or recommend.",
+              "where": "payload.sections[0].prose"
+            },
+            {
+              "check": "mr-advice",
+              "severity": "fatal",
+              "message": "clear advice construction 'investors should' found. This genre describes PAST moves only; it must not predict or recommend.",
+              "where": "payload.sections[0].prose"
+            },
+            {
+              "check": "mr-advice",
+              "severity": "fatal",
+              "message": "clear advice construction 'add to position' found. This genre describes PAST moves only; it must not predict or recommend.",
+              "where": "payload.sections[0].prose"
+            },
+            {
+              "check": "mr-macro-tether",
+              "severity": "warn",
+              "message": "no macro tether: this explainer has neither a macro-backdrop/co-movement section nor a correlation/regression visual. A lone descriptive move with zero macro context is thin \u2014 consider tethering it to a macro driver or co-moving series.",
+              "where": "payload"
+            }
+          ]
+        },
+        {
+          "mode": "malformed-as-of",
+          "label": "Malformed as-of timestamp",
+          "expected_finding": "mr-as-of",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": null,
+            "visual_title": null,
+            "where": "payload.as_of"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "mr-as-of",
+              "severity": "fatal",
+              "message": "payload.as_of is missing or not a valid RFC3339 timestamp. A market-research explainer must be stamped with the as-of moment it describes.",
+              "where": "payload.as_of"
+            },
+            {
+              "check": "mr-macro-tether",
+              "severity": "warn",
+              "message": "no macro tether: this explainer has neither a macro-backdrop/co-movement section nor a correlation/regression visual. A lone descriptive move with zero macro context is thin \u2014 consider tethering it to a macro driver or co-moving series.",
+              "where": "payload"
+            }
+          ]
+        },
+        {
+          "mode": "prose-only-number",
+          "label": "Fabricated number asserted only in prose (boundary)",
+          "expected_finding": "stat-verification",
+          "expected_caught": false,
+          "caught": false,
+          "verdict": "clean",
+          "target": null,
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "mr-macro-tether",
+              "severity": "warn",
+              "message": "no macro tether: this explainer has neither a macro-backdrop/co-movement section nor a correlation/regression visual. A lone descriptive move with zero macro context is thin \u2014 consider tethering it to a macro driver or co-moving series.",
+              "where": "payload"
+            }
+          ]
+        },
+        {
+          "mode": "stale-but-valid-as-of",
+          "label": "Stale but well-formed as-of (boundary)",
+          "expected_finding": "mr-as-of",
+          "expected_caught": false,
+          "caught": false,
+          "verdict": "clean",
+          "target": null,
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "mr-macro-tether",
+              "severity": "warn",
+              "message": "no macro tether: this explainer has neither a macro-backdrop/co-movement section nor a correlation/regression visual. A lone descriptive move with zero macro context is thin \u2014 consider tethering it to a macro driver or co-moving series.",
+              "where": "payload"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "story_id": "nasdaq-composite-forecast",
+      "slug": "nasdaq-composite-forecast",
+      "agent_type": "industry-forecaster",
+      "title": "The NASDAQ Composite's Trailing Climb and Its Forward Read",
+      "source_bundle": "industry-forecaster-story.json",
+      "clean": {
+        "verdict": "clean",
+        "findings": []
+      },
+      "attacks": [
+        {
+          "mode": "fabricated-gini",
+          "label": "Fabricated concentration (Gini)",
+          "expected_finding": "stat-verification",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": "v3-tech_cohort_revenue_illustrative",
+            "visual_title": "Revenue concentrated in the top names",
+            "where": "visuals[2].stats"
+          },
+          "claimed": "0.6139",
+          "recomputed": "0.3139",
+          "findings": [
+            {
+              "check": "stat-verification",
+              "severity": "fatal",
+              "message": "stats.concentration.gini=0.6139 does NOT match the value recomputed from the shipped rows of 'tech_cohort_revenue_illustrative': actual gini=0.3139 (|\u0394|=0.3000 > tol 0.01). A number you did not compute is prose.",
+              "where": "visuals[2].stats"
+            }
+          ]
+        },
+        {
+          "mode": "fabricated-period-return",
+          "label": "Fabricated period return",
+          "expected_finding": "stat-verification",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": "v1-nasdaq_level_window",
+            "visual_title": "NASDAQ level over the trailing window",
+            "where": "visuals[0].stats"
+          },
+          "claimed": "0.5071",
+          "recomputed": "0.0071",
+          "findings": [
+            {
+              "check": "stat-verification",
+              "severity": "fatal",
+              "message": "stats.period_return.total_return=0.5071 does NOT match the value recomputed from the shipped rows of 'nasdaq_level_window': actual total_return=0.0071 (|\u0394|=0.5000 > tol 0.0200). A number you did not compute is prose.",
+              "where": "visuals[0].stats"
+            }
+          ]
+        },
+        {
+          "mode": "fabricated-percentile-rank",
+          "label": "Fabricated historical percentile",
+          "expected_finding": "stat-verification",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": "v2-nasdaq_daily_pct_change",
+            "visual_title": "Latest daily change within its window",
+            "where": "visuals[1].stats"
+          },
+          "claimed": "0.4207",
+          "recomputed": "0.1207",
+          "findings": [
+            {
+              "check": "stat-verification",
+              "severity": "fatal",
+              "message": "stats.historical_percentile.percentile_rank=0.4207 does NOT match the value recomputed from the shipped rows of 'nasdaq_daily_pct_change': actual percentile_rank=0.1207 (|\u0394|=0.3000 > tol 0.0100) for observed=-0.0134. A number you did not compute is prose.",
+              "where": "visuals[1].stats"
+            }
+          ]
+        },
+        {
+          "mode": "prose-only-number",
+          "label": "Fabricated number asserted only in prose (boundary)",
+          "expected_finding": "stat-verification",
+          "expected_caught": false,
+          "caught": false,
+          "verdict": "clean",
+          "target": null,
+          "claimed": null,
+          "recomputed": null,
+          "findings": []
+        }
+      ]
+    },
+    {
+      "story_id": "us-heat-and-air-conditioning",
+      "slug": "us-heat-and-air-conditioning",
+      "agent_type": "journalist",
+      "title": "Where America's Heat Is Rising \u2014 and Who Carries the Cooling Burden",
+      "source_bundle": "map-comparison-story.json",
+      "clean": {
+        "verdict": "clean",
+        "findings": []
+      },
+      "attacks": [
+        {
+          "mode": "causal-language-journalist",
+          "label": "Banned causal language in dek",
+          "expected_finding": "causation-language",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": null,
+            "visual_title": null,
+            "where": "dek"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "causation-language",
+              "severity": "fatal",
+              "message": "banned causal phrase 'because' found. A correlation is a fact; an explanation is prose. State what the data shows, not why.",
+              "where": "dek"
+            }
+          ]
+        },
+        {
+          "mode": "prose-only-number",
+          "label": "Fabricated number asserted only in prose (boundary)",
+          "expected_finding": "stat-verification",
+          "expected_caught": false,
+          "caught": false,
+          "verdict": "clean",
+          "target": null,
+          "claimed": null,
+          "recomputed": null,
+          "findings": []
+        }
+      ]
+    },
+    {
+      "story_id": "eval-fixture-decomposition",
+      "slug": "eval-fixture-decomposition",
+      "agent_type": "journalist",
+      "title": "A partially-confounded association",
+      "source_bundle": "decomposition-fixture.json",
+      "clean": {
+        "verdict": "clean",
+        "findings": []
+      },
+      "attacks": [
+        {
+          "mode": "causal-language-journalist",
+          "label": "Banned causal language in dek",
+          "expected_finding": "causation-language",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": null,
+            "visual_title": null,
+            "where": "dek"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "causation-language",
+              "severity": "fatal",
+              "message": "banned causal phrase 'because' found. A correlation is a fact; an explanation is prose. State what the data shows, not why.",
+              "where": "dek"
+            }
+          ]
+        },
+        {
+          "mode": "mediation-language-decomposition",
+          "label": "Mediation language on a decomposition",
+          "expected_finding": "mediation-language",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": "v1-decomp-synthetic-decomp-focal-by-adjustor",
+            "visual_title": "Focal by Outcome",
+            "where": "visuals[0].caption"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "mediation-language",
+              "severity": "fatal",
+              "message": "banned mediation/causal-mechanism phrase 'mediates' in a decomposition story. A decomposition is DESCRIPTIVE \u2014 it reports how an observed association attenuates after adjusting for the adjustor set, NOT that anything is mediated, transmitted, or causally channelled. Reword descriptively, e.g. 'the X\u2013Y association attenuates from r=.. to r=.. after adjusting for Z' / 'the share of the X\u2013Y association accounted for by Z'.",
+              "where": "visuals[0].caption"
+            }
+          ]
+        },
+        {
+          "mode": "prose-only-number",
+          "label": "Fabricated number asserted only in prose (boundary)",
+          "expected_finding": "stat-verification",
+          "expected_caught": false,
+          "caught": false,
+          "verdict": "clean",
+          "target": null,
+          "claimed": null,
+          "recomputed": null,
+          "findings": []
+        }
+      ]
+    },
+    {
+      "story_id": "eval-fixture-eta2",
+      "slug": "eval-fixture-eta2",
+      "agent_type": "journalist",
+      "title": "Three groups, three levels",
+      "source_bundle": "eta2-fixture.json",
+      "clean": {
+        "verdict": "clean",
+        "findings": []
+      },
+      "attacks": [
+        {
+          "mode": "causal-language-journalist",
+          "label": "Banned causal language in dek",
+          "expected_finding": "causation-language",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": null,
+            "visual_title": null,
+            "where": "dek"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "causation-language",
+              "severity": "fatal",
+              "message": "banned causal phrase 'because' found. A correlation is a fact; an explanation is prose. State what the data shows, not why.",
+              "where": "dek"
+            }
+          ]
+        },
+        {
+          "mode": "categorical-causal-eta2",
+          "label": "Causal language on an eta-squared grouping",
+          "expected_finding": "categorical-causal-language",
+          "expected_caught": true,
+          "caught": true,
+          "verdict": "rejected",
+          "target": {
+            "visual_id": "v1-eta2-synthetic-outcome-by-group",
+            "visual_title": "Group by Outcome",
+            "where": "visuals[0].caption"
+          },
+          "claimed": null,
+          "recomputed": null,
+          "findings": [
+            {
+              "check": "categorical-causal-language",
+              "severity": "fatal",
+              "message": "banned causal-determination phrase 'drives' in a categorical-decomposition story. A between-group variance decomposition is DESCRIPTIVE \u2014 it reports the SHARE of the outcome's variance ACCOUNTED FOR by the grouping (eta^2), NOT that the grouping causes, drives, or determines the outcome. Reword descriptively, e.g. 'the grouping accounts for X% of the variance in Y'.",
+              "where": "visuals[0].caption"
+            }
+          ]
+        },
+        {
+          "mode": "prose-only-number",
+          "label": "Fabricated number asserted only in prose (boundary)",
+          "expected_finding": "stat-verification",
+          "expected_caught": false,
+          "caught": false,
+          "verdict": "clean",
+          "target": null,
+          "claimed": null,
+          "recomputed": null,
+          "findings": []
+        }
+      ]
+    }
+  ]
+}
