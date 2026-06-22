@@ -253,5 +253,94 @@ class TestConvergence(unittest.TestCase):
         self.assertEqual(out, [])
 
 
+class TestSourceIdentityDiagnostic(unittest.TestCase):
+    """The build-time identity model must be discoverable: source_identity_report
+    resolves each dataset id to its (publisher, url) tuple, so a fragmented publisher
+    is visibly a DISTINCT identity (the thing that breaks convergence/thin-synthesis)."""
+
+    def test_reports_resolved_tuple_per_dataset(self):
+        b = _clean_bundle()
+        report = dict(coherence.source_identity_report(b))
+        self.assertEqual(set(report), {"ds1", "ds2"})
+        self.assertEqual(report["ds1"], ("pub1", "https://ex/1"))
+        self.assertEqual(report["ds2"], ("pub2", "https://ex/2"))
+
+    def test_fragmented_publisher_is_a_distinct_identity(self):
+        # Same url, but one publisher is fragmented — the two resolve to DISTINCT
+        # identity tuples, so they count as two sources (the silent footgun).
+        b = {
+            "datasets": [
+                {"id": "clean", "publisher": "OWID", "source_url": "https://owid"},
+                {"id": "frag", "publisher": "OWID ; World Bank", "source_url": "https://owid"},
+            ],
+        }
+        report = dict(coherence.source_identity_report(b))
+        self.assertNotEqual(report["clean"], report["frag"])
+        self.assertEqual(len({report["clean"], report["frag"]}), 2)
+
+    def test_id_fallback_when_no_publisher_or_url(self):
+        b = {"datasets": [{"id": "bare"}]}
+        self.assertEqual(coherence.source_identity_report(b), [("bare", ("bare",))])
+
+
+def _run_cli(bundle, *flags):
+    """Write `bundle` to a temp file, run the CLI as a subprocess (the real entrypoint),
+    return (exit_code, stdout)."""
+    import json as _json
+    import subprocess
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as fh:
+        _json.dump(bundle, fh)
+        path = fh.name
+    try:
+        proc = subprocess.run(
+            [sys.executable, os.path.join(_CORE_DIR, "coherence.py"), *flags, path],
+            cwd=_REPO_ROOT, capture_output=True, text=True,
+        )
+        return proc.returncode, proc.stdout
+    finally:
+        os.unlink(path)
+
+
+class TestCLI(unittest.TestCase):
+    def test_clean_bundle_exits_zero(self):
+        code, out = _run_cli(_clean_bundle())
+        self.assertEqual(code, 0)
+        self.assertIn("Clean", out)
+
+    def test_convergence_failure_under_strict_exits_nonzero(self):
+        # Four parallel beats, no converging hub -> coherence-no-convergence (warn).
+        b = {
+            "spine": {"thesis": "t", "beats": [{"id": f"b{i}"} for i in range(1, 5)]},
+            "datasets": [_source(i) for i in range(1, 5)],
+            "visuals": [{"id": f"v{i}", "beat_id": f"b{i}", "dataset_id": f"ds{i}"}
+                        for i in range(1, 5)],
+        }
+        self.assertEqual(_run_cli(b)[0], 0)              # warn does not block by default
+        self.assertEqual(_run_cli(b, "--strict")[0], 1)  # promoted to fatal under --strict
+
+    def test_identity_diagnostic_is_printed(self):
+        _, out = _run_cli(_clean_bundle())
+        self.assertIn("SOURCE IDENTITY", out)
+        self.assertIn("ds1 -> ", out)
+        self.assertIn("ds2 -> ", out)
+
+    def test_json_mode_includes_source_identity(self):
+        import json as _json
+        _, out = _run_cli(_clean_bundle(), "--json")
+        payload = _json.loads(out)
+        self.assertIn("source_identity", payload)
+        ids = {e["dataset_id"] for e in payload["source_identity"]}
+        self.assertEqual(ids, {"ds1", "ds2"})
+
+    def test_missing_file_exits_nonzero(self):
+        import subprocess
+        proc = subprocess.run(
+            [sys.executable, os.path.join(_CORE_DIR, "coherence.py"), "/no/such/bundle.json"],
+            cwd=_REPO_ROOT, capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 1)
+
+
 if __name__ == "__main__":
     unittest.main()

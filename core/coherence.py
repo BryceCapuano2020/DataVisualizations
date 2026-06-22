@@ -25,11 +25,52 @@ Each Finding has: .check, .severity ("fatal"|"warn"), .message, .where. Severiti
 FIXED in the SEVERITY table so the policy is auditable in one place; --strict at the
 submit.py layer promotes warnings to fatal uniformly.
 
+CLI (build-time PREVIEW — mirrors render_lint.py / critique.py):
+
+    python3 core/coherence.py [--strict] [--json] <bundle.json>
+
+so a journalist can preview coherence at BUILD time instead of discovering failures
+only at submit. The CLI also prints a source-IDENTITY diagnostic — each dataset id ->
+its resolved (publisher, source_url) tuple — making the convergence / thin-synthesis
+identity model visible: a fragmented publisher (e.g. "OWID ; World Bank") shows up as a
+DISTINCT identity from a clean "OWID", which is exactly what breaks those two checks.
+
+Exit codes (same convention as render_lint.py):
+    0  No blocking finding (clean, or only warnings/advisories without --strict).
+    1  At least one blocking finding (a fatal, or a warn under --strict), or a
+       usage/file/JSON error.
+
 Stdlib only (runs in the scheduled agent env, no pip).
 """
 
-# Reuse integrity's Finding so submit's fatal/warn partition + reporting stays uniform.
-from core.integrity import Finding
+import json
+import sys
+
+
+class Finding:
+    """A single coherence result. Structurally IDENTICAL to integrity.Finding /
+    render_lint.Finding (same slots, same is_fatal semantics) so the three checkers
+    report uniformly and submit's fatal/warn partition stays consistent. Defined
+    locally — not imported from core.integrity — so the module runs both as a package
+    import AND as a bare `python3 core/coherence.py` script (where `core` is not on the
+    path), mirroring render_lint.py."""
+
+    __slots__ = ("check", "severity", "message", "where")
+
+    def __init__(self, check, severity, message, where=""):
+        self.check = check
+        self.severity = severity
+        self.message = message
+        self.where = where
+
+    def is_fatal(self, strict=False):
+        if self.severity == "fatal":
+            return True
+        return strict and self.severity == "warn"
+
+    def __repr__(self):
+        loc = f" @ {self.where}" if self.where else ""
+        return f"[{self.severity}] {self.check}{loc}: {self.message}"
 
 # ---------------------------------------------------------------------------
 # POLICY — severity per check (the one place policy lives). "fatal" hard-blocks
@@ -330,3 +371,122 @@ def run_coherence_checks(bundle):
     _check_shallow_beats(bundle, spine, findings)
     _check_convergence(bundle, spine, findings)
     return findings
+
+
+# ---------------------------------------------------------------------------
+# Source-identity diagnostic — makes the convergence / thin-synthesis identity
+# model VISIBLE. Two datasets are the same source iff BOTH publisher AND url match
+# (_source_identity), so a fragmented publisher silently becomes a DISTINCT identity
+# and breaks both checks. This surfaces every dataset's resolved tuple so that's
+# discoverable at build time instead of by reading the source.
+# ---------------------------------------------------------------------------
+
+def source_identity_report(bundle):
+    """List of (dataset_id, identity_tuple) for every dataset, in declared order.
+    `identity_tuple` is exactly what _source_identity resolves: a (publisher, url)
+    pair (lowercased) or a (dataset_id,) fallback when neither is declared. Two
+    datasets sharing an identity tuple are ONE source for convergence/thin-synthesis;
+    distinct tuples are distinct sources. Importable so callers/tests can read the
+    resolved model directly."""
+    out = []
+    for ds in _datasets(bundle):
+        did = ds.get("id")
+        if isinstance(did, str):
+            out.append((did, _source_identity(bundle, did)))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# CLI / reporting (mirrors render_lint.py — same severity semantics & exit codes).
+# ---------------------------------------------------------------------------
+
+def _print_identity_diagnostic(bundle):
+    """Print each dataset id -> its resolved source identity, plus the distinct count.
+    Compact, so a fragmented publisher is visibly a separate identity."""
+    report = source_identity_report(bundle)
+    if not report:
+        return
+    distinct = {ident for _, ident in report}
+    print(f"\n  SOURCE IDENTITY ({len(distinct)} distinct of {len(report)} dataset(s)) "
+          f"— two datasets are ONE source iff publisher AND url match:")
+    for did, ident in report:
+        print(f"    {did} -> {ident}")
+
+
+def _print_report(findings, strict):
+    fatal = [f for f in findings if f.is_fatal(strict)]
+    warn = [f for f in findings if f.severity == "warn" and not f.is_fatal(strict)]
+
+    print("COHERENCE PREVIEW (narrative-spine integrity)")
+    print("  Every chart on a beat, every beat earns a chart, every source does work, "
+          "many sources JOIN.")
+    if not findings:
+        print("  Clean — the parts hang together on one spine (or no spine declared: no-op).")
+        return
+
+    if fatal:
+        print(f"\n  {len(fatal)} blocking finding(s):\n")
+        for f in fatal:
+            loc = f" @ {f.where}" if f.where else ""
+            print(f"    x [{f.check}]{loc}: {f.message}")
+    if warn:
+        print(f"\n  {len(warn)} warning(s) (use --strict to promote to fatal):\n")
+        for f in warn:
+            loc = f" @ {f.where}" if f.where else ""
+            print(f"    ! [{f.check}]{loc}: {f.message}")
+
+
+def main():
+    args = sys.argv[1:]
+    strict = "--strict" in args
+    as_json = "--json" in args
+    args = [a for a in args if a not in ("--strict", "--json")]
+
+    if not args:
+        print(__doc__)
+        sys.exit(1)
+
+    bundle_path = args[0]
+    try:
+        with open(bundle_path, "r", encoding="utf-8") as f:
+            bundle = json.load(f)
+    except FileNotFoundError:
+        print(f"ERROR: bundle file not found: {bundle_path}", file=sys.stderr)
+        sys.exit(1)
+    except json.JSONDecodeError as e:
+        print(f"ERROR: invalid JSON in {bundle_path}: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    findings = run_coherence_checks(bundle)
+
+    if as_json:
+        payload = {
+            "bundle": bundle_path,
+            "findings": [
+                {"check": f.check, "severity": f.severity, "message": f.message,
+                 "where": f.where, "fatal": f.is_fatal(strict)}
+                for f in findings
+            ],
+            "source_identity": [
+                {"dataset_id": did, "identity": list(ident)}
+                for did, ident in source_identity_report(bundle)
+            ],
+        }
+        print(json.dumps(payload, indent=2))
+    else:
+        print(f"Coherence preview: {bundle_path}\n")
+        _print_report(findings, strict)
+        # Always show the identity model — it explains convergence/thin-synthesis and is
+        # cheap context even on a clean run.
+        _print_identity_diagnostic(bundle)
+
+    fatal = [f for f in findings if f.is_fatal(strict)]
+    if fatal:
+        if not as_json:
+            print(f"\nCOHERENCE: {len(fatal)} blocking finding(s) — fix before submit.")
+        sys.exit(1)
+    sys.exit(0)
+
+
+if __name__ == "__main__":
+    main()
