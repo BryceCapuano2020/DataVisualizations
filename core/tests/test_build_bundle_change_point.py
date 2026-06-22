@@ -94,6 +94,13 @@ def test_change_point_default_visual_is_layered_segment_colored():
     assert fit_layer["encoding"]["y"]["field"] == "fitted"
     assert fit_layer["encoding"]["x"]["type"] == "quantitative"
     assert fit_layer["encoding"]["color"]["field"] == "segment"
+    # All 3 layers share the x/y positional scales (layer3 plots y="fitted" on the SAME
+    # y scale as vcol). Each must carry IDENTICAL axis titles, else Vega-Lite merges the
+    # shared scale and joins the distinct titles -> garbled "...value, Fitted".
+    x_titles = {lyr["encoding"]["x"]["title"] for lyr in spec["layer"]}
+    y_titles = {lyr["encoding"]["y"]["title"] for lyr in spec["layer"]}
+    assert len(x_titles) == 1
+    assert len(y_titles) == 1
 
 
 @pytest.mark.skipif(not _HAS_CP, reason="catalog data not materialised")

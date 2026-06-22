@@ -3984,19 +3984,25 @@ class BundleBuilder:
                 f"segments; the change points fall at {', '.join(break_years)}."
             )
 
+        # Resolve axis titles ONCE and apply them identically to every layer. Vega-Lite
+        # merges the shared positional scale across layers and joins DISTINCT titles with
+        # ", " — layer3 plots y="fitted" on the SAME y scale as vcol, so a title-less layer
+        # falls back to the humanized field name and garbles the axis ("...value, Fitted").
+        # Identical title strings on all layers collapse the merge to one clean label.
+        x_axis_title = x_title or "Year"
+        y_axis_title = y_title or _humanize_field(vcol)
         layer1 = {
             "mark": {"type": "line", "color": "#cccccc", "opacity": 0.5, "point": False},
             "encoding": {
-                "x": {"field": "year", "type": "quantitative", "title": x_title or "Year"},
-                "y": {"field": vcol, "type": "quantitative",
-                      "title": y_title or _humanize_field(vcol)},
+                "x": {"field": "year", "type": "quantitative", "title": x_axis_title},
+                "y": {"field": vcol, "type": "quantitative", "title": y_axis_title},
             },
         }
         layer2 = {
             "mark": {"type": "circle", "size": 55, "opacity": 0.85},
             "encoding": {
-                "x": {"field": "year", "type": "quantitative"},
-                "y": {"field": vcol, "type": "quantitative"},
+                "x": {"field": "year", "type": "quantitative", "title": x_axis_title},
+                "y": {"field": vcol, "type": "quantitative", "title": y_axis_title},
                 "color": {"field": "segment", "type": "nominal", "title": "segment"},
                 "tooltip": tooltip if tooltip is not None else [
                     {"field": "year", "type": "ordinal"},
@@ -4008,8 +4014,8 @@ class BundleBuilder:
         layer3 = {
             "mark": {"type": "line", "strokeWidth": 3},
             "encoding": {
-                "x": {"field": "year", "type": "quantitative"},
-                "y": {"field": "fitted", "type": "quantitative"},
+                "x": {"field": "year", "type": "quantitative", "title": x_axis_title},
+                "y": {"field": "fitted", "type": "quantitative", "title": y_axis_title},
                 "color": {"field": "segment", "type": "nominal"},
             },
         }
