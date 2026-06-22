@@ -1,8 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import type { Dataset, VisualStats } from '../types/story';
 import { site } from '../content/site';
-import { formatFixed } from '../lib/format';
-import { judgeClaim, TAMPER_TOLERANCE } from '../lib/tamper';
+import type { LiveDescriptor, VerificationDevice } from '../lib/verification';
 
 /**
  * FIND-THE-LIMIT — the prose-gap discovery interaction (NORTHSTAR Depth 3).
@@ -13,7 +11,7 @@ import { judgeClaim, TAMPER_TOLERANCE } from '../lib/tamper';
  *  visitor route the SAME false number through two channels and watch the
  *  outcomes diverge.
  *    • BADGE channel  → a structured number the gate recomputes from the fixed
- *      rows (`judgeClaim` → `pearson`) → REJECTED, in the gate's Finding voice.
+ *      rows → REJECTED, in the gate's Finding voice.
  *    • PROSE channel  → the identical lie, living only in a sentence. There is
  *      no structured number to recompute, so the gate is SILENT and the lie
  *      PASSES. We say this plainly: it is the boundary, stated not hidden.
@@ -21,61 +19,96 @@ import { judgeClaim, TAMPER_TOLERANCE } from '../lib/tamper';
  *  exactly where I stop working" is the credibility feature.
  * ───────────────────────────────────────────────────────────────────────────
  *
- * Client-side only — no backend, no model, no global state. The recompute reuses
- * the same fixed-rows core as the tamper studio. Gated to the flagship
- * recomputable-correlation visual via the shared `pickTamperDataset` seam.
+ * STORY-LOCAL: page-level furniture mounted once per story, but the badge-path
+ * data is the CURRENT story's first LIVE (client-recomputable) visual — its
+ * device, rows, format, and tolerance all flow through a `LiveDescriptor`
+ * (`resolveVerification`), never a hardcoded flagship example. When the story
+ * has only heavy certified-offline visuals (no live device), the badge path
+ * degrades to a generic illustrative example (stated plainly), and the prose-gap
+ * teaching point is unchanged.
+ *
+ * Client-side only — no backend, no model, no global state.
  */
 
 interface FindTheLimitProps {
-  stats: VisualStats;
-  /** The dataset named by `stats.source_dataset_id` — its rows are the ground truth. */
-  dataset: Dataset;
+  /**
+   * The current story's first LIVE verification descriptor, or null when the
+   * story carries no client-recomputable device (heavy-only) — in which case a
+   * generic illustrative example is used.
+   */
+  descriptor: LiveDescriptor | null;
 }
 
 type Channel = 'badge' | 'prose';
 
-/** Signed r to 2dp, e.g. "+0.42" / "−0.54". */
-const fmtR = (n: number): string => formatFixed(n, 2, true);
+/** A generic illustrative correlation example for heavy-only stories (no live device). */
+const GENERIC_CERTIFIED = 0.31;
+const GENERIC_LABEL = 'r';
+const GENERIC_TOLERANCE = 0.02;
+const fmtGeneric = (n: number): string =>
+  `${n >= 0 ? '+' : '−'}${Math.abs(n).toFixed(2)}`;
 
-export const FindTheLimit: React.FC<FindTheLimitProps> = ({ stats, dataset }) => {
+/** The badge-path facts FindTheLimit needs, derived from a descriptor or the fallback. */
+interface BadgePath {
+  device: VerificationDevice | 'generic';
+  /** The truth recomputed from the FIXED rows (or the fixed illustrative truth). */
+  certified: number;
+  /** The single fabricated value routed down both channels — far from truth, clamped. */
+  lie: number;
+  valueLabel: string;
+  format: (n: number) => string;
+  tolerance: number;
+  /** True when this is the generic fallback (no story-local live device). */
+  illustrative: boolean;
+}
+
+/** Pick a fabricated value far from the truth, within the device's plausible band. */
+function fabricate(certified: number, desc: LiveDescriptor | null): number {
+  if (!desc) return certified >= 0 ? -0.95 : 0.95;
+  const { min, max } = desc.sliderRange;
+  // Push to the opposite far edge of the slider so the badge channel unambiguously rejects.
+  const target = certified >= (min + max) / 2 ? min : max;
+  return Math.max(min, Math.min(max, target));
+}
+
+export const FindTheLimit: React.FC<FindTheLimitProps> = ({ descriptor }) => {
   const copy = site.findTheLimit;
-
-  // ── The FIXED ground-truth columns. value_columns is [x, y]. ──
-  const [xField, yField] = stats.value_columns as [string, string];
-  const { xs, ys } = useMemo(() => {
-    const xs: number[] = [];
-    const ys: number[] = [];
-    for (const row of dataset.rows) {
-      const x = row[xField];
-      const y = row[yField];
-      if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
-        xs.push(x);
-        ys.push(y);
-      }
-    }
-    return { xs, ys };
-  }, [dataset.rows, xField, yField]);
-
-  // The certified value recomputed ONCE from the fixed rows — the truth both
-  // channels carry the SAME lie against. Also the badge channel's snap-back.
-  const certified = useMemo(() => judgeClaim(xs, ys, 0).recomputed, [xs, ys]);
-
-  // A single fabricated number, fixed so the comparison is honest: it is the
-  // identical lie down both channels. Picked far from the truth (and clamped to
-  // a valid r) so the badge channel unambiguously rejects.
-  const lie = useMemo(() => {
-    if (certified === null) return 0;
-    const inflated = certified >= 0 ? 0.95 : -0.95;
-    return Math.max(-1, Math.min(1, inflated));
-  }, [certified]);
-
   const [channel, setChannel] = useState<Channel>('badge');
 
-  if (xs.length < 3 || certified === null) return null;
+  // Derive the badge path from the live descriptor (story-local) or the generic
+  // illustrative fallback (heavy-only stories). Recompute reads the FIXED rows.
+  const path = useMemo<BadgePath | null>(() => {
+    if (!descriptor) {
+      return {
+        device: 'generic',
+        certified: GENERIC_CERTIFIED,
+        lie: fabricate(GENERIC_CERTIFIED, null),
+        valueLabel: GENERIC_LABEL,
+        format: fmtGeneric,
+        tolerance: GENERIC_TOLERANCE,
+        illustrative: true,
+      };
+    }
+    const certified = descriptor.recompute();
+    if (certified === null) return null; // degenerate — nothing to certify
+    return {
+      device: descriptor.device,
+      certified,
+      lie: fabricate(certified, descriptor),
+      valueLabel: descriptor.valueLabel,
+      format: descriptor.format,
+      tolerance: descriptor.tolerance,
+      illustrative: false,
+    };
+  }, [descriptor]);
 
-  // Badge channel: the gate recomputes from the fixed rows and rejects the lie.
-  const verdict = judgeClaim(xs, ys, lie);
-  const tol = TAMPER_TOLERANCE.toFixed(2);
+  if (path === null) return null;
+
+  const fmt = path.format;
+  const { certified, lie } = path;
+  const delta = Math.abs(lie - certified);
+  const tol = path.tolerance.toFixed(2);
+  const chip = copy.badgeChipLabels[path.device] ?? copy.badgeChipLabels.generic;
 
   const isBadge = channel === 'badge';
 
@@ -92,15 +125,26 @@ export const FindTheLimit: React.FC<FindTheLimitProps> = ({ stats, dataset }) =>
 
       <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-light">{copy.intro}</p>
 
+      {path.illustrative && (
+        <p
+          className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/[0.06] px-2.5 py-2 text-[11.5px] leading-relaxed text-ink-muted"
+          data-testid="ftl-illustrative-note"
+        >
+          {copy.illustrativeNote}
+        </p>
+      )}
+
       {/* The fixed lie being routed both ways. */}
       <div className="mt-3 flex flex-wrap items-center gap-x-2 text-[12px] text-ink-muted">
         {copy.theLie}&nbsp;
         <span className="font-serif text-[14px] font-semibold tabular-nums text-red-600 line-through decoration-red-600/40">
-          r = {fmtR(lie)}
+          {path.valueLabel} = {fmt(lie)}
         </span>
         <span className="text-ink-muted">
           {copy.truthAside}&nbsp;
-          <span className="font-serif tabular-nums text-ink-light">r = {fmtR(certified)}</span>
+          <span className="font-serif tabular-nums text-ink-light">
+            {path.valueLabel} = {fmt(certified)}
+          </span>
         </span>
       </div>
 
@@ -120,7 +164,7 @@ export const FindTheLimit: React.FC<FindTheLimitProps> = ({ stats, dataset }) =>
               aria-selected={active}
               data-testid={`channel-${c}`}
               onClick={() => setChannel(c)}
-              className={`rounded px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] transition-colors ${
+              className={`rounded px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.1em] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70 ${
                 active ? 'bg-surface-card text-ink' : 'text-ink-muted hover:text-ink-light'
               }`}
             >
@@ -135,13 +179,15 @@ export const FindTheLimit: React.FC<FindTheLimitProps> = ({ stats, dataset }) =>
         {isBadge ? (
           <span className="inline-flex items-center gap-2 rounded-md border border-surface-border px-2.5 py-1 text-[12px]">
             <span className="text-[9px] font-bold uppercase tracking-[0.14em] text-ink-muted">
-              {copy.badgeChipLabel}
+              {chip}
             </span>
-            <span className="font-serif font-semibold tabular-nums text-ink">r = {fmtR(lie)}</span>
+            <span className="font-serif font-semibold tabular-nums text-ink">
+              {path.valueLabel} = {fmt(lie)}
+            </span>
           </span>
         ) : (
           <p className="font-serif text-[13px] italic leading-relaxed text-ink-light">
-            {copy.proseSentence(fmtR(lie))}
+            {copy.proseSentence(path.valueLabel, fmt(lie))}
           </p>
         )}
       </div>
@@ -157,12 +203,7 @@ export const FindTheLimit: React.FC<FindTheLimitProps> = ({ stats, dataset }) =>
               {copy.rejected}
             </span>
             <p className="font-mono text-[12px] leading-relaxed text-ink-light" data-testid="ftl-finding">
-              {copy.rejectedFinding(
-                fmtR(lie),
-                fmtR(certified),
-                (verdict.delta ?? 0).toFixed(2),
-                tol,
-              )}
+              {copy.rejectedFinding(fmt(lie), fmt(certified), delta.toFixed(2), tol)}
             </p>
             <p className="text-[12px] leading-relaxed text-ink-muted">{copy.badgeExplain}</p>
           </div>

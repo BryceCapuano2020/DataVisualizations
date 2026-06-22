@@ -1,6 +1,23 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { site } from '../content/site';
 import { useVerificationMode } from '../context/VerificationMode';
+
+/** The current story URL with `?verify=1` forced on — the shareable deep-link. */
+function verificationUrl(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.set('verify', '1');
+  return url.toString();
+}
+
+/** Copy text to the clipboard, tolerant of a missing/blocked Clipboard API. */
+async function copyToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * VERIFICATION TOGGLE — the reader-facing reading↔verification switch
@@ -13,12 +30,20 @@ import { useVerificationMode } from '../context/VerificationMode';
  */
 export const VerificationToggle: React.FC = () => {
   const { available, enabled, setEnabled } = useVerificationMode();
+  const [copied, setCopied] = useState(false);
   if (!available) return null;
 
   const copy = site.verificationToggle;
   const title = enabled ? copy.verifyingTitle : copy.readingTitle;
   const line = enabled ? copy.verifyingLine : copy.readingLine;
   const action = enabled ? copy.disable : copy.enable;
+
+  const onShare = async (): Promise<void> => {
+    if (await copyToClipboard(verificationUrl())) {
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    }
+  };
 
   return (
     <aside
@@ -35,29 +60,44 @@ export const VerificationToggle: React.FC = () => {
           <span className="font-semibold text-ink">{title}.</span> {line}
         </p>
       </div>
-      <button
-        type="button"
-        role="switch"
-        aria-checked={enabled}
-        aria-label={copy.switchLabel}
-        data-testid="verification-switch"
-        onClick={() => setEnabled(!enabled)}
-        className="inline-flex shrink-0 items-center gap-2.5 self-start rounded-full border border-accent/40 bg-surface-card px-3 py-1.5 text-[12px] font-semibold text-accent transition-colors hover:bg-accent/10 sm:self-auto"
-      >
-        <span
-          aria-hidden
-          className={`relative inline-block h-4 w-7 rounded-full transition-colors ${
-            enabled ? 'bg-accent' : 'bg-surface-border-strong/70'
-          }`}
+      <div className="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={enabled}
+          aria-label={copy.switchLabel}
+          data-testid="verification-switch"
+          onClick={() => setEnabled(!enabled)}
+          className="inline-flex items-center gap-2.5 rounded-full border border-accent/40 bg-surface-card px-3 py-1.5 text-[12px] font-semibold text-accent transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
         >
           <span
-            className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${
-              enabled ? 'left-3.5' : 'left-0.5'
+            aria-hidden
+            className={`relative inline-block h-4 w-7 rounded-full transition-colors ${
+              enabled ? 'bg-accent' : 'bg-surface-border-strong/70'
             }`}
-          />
-        </span>
-        {action}
-      </button>
+          >
+            <span
+              className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${
+                enabled ? 'left-3.5' : 'left-0.5'
+              }`}
+            />
+          </span>
+          {action}
+        </button>
+        {/* Share affordance — only meaningful once in verification mode; copies a
+            deep-link that opens THIS story straight into verification mode. */}
+        {enabled && (
+          <button
+            type="button"
+            onClick={onShare}
+            aria-label={copy.shareLabel}
+            data-testid="verification-share"
+            className="inline-flex items-center gap-1.5 rounded-full border border-accent/40 bg-surface-card px-3 py-1.5 text-[12px] font-semibold text-accent transition-colors hover:bg-accent/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent/70"
+          >
+            <span aria-live="polite">{copied ? copy.shareCopied : copy.share}</span>
+          </button>
+        )}
+      </div>
     </aside>
   );
 };

@@ -163,6 +163,10 @@ export const site = {
     disable: 'Back to reading',
     /** Accessible name for the switch control itself. */
     switchLabel: 'Toggle verification mode',
+    /** Share affordance — copies the current story URL with `?verify=1` appended. */
+    shareLabel: 'Copy a link that opens this story in verification mode',
+    share: 'Copy verification link',
+    shareCopied: 'Link copied',
   },
 
   /** "Further reading" section heading. */
@@ -512,11 +516,32 @@ export const site = {
     /** Toggle labels for the two channels. */
     asBadge: 'As a badge',
     asProse: 'As prose',
-    /** Tiny chip label on the rendered badge channel. */
-    badgeChipLabel: 'Correlation',
-    /** How the identical lie reads when written into a caption sentence. */
-    proseSentence: (r: string): string =>
-      `“The two measures are tightly linked (Pearson r = ${r}).”`,
+    /**
+     * Tiny chip label on the rendered badge channel — names the device whose
+     * value is being routed (per the CURRENT story's first live visual). Falls
+     * back to a generic label when the story carries no live device.
+     */
+    badgeChipLabels: {
+      correlation: 'Correlation',
+      concentration: 'Concentration',
+      historical_percentile: 'Percentile',
+      period_return: 'Return',
+      generic: 'Statistic',
+    } as Record<string, string>,
+    /**
+     * How the identical lie reads when written into a caption sentence. The
+     * device's value label + formatted value are interpolated so the prose stays
+     * story-local (e.g. "r = …", "Gini = …", "percentile = …").
+     */
+    proseSentence: (valueLabel: string, value: string): string =>
+      `“The figure is unmistakable (${valueLabel} = ${value}).”`,
+    /**
+     * Shown ONLY in the no-live-visual fallback: this story carries only heavy,
+     * certified-offline devices, so the badge channel uses a generic illustrative
+     * example rather than a story-local recompute. Stated plainly, never hidden.
+     */
+    illustrativeNote:
+      'This story’s certified statistics are heavy models verified offline, not live in the browser — so the badge example below is illustrative. The prose gap it demonstrates is the same regardless.',
     /** Verdict stamps. */
     rejected: 'REJECTED',
     slips: 'Slips through',

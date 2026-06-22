@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { getStory } from '../api/client';
 import type { Story } from '../types/story';
@@ -14,8 +14,11 @@ import {
   VerificationModeProvider,
   useVerificationMode,
 } from '../context/VerificationMode';
-import { storyVerifiableVisuals } from '../lib/verification';
-import { pickTamperDataset } from '../components/TamperStudio';
+import {
+  resolveVerification,
+  storyVerifiableVisuals,
+  type LiveDescriptor,
+} from '../lib/verification';
 import { site } from '../content/site';
 import { isStructureFirstStory } from './storyKind';
 
@@ -139,10 +142,18 @@ const StoryBody: React.FC<{ story: Story }> = ({ story }) => {
   const structureFirst = isStructureFirstStory(story);
   const renderer = getRenderer(story.agent_type);
 
-  // The flagship verifiable visual backs the find-the-limit furniture, resolved
-  // through the SAME tamper seam the toggle's availability is computed from.
-  const flagship = storyVerifiableVisuals(story)[0];
-  const flagshipDataset = flagship ? pickTamperDataset(flagship.stats, story.datasets) : null;
+  // Find-the-limit's badge path is the CURRENT story's first LIVE (client-
+  // recomputable) visual — its device, rows, and tolerance, not a hardcoded
+  // flagship. When the story carries only heavy certified-offline visuals (no
+  // live device), it stays null and FindTheLimit degrades to a generic
+  // illustrative example. Resolved through the same seam the toggle is gated on.
+  const liveDescriptor = useMemo<LiveDescriptor | null>(() => {
+    for (const v of story.visuals) {
+      const d = resolveVerification(v.stats, story.datasets);
+      if (d && d.mode === 'live') return d;
+    }
+    return null;
+  }, [story]);
 
   return (
     <>
@@ -156,13 +167,12 @@ const StoryBody: React.FC<{ story: Story }> = ({ story }) => {
       })}
       {enabled && (
         <div className="mt-12 flex flex-col gap-8">
-          {/* Page-level verification furniture — mounted ONCE, not per visual. */}
-          {flagship?.stats && flagshipDataset && (
-            <>
-              <RealIncident />
-              <FindTheLimit stats={flagship.stats} dataset={flagshipDataset} />
-            </>
-          )}
+          {/* Page-level verification furniture — mounted ONCE, not per visual.
+              RealIncident is a fixed historical anchor; FindTheLimit drives its
+              badge path from THIS story's first live device (or a generic
+              illustrative example when the story is heavy-only). */}
+          <RealIncident />
+          <FindTheLimit descriptor={liveDescriptor} />
           {/* Aggregate gate behaviour. */}
           <RigorPanel />
         </div>

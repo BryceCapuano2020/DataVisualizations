@@ -6,8 +6,8 @@
  * (`available`).
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { VerificationToggle } from '../components/VerificationToggle';
 import { VerificationModeProvider } from '../context/VerificationMode';
@@ -51,5 +51,28 @@ describe('VerificationToggle', () => {
   it('opens already checked when deep-linked via ?verify=1', () => {
     renderToggle(true, '/story/x?verify=1');
     expect(screen.getByRole('switch')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('shows the share affordance only in verification mode', () => {
+    renderToggle(true);
+    // Reading mode: no share button.
+    expect(screen.queryByTestId('verification-share')).toBeNull();
+    fireEvent.click(screen.getByRole('switch'));
+    // Verification mode: share button appears.
+    expect(screen.getByTestId('verification-share')).toBeInTheDocument();
+  });
+
+  it('copies the current URL with ?verify=1 forced on', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+
+    renderToggle(true, '/story/x?verify=1');
+    fireEvent.click(screen.getByTestId('verification-share'));
+
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = writeText.mock.calls[0][0] as string;
+    expect(copied).toMatch(/[?&]verify=1\b/);
+    // Confirmation copy swaps in.
+    expect(await screen.findByText(site.verificationToggle.shareCopied)).toBeInTheDocument();
   });
 });
