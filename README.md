@@ -28,6 +28,29 @@ thing you trust.
 
 ---
 
+## Interactive verification mode
+
+The site renders each story as a clean article by default, with a **toggle to flip into verification
+mode** (`?verify=1` deep-links straight in; the choice persists; a share button copies the link). In
+verification mode every recomputable statistic becomes inspectable — and **it generalizes to all
+stories with no agent involvement**, because the gate already forces the agent to ship explicit dataset
+linkage for every badge (an unverifiable stat is fatal). Two tiers, by device:
+
+- **Live (recomputed in your browser):** correlation, Gini/concentration, percentile, period-return.
+  Drag the *claimed* value — the rows stay fixed — and the same math core the gate uses recomputes from
+  those rows and rejects the lie. The TS cores are a parity-tested subset of the Python
+  ([`frontend/src/lib/recompute.ts`](frontend/src/lib/recompute.ts)).
+- **Certified-offline (read-only):** multivariate regression, η², decomposition. Too heavy to
+  re-implement faithfully in the browser (`integrity.py` imports those cores, it doesn't reimplement
+  them), so the page shows the gate's offline-certified figures + the exact rows, plainly labeled
+  read-only.
+
+Plus page-level furniture: a real caught fabrication (the `2ea7364` prose-gap miss), a *find-the-limit*
+prose-gap demo on the story's own data, and a **rigor panel** with the measured catch-rate and
+false-positive rate. No per-visit LLM, no backend — the model runs once, offline, at authoring time.
+
+---
+
 ## The gate in action
 
 Every example below is **code-enforced and test-backed** (file references included), not aspirational.

@@ -10,7 +10,9 @@ set -euo pipefail
 
 BASE_URL="${BASE_URL:-http://localhost:8080}"
 TOKEN="${AUTH_TOKEN:?AUTH_TOKEN must be set}"
-EXAMPLE="${BASH_SOURCE%/*}/../schema/examples/example-story.json"
+# The annotated flagship carries the stats-linked correlation visual, so `make seed`
+# brings up a story that exercises the interactive verification mode out of the box.
+EXAMPLE="${BASH_SOURCE%/*}/../schema/examples/example-story-annotated.json"
 
 echo "=== Health check ==="
 curl -sf "${BASE_URL}/api/healthz" | jq .
@@ -42,8 +44,8 @@ echo "=== GET /api/stories (list published) ==="
 curl -sf "${BASE_URL}/api/stories" | jq .
 
 echo ""
-echo "=== GET /api/stories/global-child-mortality-decline (full bundle) ==="
-curl -sf "${BASE_URL}/api/stories/global-child-mortality-decline" | jq '.slug, .title, .status'
+echo "=== GET /api/stories/global-child-mortality-decline-annotated (full bundle) ==="
+curl -sf "${BASE_URL}/api/stories/global-child-mortality-decline-annotated" | jq '.slug, .title, .status'
 
 echo ""
 echo "All smoke tests passed."

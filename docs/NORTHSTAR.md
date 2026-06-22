@@ -121,6 +121,31 @@ verification beats LLM judges." The page must scope it to recomputable statistic
 
 ---
 
+## Reader-toggled, universal verification mode (shipped)
+
+The elements above are no longer always-on or flagship-only — they ship behind a **reader toggle** and
+generalize to **every story**, with no agent involvement:
+
+- **Reading by default, flip into verification.** A story renders as a clean article; a genre-agnostic
+  toggle flips it into verification mode (revealing the interactive layer). `?verify=1` deep-links
+  straight in (the résumé link opens hot); the choice persists in `localStorage`; a share button copies
+  the verification URL. The toggle is **self-gating** — it appears only when a story has verifiable
+  content.
+- **Universal, agent-agnostically.** Coverage is driven entirely off the explicit dataset linkage the
+  gate *already forces* the agent to ship (an unverifiable stat is fatal), so any new story lights up
+  automatically — the journalist agent needs no knowledge of this layer. Two tiers, by device:
+  - **Live recompute** (in-browser, from the fixed rows): correlation, Gini/concentration, percentile,
+    period-return — drag the claim, the gate recomputes and rejects. TS cores are a parity-tested subset
+    of the Python (`frontend/src/lib/recompute.ts`).
+  - **Certified-offline** (read-only): regression (R²/β), η², decomposition — too heavy to re-implement
+    faithfully in the browser (`integrity.py` imports, not reimplements, these cores), so the page shows
+    the gate's offline-certified figures + the exact rows, plainly labeled read-only.
+- **Per-visual vs. page furniture.** Each verifiable chart gets its own tamper/proof; the
+  *about-the-gate* furniture (real-incident anchor, find-the-limit on the story's own data, rigor panel)
+  renders once per story.
+
+---
+
 ## Architecture (cheap, static, honest)
 
 The recompute must be both **real** and **free to serve**. We get both by splitting it:
@@ -168,23 +193,20 @@ seams) is the standing evidence it generalizes. The demo is the proof point, not
 
 ---
 
-## Plan (discrete commits, trunk-based)
+## What shipped
 
-Wave 1 (cores + baked verdicts) is **landed**. Remaining:
+The full interactive layer is **landed and on `main`**, browser-verified at each step:
 
-1. **Tamper studio v1** — the fixed-ground-truth interaction model on the child-mortality-vs-income
-   flagship: drag the *claim*, points hold still, gate recomputes, REJECTED stamp, session-local
-   counter. Establishes the shared seams (mount point, recompute import surface, copy structure).
-2. **Real-incident element** — the −0.93/−0.958 fabrication, framed as the prose-gap miss that forged
-   the badge-required discipline, sited beside the tamper studio.
-3. **Recompute-it-yourself (Depth 2)** — the click-to-expand proof view.
-4. **Find-the-limit (Depth 3)** — the prose-gap discovery interaction.
-5. **Rigor panel** — measured catch-rate + false-positive rate from the baked eval output.
-6. **TS↔Python parity test** — fixture-backed assertion the client cores match the source of truth
-   (and a note, in the test, that they are a deliberate subset).
-7. **(Optional) vs-judge column** — offline-recorded LLM-judge replay, scoped to recomputable statistics.
-8. **Polish for the <60s read** — mobile-first; headline interaction obvious on landing; progressive
-   depth for those who dig.
+- **Cores + baked verdicts** — `recompute.ts` (pearson / gini / topKShare + percentile / period-return),
+  parity-tested against the Python; `eval/bake_verdicts.py` → genuine gate output as static JSON.
+- **The five elements** — tamper studio, recompute-it-yourself proof, real-fabrication anchor,
+  find-the-limit, rigor panel (17/17 caught, 0/7 false positives).
+- **Reader toggle + universal coverage** — reading-default verification mode across both device tiers
+  (live recompute + certified-offline), generalized agent-agnostically to every story, mobile-first
+  with a `?verify=1` deep-link and a share button.
+
+The **vs-judge contrast column** was deliberately dropped (the one LLM-dependent piece and the highest
+overclaim risk). Authoring opt-out hooks remain optional/deferred.
 
 ---
 
