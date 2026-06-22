@@ -1,7 +1,16 @@
 import React from 'react';
-import type { ConfidenceInterval, ControlSwap, Robustness, SourceFingerprint } from '../types/story';
+import type {
+  ConfidenceInterval,
+  ControlSwap,
+  Dataset,
+  Robustness,
+  SourceFingerprint,
+  VisualStats,
+} from '../types/story';
 import { site } from '../content/site';
-import { formatConfidenceLevel, formatRange } from '../lib/format';
+import { formatConfidenceLevel, formatFixed, formatRange } from '../lib/format';
+import { pearson } from '../lib/recompute';
+import { pickTamperDataset } from './TamperStudio';
 
 /** Display-only: a precomputed 0–1 share as a percent (mirrors the badge's fmtSharePct). */
 function pctOf(fraction: number): string {
@@ -243,6 +252,168 @@ export const ControlSwapControl: React.FC<{ swap?: ControlSwap; fmt: (n: number)
         <p className="mt-1.5">{copy.baseAdjustors(swap.base_adjustors.join(', '))}</p>
       )}
       <p className="mt-1.5 italic leading-relaxed">{copy.note}</p>
+    </div>
+  );
+};
+
+/** Signed value to 2dp, e.g. "+0.42" / "−0.54" — a coefficient convention. */
+const fmtR = (n: number): string => formatFixed(n, 2, true);
+/** Plain value to 2dp (means/std/cov read as magnitudes, no forced sign). */
+const fmt2 = (n: number): string => formatFixed(n, 2, false);
+
+/** A reproduces-within-tolerance match is the same 0.02 the gate/tamper studio use. */
+const RECOMPUTE_TOLERANCE = 0.02;
+
+/** Whitespace-tolerant numeric coercion mirroring the gate's drop-missing intake. */
+const num = (v: unknown): number | null =>
+  typeof v === 'number' && Number.isFinite(v) ? v : null;
+
+/**
+ * RECOMPUTE PROOF (NORTHSTAR Depth 2) — the "show your work" panel.
+ *
+ * An expandable, keyboard-accessible affordance that recomputes Pearson r LIVE in
+ * the browser from the SHIPPED rows via the shared `pearson` core, then steps the
+ * visitor through the arithmetic (means → covariance → standard deviations → r) and
+ * shows the recomputed value REPRODUCING the certified badge within tolerance. It is
+ * the educational counterpart to the tamper studio: there a visitor lies and is
+ * caught; here a visitor checks the truth and reproduces it.
+ *
+ * Scope: a `correlation` (pearson_r) badge whose rows resolve via explicit dataset
+ * linkage — resolution is delegated to `pickTamperDataset` so the row-source logic is
+ * single-sourced. Renders nothing when unresolvable (graceful, like the other controls).
+ */
+export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[] }> = ({
+  stats,
+  datasets,
+}) => {
+  const [open, setOpen] = React.useState(false);
+  const copy = site.statsBadges.recomputeProof;
+
+  // Resolve the source dataset through the SHARED resolver (same gate the tamper
+  // studio mounts on), then read the two value columns into clean paired samples.
+  const dataset = pickTamperDataset(stats, datasets ?? []);
+  const [xField, yField] = (stats?.value_columns ?? []) as [string?, string?];
+
+  const proof = React.useMemo(() => {
+    if (!dataset || !xField || !yField) return null;
+    const rows: { x: number; y: number }[] = [];
+    for (const row of dataset.rows) {
+      const x = num(row[xField]);
+      const y = num(row[yField]);
+      if (x !== null && y !== null) rows.push({ x, y });
+    }
+    const xs = rows.map((r) => r.x);
+    const ys = rows.map((r) => r.y);
+    const r = pearson(xs, ys);
+    if (r === null) return null;
+    const n = xs.length;
+    const mx = xs.reduce((a, b) => a + b, 0) / n;
+    const my = ys.reduce((a, b) => a + b, 0) / n;
+    const sx = Math.sqrt(xs.reduce((a, b) => a + (b - mx) ** 2, 0));
+    const sy = Math.sqrt(ys.reduce((a, b) => a + (b - my) ** 2, 0));
+    const cov = xs.reduce((a, _x, i) => a + (xs[i] - mx) * (ys[i] - my), 0);
+    return { rows, n, mx, my, sx, sy, cov, r, xField, yField };
+  }, [dataset, xField, yField]);
+
+  // Mount only where the recompute is real and matches the certified headline.
+  if (!proof || typeof stats?.pearson_r !== 'number') return null;
+  const certified = stats.pearson_r;
+  const reproduces = Math.abs(proof.r - certified) <= RECOMPUTE_TOLERANCE;
+
+  return (
+    <div className="mt-2.5 border-t border-surface-border pt-2.5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1 text-[12px] font-semibold text-accent hover:text-accent-strong"
+      >
+        <span aria-hidden className="inline-block w-2.5 text-center">
+          {open ? '▾' : '▸'}
+        </span>
+        {open ? copy.collapse : copy.toggle}
+      </button>
+
+      {open && (
+        <div className="mt-2 text-[12px] leading-relaxed text-ink-muted" data-testid="recompute-proof">
+          <p className="italic">{copy.intro}</p>
+
+          {/* The shipped rows — the ground truth, listed so they "light up". */}
+          <div className="mt-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+              {copy.rowsHeading(proof.n)}
+            </div>
+            <ol className="mt-1.5 max-h-44 overflow-auto rounded border border-surface-border bg-surface-card/40">
+              <li className="flex justify-between gap-3 border-b border-surface-border px-2 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-ink-light">
+                <span>{proof.xField}</span>
+                <span>{proof.yField}</span>
+              </li>
+              {proof.rows.map((r, i) => (
+                <li
+                  key={i}
+                  className="flex justify-between gap-3 px-2 py-0.5 tabular-nums odd:bg-surface-inset/40"
+                >
+                  <span>{fmt2(r.x)}</span>
+                  <span>{fmt2(r.y)}</span>
+                </li>
+              ))}
+            </ol>
+          </div>
+
+          {/* The math, stepped. Each value is computed above, never hard-coded. */}
+          <dl className="mt-2.5 space-y-1.5">
+            <div className="flex flex-wrap gap-x-2">
+              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+                {copy.stepMeans}
+              </dt>
+              <dd className="tabular-nums">
+                {copy.mean(proof.xField)} = {fmt2(proof.mx)} · {copy.mean(proof.yField)} ={' '}
+                {fmt2(proof.my)}
+              </dd>
+            </div>
+            <div className="flex flex-wrap gap-x-2">
+              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+                {copy.stepCov}
+              </dt>
+              <dd className="tabular-nums">{fmt2(proof.cov)}</dd>
+            </div>
+            <div className="flex flex-wrap gap-x-2">
+              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+                {copy.stepStd}
+              </dt>
+              <dd className="tabular-nums">
+                sₓ = {fmt2(proof.sx)} · s_y = {fmt2(proof.sy)}
+              </dd>
+            </div>
+            <div className="flex flex-wrap items-baseline gap-x-2">
+              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+                {copy.stepResult}
+              </dt>
+              <dd className="font-serif text-[14px] font-semibold tabular-nums text-ink">
+                <span data-testid="recompute-r">{fmtR(proof.r)}</span>
+              </dd>
+            </div>
+          </dl>
+
+          {/* Verdict: the live recompute reproduces the certified badge. */}
+          {reproduces && (
+            <div
+              className="mt-2.5 flex flex-col gap-1.5 border-t border-surface-border pt-2.5 sm:flex-row sm:items-center sm:gap-2.5"
+              aria-live="polite"
+            >
+              <span
+                className="inline-flex w-fit items-center rounded-md border-2 border-green-600/70 px-2 py-0.5 text-[12px] font-extrabold uppercase tracking-[0.18em] text-green-600"
+                data-testid="recompute-reproduces"
+              >
+                {copy.reproduces}
+              </span>
+              <span className="text-ink-muted">
+                {copy.reproducesBody(fmtR(certified), RECOMPUTE_TOLERANCE.toFixed(2))}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

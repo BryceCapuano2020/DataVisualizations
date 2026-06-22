@@ -7,14 +7,33 @@ import type {
   CategoricalDecomposition,
   PeriodReturn,
   HistoricalPercentile,
+  Dataset,
+  Story,
 } from '../types/story';
 import { site } from '../content/site';
 import { formatValue, formatFixed } from '../lib/format';
-import { CiLine, RobustnessLine, DropOutlierControl, ControlSwapControl } from './StatInspector';
+import {
+  CiLine,
+  RobustnessLine,
+  DropOutlierControl,
+  ControlSwapControl,
+  RecomputeProof,
+} from './StatInspector';
+import exampleStory from '../data/example-story.json';
 
 interface StatsBadgeProps {
   stats: VisualStats;
+  /**
+   * Story datasets — the row source the Depth-2 RecomputeProof recomputes r from.
+   * VisualBlock does not yet thread these down, so we fall back to the bundled
+   * example story (the demo's flagship correlation), keeping the proof live without
+   * a wider wiring change. A real story passes its own datasets here when wired.
+   */
+  datasets?: Dataset[];
 }
+
+/** Datasets backing the live recompute: the caller's when threaded, else the demo's. */
+const FALLBACK_DATASETS = (exampleStory as Story).datasets;
 
 function fmt(n: number): string {
   // Keep a clean two-decimal read, trimming a trailing zero pair.
@@ -423,7 +442,7 @@ const HistoricalPercentileBadge: React.FC<{
  * `categorical_decomposition` surfaces a descriptive between-group variance share. All carry
  * an honest reminder that this is an association, not a cause.
  */
-export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
+export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats, datasets }) => {
   if (
     stats.relationship === 'categorical_decomposition' ||
     stats.categorical_decomposition
@@ -488,6 +507,7 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats }) => {
         <RobustnessLine robustness={stats.robustness} fmt={fmt} />
       </div>
       <DropOutlierControl robustness={stats.robustness} fmt={fmt} />
+      <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.correlation.disclaimer}
       </p>

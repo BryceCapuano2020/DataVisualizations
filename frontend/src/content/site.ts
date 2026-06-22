@@ -225,6 +225,34 @@ export const site = {
       rowsPrefix: 'n',
       fingerprintPrefix: 'source',
     },
+    /**
+     * Copy for the RECOMPUTE PROOF (Depth 2) — the "show your work" panel that
+     * recomputes Pearson r LIVE in the browser from the shipped rows, stepping
+     * through the math so a visitor can reproduce the certified number themselves.
+     * Pure UI prose; every number it renders comes from the rows/recompute, not here.
+     */
+    recomputeProof: {
+      /** Toggle that expands/collapses the worked recompute. */
+      toggle: 'Recompute it yourself',
+      collapse: 'Hide the work',
+      /** One-line framing once expanded. */
+      intro:
+        'No backend, no model — these exact rows, run through the same Pearson core the gate uses, right here in your browser.',
+      /** Column headers over the listed rows. `x`/`y` name the two columns. */
+      rowsHeading: (n: number): string => `The ${n} shipped rows`,
+      /** Step headings for the worked math. */
+      stepMeans: 'Means',
+      stepCov: 'Covariance  Σ(x−x̄)(y−ȳ)',
+      stepStd: 'Std (root of squared deviations)',
+      stepResult: 'r = cov / (sₓ · s_y)',
+      mean: (field: string): string => `mean ${field}`,
+      /** Final reproduces verdict. `tol` is the numeric tolerance (e.g. "0.02"). */
+      reproduces: 'REPRODUCES',
+      reproducesBody: (certified: string, tol: string): string =>
+        `Matches the certified r = ${certified} within tolerance ${tol}.`,
+      /** Shown in the rare case the live recompute can't be formed (degenerate rows). */
+      unavailable: 'Not enough clean rows to recompute here.',
+    },
     regression: {
       multivariateLabel: 'Multivariate model',
       withinLabel: 'Within-entity model',
