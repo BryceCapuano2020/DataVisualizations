@@ -182,6 +182,34 @@ class Finding:
         return f"[{self.severity}] {self.check}{loc}: {self.message}"
 
 
+def _finite_or_fatal(claimed, label, where, findings):
+    """Finiteness rung on a CLAIMED scalar, applied immediately BEFORE a `|actual - claimed| > tol`
+    recompute comparison. NaN/Inf defeat those comparisons:
+      * a claimed NaN makes `abs(actual - claimed) > tol` False for EVERY actual (all comparisons
+        with NaN are False), so a fabricated NaN slips every absolute tolerance;
+      * a claimed +/-Inf collapses any RELATIVE band — tol scales by |claimed|, so the band itself
+        becomes Inf and `|actual - Inf| > Inf` is False — so a fabricated infinity slips too.
+    No honest recompute of these statistics yields a non-finite value, so a value that must be a
+    finite number but arrives as NaN/Inf is illegitimate: FATAL stat-verification (a number you did
+    not compute is prose). Returns True iff `claimed` is a finite real number; otherwise appends the
+    finding and returns False so the caller skips the (already-defeated) compare.
+
+    Note: callers handle None separately where None is a legitimate value (e.g. index-aligned
+    loo_values, null share_accounted/vif) — this guard is only reached for values that MUST be finite,
+    and it does NOT itself fire on None unless None reaches a compare it should not."""
+    if isinstance(claimed, (int, float)) and not isinstance(claimed, bool) and math.isfinite(claimed):
+        return True
+    findings.append(Finding(
+        "stat-verification", SEVERITY["stat-verification"],
+        f"{label}={claimed!r} is not a finite number. NaN and infinity cannot be certified "
+        "statistics: a claimed NaN defeats every recompute-tolerance comparison (all comparisons "
+        "with NaN are False) and a claimed infinity collapses relative-tolerance bands, so a "
+        "non-finite claim would slip the gate. Fix the value or the rows.",
+        where,
+    ))
+    return False
+
+
 # ---------------------------------------------------------------------------
 # Statistics — reused from catalog/join.py where importable, else replicated.
 #
@@ -672,6 +700,8 @@ def _check_stats_per_visual(bundle, vis, where, findings):
     if not isinstance(claimed_r, (int, float)) or isinstance(claimed_r, bool):
         return
     claimed_r = float(claimed_r)
+    if not _finite_or_fatal(claimed_r, "stats.pearson_r", where, findings):
+        return
 
     has_explicit = ("source_dataset_id" in stats) or ("value_columns" in stats)
     if has_explicit:
@@ -899,13 +929,23 @@ def _verify_model(bundle, stats, where, findings):
                 where,
             ))
             return
+        if not _finite_or_fatal(beta, f"stats.model.predictors[{idx}] ({name!r}) beta_std",
+                                where, findings):
+            return
         specs.append((name, transform))
         claimed_beta[name] = float(beta)
         partial = p.get("partial_r")
         if isinstance(partial, (int, float)) and not isinstance(partial, bool):
+            if not _finite_or_fatal(partial, f"stats.model.predictors[{idx}] ({name!r}) partial_r",
+                                    where, findings):
+                return
             claimed_partial[name] = float(partial)
         pooled_beta = p.get("pooled_beta_std")
         if isinstance(pooled_beta, (int, float)) and not isinstance(pooled_beta, bool):
+            if not _finite_or_fatal(pooled_beta,
+                                    f"stats.model.predictors[{idx}] ({name!r}) pooled_beta_std",
+                                    where, findings):
+                return
             claimed_pooled[name] = float(pooled_beta)
 
     pred_names = [n for n, _t in specs]
@@ -925,6 +965,8 @@ def _verify_model(bundle, stats, where, findings):
             "stat-linkage", SEVERITY["stat-linkage"],
             "stats.model.r2 must be a number to verify the regression fit.", where,
         ))
+        return
+    if not _finite_or_fatal(claimed_r2, "stats.model.r2", where, findings):
         return
 
     # Resolve the source dataset (same lookup the bivariate path uses).
@@ -1416,6 +1458,8 @@ def _verify_decomposition(bundle, stats, where, findings):
                 where,
             ))
             return
+        if not _finite_or_fatal(val, f"stats.decomposition.{key}", where, findings):
+            return
 
     src_id = stats.get("source_dataset_id")
     if not isinstance(src_id, str) or not src_id:
@@ -1628,6 +1672,8 @@ def _verify_concentration(bundle, stats, where, findings):
             "stats.concentration.gini must be a number to verify the concentration.", where,
         ))
         return
+    if not _finite_or_fatal(claimed_gini, "stats.concentration.gini", where, findings):
+        return
     claimed_n = conc.get("n")
     if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
         findings.append(Finding(
@@ -1651,6 +1697,8 @@ def _verify_concentration(bundle, stats, where, findings):
                 "stat-linkage", SEVERITY["stat-linkage"],
                 "stats.concentration.top_k_share must be a number when top_k is set.", where,
             ))
+            return
+        if not _finite_or_fatal(claimed_share, "stats.concentration.top_k_share", where, findings):
             return
 
     src_id = stats.get("source_dataset_id")
@@ -1802,6 +1850,8 @@ def _verify_period_return(bundle, stats, where, findings):
             where,
         ))
         return
+    if not _finite_or_fatal(claimed_total, "stats.period_return.total_return", where, findings):
+        return
     claimed_n = pr.get("n")
     if not isinstance(claimed_n, int) or isinstance(claimed_n, bool):
         findings.append(Finding(
@@ -1910,6 +1960,9 @@ def _verify_period_return(bundle, stats, where, findings):
                 f"stats.period_return.returns[{idx}].pct_change must be a number.", where,
             ))
             return
+        if not _finite_or_fatal(
+                claimed_pct, f"stats.period_return.returns[{idx}].pct_change", where, findings):
+            return
         rec_pct = rec_step["pct_change"]
         tol_step = PERIOD_RETURN_TOLERANCE * max(1.0, abs(float(claimed_pct)))
         if abs(rec_pct - float(claimed_pct)) > tol_step:
@@ -1981,6 +2034,8 @@ def _verify_historical_percentile(bundle, stats, where, findings):
             where,
         ))
         return
+    if not _finite_or_fatal(claimed_observed, "stats.historical_percentile.observed", where, findings):
+        return
     claimed_rank = hp.get("percentile_rank")
     if not isinstance(claimed_rank, (int, float)) or isinstance(claimed_rank, bool):
         findings.append(Finding(
@@ -1988,6 +2043,9 @@ def _verify_historical_percentile(bundle, stats, where, findings):
             "stats.historical_percentile.percentile_rank must be a number to verify the rank.",
             where,
         ))
+        return
+    if not _finite_or_fatal(claimed_rank, "stats.historical_percentile.percentile_rank",
+                            where, findings):
         return
     if not (0.0 <= float(claimed_rank) <= 1.0):
         findings.append(Finding(
@@ -2193,6 +2251,9 @@ def _verify_categorical_decomposition(bundle, stats, where, findings):
             "decomposition.",
             where,
         ))
+        return
+    if not _finite_or_fatal(claimed_eta, "stats.categorical_decomposition.eta_squared",
+                            where, findings):
         return
     claimed_k = cd.get("k")
     if not isinstance(claimed_k, int) or isinstance(claimed_k, bool):
@@ -2661,7 +2722,8 @@ def _verify_ci(bundle, stats, where, findings):
     for key, claimed, actual in (("point", float(claimed_point), rec["point"]),
                                  ("low", float(claimed_low), rec["low"]),
                                  ("high", float(claimed_high), rec["high"])):
-        if abs(actual - claimed) > CI_TOLERANCE:
+        if _finite_or_fatal(claimed, f"stats.ci.{key}", where, findings) and \
+                abs(actual - claimed) > CI_TOLERANCE:
             findings.append(Finding(
                 "stat-verification", SEVERITY["stat-verification"],
                 f"stats.ci.{key}={claimed:+.6f} does NOT match the value recomputed by the "
@@ -2784,6 +2846,8 @@ def _verify_robustness(bundle, stats, where, findings):
                 where,
             ))
             return
+        if not _finite_or_fatal(claimed, f"stats.robustness.{key}", where, findings):
+            return
         actual = rec[key]
         if abs(float(actual) - float(claimed)) > ROBUSTNESS_TOLERANCE:
             findings.append(Finding(
@@ -2882,6 +2946,8 @@ def _verify_robustness(bundle, stats, where, findings):
                     "means the vector does not trace to the rows — fix stats.robustness or the rows.",
                     where,
                 ))
+                break
+            if not _finite_or_fatal(claimed, f"stats.robustness.loo_values[{i}]", where, findings):
                 break
             if abs(float(claimed) - float(actual)) > ROBUSTNESS_TOLERANCE:
                 findings.append(Finding(
@@ -3044,6 +3110,8 @@ def _verify_control_swap(bundle, stats, where, findings):
             where,
         ))
         return
+    if not _finite_or_fatal(claimed_total, "stats.control_swap.total_r", where, findings):
+        return
     if abs(float(claimed_total) - float(rec["total_r"])) > ROBUSTNESS_TOLERANCE:
         findings.append(Finding(
             "stat-verification", SEVERITY["stat-verification"],
@@ -3132,6 +3200,9 @@ def _verify_control_swap(bundle, stats, where, findings):
                     "verify the control-swap explorer.",
                     where,
                 ))
+                return
+            if not _finite_or_fatal(
+                    claimed_v, f"stats.control_swap candidate {field!r}.{key}", where, findings):
                 return
             if abs(float(claimed_v) - float(actual_v)) > ROBUSTNESS_TOLERANCE:
                 findings.append(Finding(
@@ -3656,6 +3727,10 @@ def _verify_change_point(bundle, findings):
                 r = rec_fitted[j]
                 if s is None or r is None:  # pragma: no cover - guarded above
                     continue
+                if not _finite_or_fatal(
+                        s, f"dataset {ds_id!r} 'fitted' value (year-sorted position {j})",
+                        where, findings):
+                    break
                 tol = RESIDUAL_ABS_TOL * (1.0 + abs(r))
                 if abs(s - r) > tol:
                     findings.append(Finding(
