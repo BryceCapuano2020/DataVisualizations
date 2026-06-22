@@ -3,6 +3,7 @@ import { Chart } from './Chart';
 import { StatCallout } from './StatCallout';
 import { StatsBadge } from './StatsBadge';
 import { TamperStudio, pickTamperDataset } from './TamperStudio';
+import { RealIncident } from './RealIncident';
 import { ChartSource } from './ChartSource';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
 import { usesGeoshape } from './enhanceSpec';
@@ -70,6 +71,11 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
     {visual.stats && tamperDataset && (
       <TamperStudio stats={visual.stats} dataset={tamperDataset} />
     )}
+    {/* The anti-"it's circular" anchor: a real fabrication a real agent shipped,
+        sited beside the synthetic slider. Gated to the SAME flagship visual the
+        tamper studio mounts on (reusing `tamperDataset` as the resolved gate),
+        so the real receipt always appears next to the synthetic demo. */}
+    {visual.stats && tamperDataset && <RealIncident />}
     <ChartSource visual={visual} dataset={dataset} datasets={datasets} />
   </figure>
   );

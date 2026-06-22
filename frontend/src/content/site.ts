@@ -332,6 +332,46 @@ export const site = {
       'This recompute runs the same Pearson core as the gate, in your browser — a deliberate subset of the full verifier, no backend, no model.',
   },
 
+  /**
+   * The REAL-INCIDENT anchor — the anti-"it's circular" element (NORTHSTAR:
+   * "Real fabrication, real run"). Sits beside the tamper studio on the flagship
+   * correlation visual. It recounts a REAL fabrication a real agent shipped,
+   * framed with scrupulous honesty: the miss SLIPPED the structured gate because
+   * it lived only in prose with no badge to recompute, and was caught in HUMAN
+   * REVIEW — NOT by the gate. That miss is why every load-bearing number must now
+   * be a recomputed badge, and why the prose gap is a NAMED limit, not a hidden
+   * one. Overclaiming here (e.g. "the gate caught it") would be self-defeating.
+   * Pure static UI prose; the figures are fixed because the incident is fixed.
+   */
+  realIncident: {
+    /** Eyebrow / pill marking this as a real, not synthetic, case. */
+    label: 'A real miss',
+    /** Lead framing: the slider is synthetic; this is the receipt that it is not circular. */
+    intro:
+      'The slider above is synthetic — fair to ask whether we manufactured the very thing we then catch. We did not. Here is a real fabrication a real agent shipped.',
+    /** The claimed (fabricated) figure, surfaced as a tabular-nums value. */
+    claimedLabel: 'Agent’s claimed r',
+    claimedValue: '−0.93',
+    /** The value recomputed from that draft’s own rows. */
+    actualLabel: 'Real r on its rows',
+    actualValue: '−0.958',
+    /**
+     * The honest account of HOW it slipped — stated only in prose, no badge to
+     * recompute, so the structured gate never checked it; caught in human review.
+     */
+    body:
+      'An agent wrote the figure into a caption as plain prose, with no stats badge attached — so there was no number for the structured gate to recompute, and it passed the gate clean. A human caught it in review and removed it (commit 2ea7364). The gate did not catch this one.',
+    /** Commit reference, shown as a fixed-width receipt. */
+    commitLabel: 'commit',
+    commitValue: '2ea7364',
+    /**
+     * The forward tie: this exact miss is why the badge-required discipline
+     * exists, and why the prose gap is a named limit (links to Depth-3).
+     */
+    lesson:
+      'That miss is exactly why the system now requires every load-bearing number to be a recomputed badge — prose can carry a lie a recompute can’t see. The prose gap is named here as a limit, not hidden.',
+  },
+
   /** Section labels in the market-research (explainer) renderer. */
   marketResearch: {
     covers: 'Covers',
