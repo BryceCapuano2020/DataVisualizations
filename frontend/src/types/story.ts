@@ -243,6 +243,19 @@ export interface VisualStats {
     | 'period_return'
     | 'historical_percentile';
   pearson_r?: number;
+  /**
+   * The dataset whose SHIPPED rows the headline statistic was computed from — the
+   * explicit recompute linkage the integrity gate (and the in-browser tamper studio)
+   * use to re-derive the value from ground truth. Present whenever the statistic is
+   * recomputable client-side.
+   */
+  source_dataset_id?: string;
+  /**
+   * The numeric columns the statistic was computed over, in pair order — for a
+   * `correlation`, the two columns of the Pearson r ([x, y]). Lets a client recompute
+   * the exact value `pearson_r` claims from `source_dataset_id`'s rows.
+   */
+  value_columns?: string[];
   /** Multivariate OLS fit, present for `relationship === 'regression'`. */
   model?: RegressionModel;
   /** Association-decomposition, present for `relationship === 'decomposition'`. */

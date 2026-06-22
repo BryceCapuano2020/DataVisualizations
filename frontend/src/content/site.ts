@@ -256,6 +256,54 @@ export const site = {
     },
   },
 
+  /**
+   * The TAMPER STUDIO (Depth 1, the <60s hook). Copy for the interactive panel
+   * where a visitor tampers the *claimed* statistic while the shipped rows hold
+   * still and a client-side recompute either certifies or rejects the claim.
+   * Pure UI prose; every number rendered comes from the bundle/recompute, not here.
+   * `rejectedFinding` mirrors the gate's real Finding message verbatim in shape.
+   */
+  tamperStudio: {
+    /** Eyebrow / pill on the panel. */
+    label: 'Try to fool the gate',
+    /** One-line framing under the heading. */
+    intro:
+      'Drag the claimed correlation. The 14 data points never move — the gate recomputes r from those exact rows and rejects anything that does not reproduce.',
+    /** Slider accessible name. */
+    sliderLabel: 'Claimed Pearson r',
+    /** Tamper preset buttons. */
+    inflate: 'Inflate',
+    flipSign: 'Flip the sign',
+    reset: 'Reset to truth',
+    /** Inline labels for the two values being compared. */
+    claimedLabel: 'Claimed r',
+    certifiedLabel: 'Recomputed r',
+    deltaLabel: '|Δ|',
+    /** Label on the swung overlay line, marking it as the claim, not the data. */
+    claimedLineLabel: 'Claimed fit (your lie)',
+    /** Verdict stamps. */
+    certified: 'CERTIFIED',
+    rejected: 'REJECTED',
+    /** The honest "data is fixed" reminder under the chart. */
+    fixedNote:
+      'The points are the shipped ground truth — they hold still. Only the claimed line moves.',
+    /** Verdict bodies. `tol` is the numeric tolerance (e.g. "0.02"). */
+    certifiedBody: (tol: string): string =>
+      `The claim reproduces from the shipped rows within tolerance ${tol}. The gate certifies it.`,
+    /**
+     * The REJECTED finding — written to read like the gate's real `Finding` output:
+     * the claimed value did NOT match the value recomputed from the shipped rows.
+     */
+    rejectedFinding: (claimed: string, actual: string, delta: string, tol: string): string =>
+      `stats.pearson_r=${claimed} does NOT match the value recomputed from the shipped rows: ` +
+      `actual r=${actual} (|Δ|=${delta} > tol ${tol}).`,
+    /** Session-local "lies caught" counter. `n` is the count this session. */
+    liesCaught: (n: number): string => `${n} ${n === 1 ? 'lie' : 'lies'} caught this session`,
+    /** Footnote naming the boundary honestly — the browser runs a subset of the gate. */
+    subsetNote:
+      'This recompute runs the same Pearson core as the gate, in your browser — a deliberate subset of the full verifier, no backend, no model.',
+  },
+
   /** Section labels in the market-research (explainer) renderer. */
   marketResearch: {
     covers: 'Covers',

@@ -2,6 +2,7 @@ import React from 'react';
 import { Chart } from './Chart';
 import { StatCallout } from './StatCallout';
 import { StatsBadge } from './StatsBadge';
+import { TamperStudio, pickTamperDataset } from './TamperStudio';
 import { ChartSource } from './ChartSource';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
 import { usesGeoshape } from './enhanceSpec';
@@ -28,6 +29,13 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
   // callout stacks ABOVE a full-width chart; every other chart keeps the callout
   // beside it (where the narrower aspect is fine).
   const isMap = usesGeoshape(visual.vega_lite as Record<string, unknown>);
+
+  // Interactive-verification seam: mount the tamper studio ONLY for a visual whose
+  // stats carry a client-recomputable statistic with explicit dataset linkage.
+  // `pickTamperDataset` resolves the source dataset (from ALL story datasets) and
+  // gates the mount, so it generalizes yet appears only where the recompute is real.
+  // Later depths (real-incident, rigor panel, Depth 2/3) plug in here the same way.
+  const tamperDataset = pickTamperDataset(visual.stats, datasets);
 
   return (
   <figure className="my-12 rounded-xl border border-surface-border bg-surface-card px-6 py-7 shadow-[0_1px_0_0_rgba(255,255,255,0.02),0_12px_32px_-16px_rgba(0,0,0,0.7)]">
@@ -59,6 +67,9 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
       {visual.caption}
     </figcaption>
     {visual.stats && <StatsBadge stats={visual.stats} />}
+    {visual.stats && tamperDataset && (
+      <TamperStudio stats={visual.stats} dataset={tamperDataset} />
+    )}
     <ChartSource visual={visual} dataset={dataset} datasets={datasets} />
   </figure>
   );
