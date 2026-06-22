@@ -205,6 +205,24 @@ class TestControlSwapSetTamper(unittest.TestCase):
         self.assertIn("stat-verification", _checks(_fatals(integrity.run_integrity_checks(b))))
 
 
+class TestControlSwapDuplicateField(unittest.TestCase):
+    """A DUPLICATE candidate field is structurally impossible from the honest screen and is a
+    transport-legal forgery: the gate's dict-by-field collapses last-wins (certifying the REAL
+    later entry) while the UI find()s and displays the FORGED first entry. Must be fatal."""
+
+    def test_forge_first_clean_second_duplicate_is_verification(self):
+        # candidates = [ {field:X, adjusted_r:FORGED}, {field:X, adjusted_r:REAL}, <rest...> ]
+        def t(s):
+            real = s["candidates"][0]
+            forged = dict(real)
+            forged["adjusted_r"] = real["adjusted_r"] + 0.4  # the value the UI would show
+            s["candidates"].insert(0, forged)
+        b = _build(tamper=t)
+        findings = integrity.run_integrity_checks(b)
+        self.assertIn("stat-verification", _checks(_fatals(findings)),
+                      msg=f"duplicate candidate field not rejected: {findings}")
+
+
 class TestControlSwapStructural(unittest.TestCase):
     """Malformed / mislabelled / unattachable explorers -> fatal stat-linkage."""
 

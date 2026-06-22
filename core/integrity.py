@@ -3076,6 +3076,21 @@ def _verify_control_swap(bundle, stats, where, findings):
         ))
         return
     claimed_by_field = {c.get("field"): c for c in claimed}
+    # A DUPLICATE candidate field is structurally impossible from the honest screen
+    # (screen_confounds_from_rows yields one entry per leftover covariate). Two candidates sharing
+    # a field collapse last-wins into claimed_by_field, so the gate would certify the SURVIVING
+    # entry while the UI (which find()s the FIRST match) displays the other — a transport-legal
+    # forgery. Reject any duplicate field before the element-wise compare can be fooled.
+    if len(claimed_by_field) != len(claimed):
+        findings.append(Finding(
+            "stat-verification", SEVERITY["stat-verification"],
+            "stats.control_swap.candidates contains a DUPLICATE field — the deterministic "
+            "single-adjustor screen produces exactly one entry per covariate, so a repeated field "
+            "is illegitimate. A duplicate lets a forged first entry be displayed while the gate "
+            "certifies a clean later entry of the same field. Fix stats.control_swap or the rows.",
+            where,
+        ))
+        return
     rec_by_field = {c["field"]: c for c in rec["candidates"]}
     if set(claimed_by_field) != set(rec_by_field):
         missing = sorted(set(rec_by_field) - set(claimed_by_field))

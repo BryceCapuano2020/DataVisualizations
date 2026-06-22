@@ -855,7 +855,8 @@
             "candidates": {
               "type": "array",
               "minItems": 1,
-              "description": "One entry per SCREENABLE candidate covariate, each carrying its certified single-adjustor screen.",
+              "uniqueItems": true,
+              "description": "One entry per SCREENABLE candidate covariate, each carrying its certified single-adjustor screen. Entries must be unique; the integrity gate additionally rejects any duplicate candidate field (uniqueItems compares whole objects, so two candidates sharing a field but differing in adjusted_r are caught by the gate, not by this constraint).",
               "items": {
                 "type": "object",
                 "additionalProperties": false,
