@@ -9,7 +9,8 @@ import type {
 } from '../types/story';
 import { site } from '../content/site';
 import { formatConfidenceLevel, formatFixed, formatRange } from '../lib/format';
-import { resolveVerification } from '../lib/verification';
+import { resolveVerification, type CertifiedOfflineDescriptor } from '../lib/verification';
+import { bakedRejectionFor, type BakedRejection } from '../lib/bakedRejection';
 
 /** Display-only: a precomputed 0–1 share as a percent (mirrors the badge's fmtSharePct). */
 function pctOf(fraction: number): string {
@@ -292,8 +293,13 @@ export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[
   );
 
   // The live recompute from the FIXED rows, and whether it reproduces the certified headline.
-  const recomputed = React.useMemo(() => descriptor?.recompute() ?? null, [descriptor]);
-  if (!descriptor || recomputed === null) return null;
+  // CERTIFIED-OFFLINE (heavy) descriptors have no recompute closure — they render nothing here;
+  // the read-only CertifiedOfflineProof handles them instead.
+  const recomputed = React.useMemo(
+    () => (descriptor && descriptor.mode === 'live' ? descriptor.recompute() : null),
+    [descriptor],
+  );
+  if (!descriptor || descriptor.mode !== 'live' || recomputed === null) return null;
 
   const certified = descriptor.claimed;
   const band = descriptor.relativeTolerance
@@ -350,7 +356,7 @@ export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[
 };
 
 /** The CORRELATION device's full worked arithmetic: rows → means → covariance → std → r. */
-const CorrelationWork: React.FC<{ descriptor: import('../lib/verification').VerificationDescriptor }> = ({
+const CorrelationWork: React.FC<{ descriptor: import('../lib/verification').LiveDescriptor }> = ({
   descriptor,
 }) => {
   const copy = site.statsBadges.recomputeProof;
@@ -438,7 +444,7 @@ const CorrelationWork: React.FC<{ descriptor: import('../lib/verification').Veri
  * the device reads), the device's formula, and the value reproduced live in the browser.
  */
 const GenericWork: React.FC<{
-  descriptor: import('../lib/verification').VerificationDescriptor;
+  descriptor: import('../lib/verification').LiveDescriptor;
   recomputed: number;
 }> = ({ descriptor, recomputed }) => {
   const copy = site.statsBadges.recomputeProof;
@@ -499,6 +505,206 @@ const GenericWork: React.FC<{
         </div>
       </dl>
     </>
+  );
+};
+
+/** Rows to show before capping the read-only sample (heavy fits can be thousands of rows). */
+const CERTIFIED_OFFLINE_ROW_CAP = 12;
+
+/**
+ * CERTIFIED-OFFLINE PROOF — the READ-ONLY counterpart of RecomputeProof for HEAVY devices
+ * (regression / decomposition / categorical_decomposition). Their recompute cores are too large and
+ * stateful to faithfully re-port to TS (core/integrity.py imports them rather than reimplementing),
+ * so this view does NOT recompute live: it surfaces the gate's PRECOMPUTED certified figures, the
+ * rows + columns the gate fit on (capped sample with a count), and an honest per-device description.
+ *
+ * Honest framing (load-bearing): the copy states plainly that the gate recomputed and certified
+ * this at publish time and that the browser view is read-only — it must NEVER imply live in-browser
+ * verification. When `verdicts.json` records a tampered rejection on this exact figure, a baked
+ * "the gate caught this fabrication" replay is shown too (claimed vs recomputed + the real Finding,
+ * labelled "recorded from the offline gate"). Renders nothing when the visual is not a heavy device.
+ *
+ * Gated to verification mode by its mount site (StatsBadge), exactly like RecomputeProof.
+ */
+export const CertifiedOfflineProof: React.FC<{
+  stats?: VisualStats;
+  datasets?: Dataset[];
+  /** Story slug + visual id key the optional baked-rejection replay; absent → no replay. */
+  slug?: string;
+  visualId?: string;
+}> = ({ stats, datasets, slug, visualId }) => {
+  const [open, setOpen] = React.useState(false);
+  const copy = site.statsBadges.certifiedOffline;
+
+  const descriptor = React.useMemo(
+    () => resolveVerification(stats, datasets ?? []),
+    [stats, datasets],
+  );
+  const rejection = React.useMemo<BakedRejection | null>(
+    () => (slug && visualId ? bakedRejectionFor(slug, visualId) : null),
+    [slug, visualId],
+  );
+
+  if (!descriptor || descriptor.mode !== 'certified-offline') return null;
+  const desc = descriptor as CertifiedOfflineDescriptor;
+
+  return (
+    <div className="mt-2.5 border-t border-surface-border pt-2.5">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className="inline-flex items-center gap-1 text-[12px] font-semibold text-accent hover:text-accent-strong"
+      >
+        <span aria-hidden className="inline-block w-2.5 text-center">
+          {open ? '▾' : '▸'}
+        </span>
+        {open ? copy.collapse : copy.toggle}
+      </button>
+
+      {open && (
+        <div
+          className="mt-2 text-[12px] leading-relaxed text-ink-muted"
+          data-testid="certified-offline-proof"
+        >
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="inline-flex items-center rounded border border-emerald-700/60 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-[0.14em] text-emerald-700">
+              {copy.readOnlyBadge}
+            </span>
+          </div>
+          <p className="mt-1.5 italic">{copy.intro}</p>
+
+          {/* Certified figures (read-only). */}
+          <div className="mt-2.5">
+            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+              {copy.figuresHeading}
+            </div>
+            <dl className="mt-1.5 space-y-1">
+              {desc.figures.map((f, i) => (
+                <div key={i} className="flex flex-wrap items-baseline gap-x-2">
+                  <dt className="text-ink-light">{f.label}&nbsp;=</dt>
+                  <dd className="font-serif text-[13px] font-semibold tabular-nums text-ink">
+                    <span data-testid="certified-figure">{f.value}</span>
+                  </dd>
+                </div>
+              ))}
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <dt className="text-ink-light">n&nbsp;=</dt>
+                <dd className="tabular-nums text-ink" data-testid="certified-n">
+                  {desc.n}
+                </dd>
+              </div>
+            </dl>
+          </div>
+
+          {/* Columns used + a capped sample of the shipped rows. */}
+          <CertifiedRows descriptor={desc} />
+
+          <p className="mt-2.5 border-t border-surface-border pt-2 italic leading-relaxed">
+            {desc.description}
+          </p>
+          <p className="mt-1.5 text-[11px] italic leading-relaxed text-ink-muted">
+            {copy.readOnlyNote}
+          </p>
+
+          {rejection && <BakedRejectionReplay rejection={rejection} />}
+        </div>
+      )}
+    </div>
+  );
+};
+
+/** Columns the heavy device read + a capped read-only sample of the shipped rows. */
+const CertifiedRows: React.FC<{ descriptor: CertifiedOfflineDescriptor }> = ({ descriptor }) => {
+  const copy = site.statsBadges.certifiedOffline;
+  const cols = descriptor.columns;
+  const allRows = React.useMemo(
+    () =>
+      descriptor.dataset.rows.filter((row) =>
+        cols.some((c) => row[c.field] !== undefined && row[c.field] !== null && row[c.field] !== ''),
+      ),
+    [descriptor.dataset, cols],
+  );
+  const shown = allRows.slice(0, CERTIFIED_OFFLINE_ROW_CAP);
+  const cell = (v: unknown): string => {
+    const n = num(v);
+    if (n !== null) return fmt2(n);
+    return v === undefined || v === null ? '—' : String(v);
+  };
+
+  return (
+    <div className="mt-2.5">
+      <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+        {copy.columnsHeading} · {copy.rowsHeading(descriptor.n)}
+      </div>
+      <ol className="mt-1.5 max-h-44 overflow-auto rounded border border-surface-border bg-surface-card/40">
+        <li className="flex justify-between gap-3 border-b border-surface-border px-2 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-ink-light">
+          {cols.map((c) => (
+            <span key={c.field} title={c.role}>
+              {c.field}
+            </span>
+          ))}
+        </li>
+        {shown.map((row, i) => (
+          <li
+            key={i}
+            className="flex justify-between gap-3 px-2 py-0.5 tabular-nums odd:bg-surface-inset/40"
+          >
+            {cols.map((c) => (
+              <span key={c.field}>{cell(row[c.field])}</span>
+            ))}
+          </li>
+        ))}
+      </ol>
+      {allRows.length > shown.length && (
+        <p className="mt-1 text-[11px] italic text-ink-muted">
+          {copy.rowsSampleNote(shown.length, allRows.length)}
+        </p>
+      )}
+    </div>
+  );
+};
+
+/**
+ * READ-ONLY baked-rejection replay: the gate's recorded "this fabrication was caught" verdict for
+ * this exact figure — claimed vs recomputed + the real Finding message(s), labelled as recorded
+ * from the offline gate. Only mounts when `bakedRejectionFor` found a numeric stat-verification
+ * rejection targeting this visual.
+ */
+const BakedRejectionReplay: React.FC<{ rejection: BakedRejection }> = ({ rejection }) => {
+  const copy = site.statsBadges.certifiedOffline.rejection;
+  return (
+    <div
+      className="mt-2.5 rounded-md border border-red-600/40 bg-red-600/[0.05] px-3 py-2.5"
+      data-testid="baked-rejection"
+    >
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="inline-flex items-center rounded border-2 border-red-600 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-[0.18em] text-red-600">
+          {copy.stamp}
+        </span>
+        <span className="text-[12px] font-semibold text-ink-light">{copy.heading}</span>
+      </div>
+      <div className="mt-2 flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[12px]">
+        <span className="text-ink-light">
+          {copy.claimedLabel}&nbsp;=&nbsp;
+          <span className="font-serif font-semibold tabular-nums text-red-600">
+            {rejection.claimed}
+          </span>
+        </span>
+        <span className="text-ink-light">
+          {copy.recomputedLabel}&nbsp;=&nbsp;
+          <span className="font-serif font-semibold tabular-nums text-emerald-700">
+            {rejection.recomputed}
+          </span>
+        </span>
+      </div>
+      {rejection.findings.map((f, i) => (
+        <p key={i} className="mt-1.5 font-mono text-[11.5px] leading-relaxed text-ink-light">
+          {f.message}
+        </p>
+      ))}
+      <p className="mt-1.5 text-[11px] italic text-ink-muted">{copy.recordedNote}</p>
+    </div>
   );
 };
 

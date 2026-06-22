@@ -18,6 +18,7 @@ import {
   DropOutlierControl,
   ControlSwapControl,
   RecomputeProof,
+  CertifiedOfflineProof,
 } from './StatInspector';
 import exampleStory from '../data/example-story.json';
 import { useVerificationMode } from '../context/VerificationMode';
@@ -31,6 +32,10 @@ interface StatsBadgeProps {
    * a wider wiring change. A real story passes its own datasets here when wired.
    */
   datasets?: Dataset[];
+  /** Story slug — keys the heavy-device baked-rejection replay (verdicts.json). Optional. */
+  slug?: string;
+  /** This visual's id — the other half of the baked-rejection lookup key. Optional. */
+  visualId?: string;
 }
 
 /** Datasets backing the live recompute: the caller's when threaded, else the demo's. */
@@ -67,10 +72,14 @@ const VIF_COLLINEAR = 5;
  * standardized beta, flagging collinear predictors (VIF ≥ 5) so the read stays
  * honest. Descriptive only: a model fit, not proof of cause.
  */
-const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> = ({
-  stats,
-  model,
-}) => {
+const RegressionBadge: React.FC<{
+  stats: VisualStats;
+  model: RegressionModel;
+  enabled: boolean;
+  datasets?: Dataset[];
+  slug?: string;
+  visualId?: string;
+}> = ({ stats, model, enabled, datasets, slug, visualId }) => {
   const hasR2 = typeof model.r2 === 'number';
   const hasAdjR2 = typeof model.adj_r2 === 'number';
   const n = typeof model.n === 'number' ? model.n : stats.n;
@@ -170,6 +179,14 @@ const RegressionBadge: React.FC<{ stats: VisualStats; model: RegressionModel }> 
       )}
       <ControlSwapControl swap={stats.control_swap} fmt={fmtR} />
       <DropOutlierControl robustness={stats.robustness} fmt={(n) => fmt(n)} />
+      {enabled && (
+        <CertifiedOfflineProof
+          stats={stats}
+          datasets={datasets}
+          slug={slug}
+          visualId={visualId}
+        />
+      )}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.regression.disclaimer}
       </p>
@@ -189,10 +206,14 @@ function fmtR(n: number): string {
  * an attenuation of an observed association under adjustment — never mediation,
  * a pathway, or a causal mechanism. The honesty line says so plainly.
  */
-const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }> = ({
-  stats,
-  decomp,
-}) => {
+const DecompositionBadge: React.FC<{
+  stats: VisualStats;
+  decomp: Decomposition;
+  enabled: boolean;
+  datasets?: Dataset[];
+  slug?: string;
+  visualId?: string;
+}> = ({ stats, decomp, enabled, datasets, slug, visualId }) => {
   const adjustorNames = decomp.adjustors.map((a) => a.name).join(', ');
   const sharePct = Math.round(decomp.share_accounted * 100);
   const n = decomp.n;
@@ -227,6 +248,14 @@ const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }
       </p>
       <ControlSwapControl swap={stats.control_swap} fmt={fmtR} />
       <DropOutlierControl robustness={stats.robustness} fmt={fmtR} />
+      {enabled && (
+        <CertifiedOfflineProof
+          stats={stats}
+          datasets={datasets}
+          slug={slug}
+          visualId={visualId}
+        />
+      )}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.decomposition.disclaimer}
       </p>
@@ -293,7 +322,11 @@ const ConcentrationBadge: React.FC<{
 const CategoricalDecompositionBadge: React.FC<{
   stats: VisualStats;
   cat: CategoricalDecomposition;
-}> = ({ stats, cat }) => {
+  enabled: boolean;
+  datasets?: Dataset[];
+  slug?: string;
+  visualId?: string;
+}> = ({ stats, cat, enabled, datasets, slug, visualId }) => {
   return (
     <div className="mt-5 rounded-lg border border-accent/25 bg-accent/[0.06] px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5">
@@ -317,6 +350,14 @@ const CategoricalDecompositionBadge: React.FC<{
         <RobustnessLine robustness={stats.robustness} fmt={fmtSharePct} />
       </div>
       <DropOutlierControl robustness={stats.robustness} fmt={fmtSharePct} />
+      {enabled && (
+        <CertifiedOfflineProof
+          stats={stats}
+          datasets={datasets}
+          slug={slug}
+          visualId={visualId}
+        />
+      )}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.categorical.disclaimer(cat.outcome, cat.group)}
       </p>
@@ -455,7 +496,7 @@ const HistoricalPercentileBadge: React.FC<{
  * `categorical_decomposition` surfaces a descriptive between-group variance share. All carry
  * an honest reminder that this is an association, not a cause.
  */
-export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats, datasets }) => {
+export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats, datasets, slug, visualId }) => {
   // The RecomputeProof is part of the interactive verification layer — shown only
   // in verification mode. Outside a provider (e.g. in isolated tests) this defaults
   // to false, so the badge body renders clean.
@@ -466,7 +507,14 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats, datasets }) => {
   ) {
     if (!stats.categorical_decomposition) return null;
     return (
-      <CategoricalDecompositionBadge stats={stats} cat={stats.categorical_decomposition} />
+      <CategoricalDecompositionBadge
+        stats={stats}
+        cat={stats.categorical_decomposition}
+        enabled={enabled}
+        datasets={datasets ?? FALLBACK_DATASETS}
+        slug={slug}
+        visualId={visualId}
+      />
     );
   }
   if (stats.relationship === 'period_return' || stats.period_return) {
@@ -494,11 +542,29 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats, datasets }) => {
   }
   if (stats.relationship === 'decomposition' || stats.decomposition) {
     if (!stats.decomposition) return null;
-    return <DecompositionBadge stats={stats} decomp={stats.decomposition} />;
+    return (
+      <DecompositionBadge
+        stats={stats}
+        decomp={stats.decomposition}
+        enabled={enabled}
+        datasets={datasets ?? FALLBACK_DATASETS}
+        slug={slug}
+        visualId={visualId}
+      />
+    );
   }
   if (stats.relationship === 'regression' || stats.model) {
     if (!stats.model) return null;
-    return <RegressionBadge stats={stats} model={stats.model} />;
+    return (
+      <RegressionBadge
+        stats={stats}
+        model={stats.model}
+        enabled={enabled}
+        datasets={datasets ?? FALLBACK_DATASETS}
+        slug={slug}
+        visualId={visualId}
+      />
+    );
   }
 
   const hasR = typeof stats.pearson_r === 'number';

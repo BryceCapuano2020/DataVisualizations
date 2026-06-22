@@ -36,9 +36,11 @@ export function pickTamperDataset(
  *   - historical_percentile (historical_percentile.percentile_rank + move_field)
  *   - period_return         (period_return.total_return + price_field/period_field)
  *
- * OUT OF SCOPE (returns null): regression / decomposition / eta² / bootstrap / leave-one-out.
- * Those are HEAVY (a TS port would invite divergence; integrity.py itself refuses to reimplement
- * them) and are handled by a later baked-replay commit.
+ * HEAVY devices (regression / decomposition / categorical_decomposition) ALSO resolve, but to a
+ * read-only CERTIFIED-OFFLINE descriptor (no recompute closure): a TS port of those cores would
+ * invite divergence (integrity.py itself imports them rather than reimplementing), so the gate's
+ * precomputed certified figures are surfaced read-only instead. See `resolveCertifiedOffline`.
+ * Still out of scope entirely (returns null): bare bootstrap-CI / leave-one-out badges.
  *
  * LOAD-BEARING CORRECTNESS PROPERTY: `recompute` always re-reads the FIXED dataset rows; it never
  * sees a value the visitor moved. The visitor tampers only the *claimed* number — recompute is
@@ -75,10 +77,12 @@ export interface VerificationProof {
 }
 
 /**
- * A resolved, device-generic verification descriptor. Drives both the tamper studio (slider +
- * verdict) and the recompute proof — neither hard-codes a device any longer.
+ * A LIVE, client-recomputable verification descriptor — `mode: 'live'`. Drives both the tamper
+ * studio (slider + verdict) and the recompute proof, neither of which hard-codes a device. The
+ * `recompute` closure re-derives the headline value in the browser from the FIXED shipped rows.
  */
-export interface VerificationDescriptor {
+export interface LiveDescriptor {
+  mode: 'live';
   device: VerificationDevice;
   /** The dataset whose shipped rows are the immutable ground truth. */
   dataset: Dataset;
@@ -99,6 +103,47 @@ export interface VerificationDescriptor {
   /** "Show your work" descriptor for the recompute proof. */
   proof: VerificationProof;
 }
+
+/** A HEAVY device whose core is too large/stateful to faithfully re-port to TS. */
+export type HeavyDevice = 'regression' | 'decomposition' | 'categorical_decomposition';
+
+/** One certified headline figure of a heavy device, shown read-only in the offline proof. */
+export interface CertifiedFigure {
+  /** Short label, e.g. "R²", "η²", "unadjusted r". */
+  label: string;
+  /** Already-formatted certified value. */
+  value: string;
+}
+
+/**
+ * A CERTIFIED-OFFLINE verification descriptor — `mode: 'certified-offline'`. For the HEAVY devices
+ * (regression / decomposition / categorical_decomposition) whose recompute cores `core/integrity.py`
+ * itself refuses to reimplement ("too large and stateful to replicate faithfully"). A faithful TS
+ * port would invite exactly the divergence the parity test prevents, so there is NO recompute
+ * closure: this descriptor carries the gate's PRECOMPUTED certified figures + the rows + columns the
+ * gate fit on, rendered read-only. The proof is honest that this is the gate's offline verdict, not
+ * a live in-browser recomputation.
+ */
+export interface CertifiedOfflineDescriptor {
+  mode: 'certified-offline';
+  device: HeavyDevice;
+  /** The dataset whose shipped rows the gate fit on (the immutable ground truth). */
+  dataset: Dataset;
+  /** The certified headline figure(s) the gate recomputed, pre-formatted for display. */
+  figures: CertifiedFigure[];
+  /** Rows the statistic was certified over. */
+  n: number;
+  /** The columns the device read, in display order (outcome/predictors/group as applicable). */
+  columns: ProofColumn[];
+  /** A concise, honest, per-device description of what the certified figure means. */
+  description: string;
+}
+
+/**
+ * A resolved verification descriptor — either a LIVE recomputable device or a CERTIFIED-OFFLINE
+ * heavy device. Discriminate on `mode`. The legacy alias keeps existing live-path callers terse.
+ */
+export type VerificationDescriptor = LiveDescriptor | CertifiedOfflineDescriptor;
 
 /** Signed value to 2dp, e.g. "+0.42" / "−0.54" — a coefficient convention. */
 const fmtSigned = (n: number): string => formatFixed(n, 2, true);
@@ -139,6 +184,7 @@ export function resolveVerification(
   if (corrDs) {
     const [xField, yField] = stats.value_columns as [string, string];
     return {
+      mode: 'live',
       device: 'correlation',
       dataset: corrDs,
       claimed: stats.pearson_r as number,
@@ -176,6 +222,7 @@ export function resolveVerification(
     const ds = datasetById(datasets, stats.source_dataset_id);
     if (ds && Array.isArray(ds.rows) && ds.rows.length >= 2 && hasColumn(ds, conc.value_column)) {
       return {
+        mode: 'live',
         device: 'concentration',
         dataset: ds,
         claimed: conc.gini,
@@ -204,6 +251,7 @@ export function resolveVerification(
     const ds = datasetById(datasets, stats.source_dataset_id);
     if (ds && Array.isArray(ds.rows) && ds.rows.length >= 2 && hasColumn(ds, hp.move_field)) {
       return {
+        mode: 'live',
         device: 'historical_percentile',
         dataset: ds,
         claimed: hp.percentile_rank,
@@ -240,6 +288,7 @@ export function resolveVerification(
       hasColumn(ds, pr.period_field)
     ) {
       return {
+        mode: 'live',
         device: 'period_return',
         dataset: ds,
         claimed: pr.total_return,
@@ -264,6 +313,115 @@ export function resolveVerification(
     }
   }
 
+  // ── HEAVY devices (read-only, certified-offline) ──────────────────────────────────────────
+  // regression / decomposition / categorical_decomposition: cores too large/stateful to port to
+  // TS faithfully (core/integrity.py imports them rather than reimplementing). No recompute
+  // closure — the gate's PRECOMPUTED certified figures are surfaced read-only.
+  return resolveCertifiedOffline(stats, datasets);
+}
+
+/** Heavy-device value formatters (mirror the badges' own conventions). */
+const fmtR2 = (n: number): string => formatFixed(n, 2, false);
+const fmtBeta = (n: number): string => formatFixed(n, 2, true);
+
+/**
+ * Resolve a HEAVY device (regression / decomposition / categorical_decomposition) to a read-only
+ * CERTIFIED-OFFLINE descriptor, or null when it carries no dataset-linked heavy device. Surfaces
+ * the gate's precomputed certified figures, the rows + columns it fit on, and an honest per-device
+ * description — NEVER a recompute closure (these cannot be safely recomputed in the browser).
+ */
+function resolveCertifiedOffline(
+  stats: VisualStats,
+  datasets: Dataset[],
+): CertifiedOfflineDescriptor | null {
+  // ── regression (multivariate / within-entity OLS): R² + each standardized β ──
+  const model = stats.model;
+  if ((stats.relationship === 'regression' || model) && model && typeof model.r2 === 'number') {
+    const ds = datasetById(datasets, stats.source_dataset_id);
+    const preds = Array.isArray(model.predictors) ? model.predictors : [];
+    if (ds && typeof model.outcome === 'string' && preds.length > 0) {
+      const within = model.within === true;
+      const figures: CertifiedFigure[] = [{ label: 'R²', value: fmtR2(model.r2) }];
+      for (const p of preds) {
+        if (typeof p.beta_std === 'number') {
+          figures.push({ label: `${within ? 'within β' : 'β'} · ${p.name}`, value: fmtBeta(p.beta_std) });
+        }
+      }
+      const columns: ProofColumn[] = [
+        { field: model.outcome, role: 'outcome' },
+        ...preds.map((p) => ({ field: p.name, role: 'predictor' })),
+      ];
+      return {
+        mode: 'certified-offline',
+        device: 'regression',
+        dataset: ds,
+        figures,
+        n: typeof model.n === 'number' ? model.n : ds.rows.length,
+        columns,
+        description: within
+          ? 'A within-entity (fixed-effects) OLS fit: every variable demeaned by its entity, so the betas are the over-time relationship inside entities. R² is the variance the predictors account for; each β is a standardized coefficient.'
+          : 'A multivariate OLS fit. R² is the share of the outcome’s variance the predictors account for together; each β is a standardized coefficient. Descriptive — a model fit, not proof of cause.',
+      };
+    }
+  }
+
+  // ── decomposition (association attenuation under adjustment): unadjusted r, adjusted r, share ──
+  const decomp = stats.decomposition;
+  if ((stats.relationship === 'decomposition' || decomp) && decomp && typeof decomp.total_r === 'number') {
+    const ds = datasetById(datasets, stats.source_dataset_id);
+    if (ds && decomp.focal && typeof decomp.focal.name === 'string') {
+      const adjustors = Array.isArray(decomp.adjustors) ? decomp.adjustors : [];
+      const figures: CertifiedFigure[] = [
+        { label: 'unadjusted r', value: fmtBeta(decomp.total_r) },
+        { label: 'adjusted r', value: fmtBeta(decomp.adjusted_r) },
+        { label: 'share accounted', value: fmtSharePct(decomp.share_accounted) },
+      ];
+      const columns: ProofColumn[] = [
+        { field: decomp.outcome, role: 'outcome' },
+        { field: decomp.focal.name, role: 'focal' },
+        ...adjustors.map((a) => ({ field: a.name, role: 'adjustor' })),
+      ];
+      return {
+        mode: 'certified-offline',
+        device: 'decomposition',
+        dataset: ds,
+        figures,
+        n: typeof decomp.n === 'number' ? decomp.n : ds.rows.length,
+        columns,
+        description:
+          'A descriptive association decomposition: the focal–outcome association attenuates from the unadjusted r to the adjusted r after holding the adjustor set constant, and the share is how much of the association the adjustors account for. Not mediation, a pathway, or a causal mechanism.',
+      };
+    }
+  }
+
+  // ── categorical_decomposition (between-group variance share): η² ──
+  const cat = stats.categorical_decomposition;
+  if (
+    (stats.relationship === 'categorical_decomposition' || cat) &&
+    cat &&
+    typeof cat.eta_squared === 'number'
+  ) {
+    const ds = datasetById(datasets, stats.source_dataset_id);
+    if (ds && typeof cat.outcome === 'string' && typeof cat.group === 'string') {
+      return {
+        mode: 'certified-offline',
+        device: 'categorical_decomposition',
+        dataset: ds,
+        figures: [
+          { label: 'η²', value: fmtSharePct(cat.eta_squared) },
+          { label: 'groups', value: String(cat.k) },
+        ],
+        n: typeof cat.n === 'number' ? cat.n : ds.rows.length,
+        columns: [
+          { field: cat.outcome, role: 'outcome' },
+          { field: cat.group, role: 'group' },
+        ],
+        description:
+          'A between-group variance decomposition (one-way ANOVA R²): η² is the share of the outcome’s variance accounted for by the grouping. Descriptive — a variance-accounted-for fact, never a claim that the grouping causes the outcome.',
+      };
+    }
+  }
+
   return null;
 }
 
@@ -278,8 +436,13 @@ function cleanColumn(ds: Dataset, field: string): number[] {
   return out;
 }
 
-/** True iff the claim reproduces the recomputed value within the descriptor's (possibly relative) band. */
+/**
+ * True iff the claim reproduces the recomputed value within the descriptor's (possibly relative)
+ * band. LIVE descriptors only — a certified-offline (heavy) device cannot be recomputed in the
+ * browser, so it returns false (there is no live claim to certify).
+ */
 export function descriptorCertifies(desc: VerificationDescriptor, claimed: number): boolean {
+  if (desc.mode !== 'live') return false;
   const rec = desc.recompute();
   if (rec === null) return false;
   const band = desc.relativeTolerance
@@ -289,9 +452,12 @@ export function descriptorCertifies(desc: VerificationDescriptor, claimed: numbe
 }
 
 /**
- * The single extension point for "what is verifiable". A visual qualifies when it resolves to a
- * supported CHEAP device via `resolveVerification`. The toggle's self-gating
- * (`available = storyVerifiableVisuals(story).length > 0`) follows automatically.
+ * The single extension point for "what is verifiable". A visual qualifies when it resolves to ANY
+ * supported device via `resolveVerification` — a LIVE recomputable device (correlation /
+ * concentration / historical_percentile / period_return) OR a CERTIFIED-OFFLINE heavy device
+ * (regression / decomposition / categorical_decomposition). The toggle's self-gating
+ * (`available = storyVerifiableVisuals(story).length > 0`) follows automatically, so the toggle now
+ * appears on heavy-device stories too.
  */
 export function storyVerifiableVisuals(story: Story): Visual[] {
   return story.visuals.filter((v) => resolveVerification(v.stats, story.datasets) !== null);

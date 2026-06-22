@@ -16,9 +16,11 @@ interface VisualBlockProps {
   dataset: Dataset;
   /** All story datasets — passed through so ChartSource can trace derived lineage. */
   datasets: Dataset[];
+  /** Story slug — keys the heavy-device baked-rejection replay (verdicts.json). Optional. */
+  slug?: string;
 }
 
-export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datasets }) => {
+export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datasets, slug }) => {
   const title = resolveTitle(visual);
   // Render the title as a real React heading above the chart; strip it from the
   // spec so Vega doesn't draw a second, in-canvas copy.
@@ -33,10 +35,12 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
   const isMap = usesGeoshape(visual.vega_lite as Record<string, unknown>);
 
   // Interactive-verification seam: mount the tamper studio ONLY for a visual whose stats
-  // resolve to a CHEAP, client-recomputable device (correlation / concentration /
+  // resolve to a CHEAP, client-recomputable (LIVE) device (correlation / concentration /
   // historical_percentile / period_return) with explicit dataset linkage, and ONLY in
-  // verification mode. `resolveVerification` gates the mount; `enabled` gates the whole layer
-  // so the default reading view stays a clean article. Page-level furniture (real-incident,
+  // verification mode. HEAVY devices (regression / decomposition / eta²) resolve to a
+  // certified-offline descriptor instead — no tamper studio; their read-only proof mounts in
+  // StatsBadge. `resolveVerification` gates the mount; `enabled` gates the whole layer so the
+  // default reading view stays a clean article. Page-level furniture (real-incident,
   // find-the-limit, rigor panel) lives in StoryPage, mounted once per page.
   const { enabled } = useVerificationMode();
   const verification = resolveVerification(visual.stats, datasets);
@@ -70,8 +74,10 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
     <figcaption className="mt-5 border-t border-surface-border pt-4 font-serif text-sm italic leading-relaxed text-ink-muted">
       {visual.caption}
     </figcaption>
-    {visual.stats && <StatsBadge stats={visual.stats} datasets={datasets} />}
-    {enabled && visual.stats && verification && (
+    {visual.stats && (
+      <StatsBadge stats={visual.stats} datasets={datasets} slug={slug} visualId={visual.id} />
+    )}
+    {enabled && visual.stats && verification && verification.mode === 'live' && (
       <TamperStudio stats={visual.stats} dataset={verification.dataset} />
     )}
     <ChartSource visual={visual} dataset={dataset} datasets={datasets} />

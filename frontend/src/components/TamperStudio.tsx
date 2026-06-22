@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import type { Dataset, VisualStats } from '../types/story';
 import { site } from '../content/site';
-import { resolveVerification, type VerificationDescriptor } from '../lib/verification';
+import { resolveVerification, type LiveDescriptor } from '../lib/verification';
 
 // `pickTamperDataset` (the correlation seam) lives in lib/verification to avoid a
 // component↔lib import cycle; re-exported here so its existing importers are unchanged.
@@ -63,12 +63,14 @@ export const TamperStudio: React.FC<TamperStudioProps> = ({ stats, dataset }) =>
   // Resolve the device-generic descriptor from the (single linked) dataset. Correlation
   // routes through the same `pickTamperDataset` seam internally, so its behaviour is unchanged.
   const descriptor = useMemo(() => resolveVerification(stats, [dataset]), [stats, dataset]);
-  if (!descriptor) return null;
+  // Only LIVE (cheap, recomputable) devices get a tamper studio; heavy devices resolve to a
+  // read-only certified-offline descriptor handled by the StatsBadge proof, not here.
+  if (!descriptor || descriptor.mode !== 'live') return null;
   return <TamperStudioInner descriptor={descriptor} />;
 };
 
 /** The device-generic studio body, mounted only once a descriptor resolved. */
-const TamperStudioInner: React.FC<{ descriptor: VerificationDescriptor }> = ({ descriptor }) => {
+const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descriptor }) => {
   const copy = site.tamperStudio;
   const deviceCopy = copy.byDevice[descriptor.device];
   const fmt = descriptor.format;
@@ -284,7 +286,7 @@ const TamperStudioInner: React.FC<{ descriptor: VerificationDescriptor }> = ({ d
  * so the fixed-points invariant is provably under this component's control.
  */
 const CorrelationScatter: React.FC<{
-  descriptor: VerificationDescriptor;
+  descriptor: LiveDescriptor;
   claimed: number;
   certifiedNow: boolean;
 }> = ({ descriptor, claimed, certifiedNow }) => {
@@ -368,7 +370,7 @@ const CorrelationScatter: React.FC<{
  * recomputed track never moves — it is the ground truth the claim is judged against.
  */
 const ValueBar: React.FC<{
-  descriptor: VerificationDescriptor;
+  descriptor: LiveDescriptor;
   claimed: number;
   certified: number;
   certifiedNow: boolean;

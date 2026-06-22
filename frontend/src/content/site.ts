@@ -281,6 +281,39 @@ export const site = {
       /** Shown in the rare case the live recompute can't be formed (degenerate rows). */
       unavailable: 'Not enough clean rows to recompute here.',
     },
+    /**
+     * Copy for the CERTIFIED-OFFLINE proof — the READ-ONLY counterpart of the recompute proof for
+     * HEAVY devices (regression / decomposition / categorical_decomposition). Their cores are too
+     * large/stateful to safely re-port to TS (core/integrity.py imports them rather than
+     * reimplementing), so this view does NOT recompute live — it surfaces the gate's precomputed
+     * certified figures, the rows + columns it fit on, and an honest description. Honest copy: it
+     * must NOT imply live in-browser verification.
+     */
+    certifiedOffline: {
+      toggle: 'See what the gate certified',
+      collapse: 'Hide the certified read',
+      /** The honest read-only framing. */
+      intro:
+        'Recomputed and certified by the gate at publish time — this device is too heavy to safely recompute in your browser, so this view is read-only.',
+      /** Headings. `n` is the certified row count. */
+      figuresHeading: 'Certified figures',
+      rowsHeading: (n: number): string => `Fit on ${n} rows`,
+      columnsHeading: 'Columns used',
+      rowsSampleNote: (shown: number, total: number): string =>
+        `Showing the first ${shown} of ${total} rows.`,
+      /** Banner stating this is the gate's offline verdict, not a live recompute. */
+      readOnlyBadge: 'CERTIFIED OFFLINE',
+      readOnlyNote:
+        'These figures were produced by the same integrity gate that recomputes the lighter devices live — but its core is imported, not re-implemented in the browser, so here it is read-only.',
+      /** The baked-rejection replay (the gate caught a real fabrication on this figure). */
+      rejection: {
+        heading: 'The gate caught this fabrication',
+        recordedNote: 'Recorded from the offline gate.',
+        claimedLabel: 'Claimed',
+        recomputedLabel: 'Recomputed',
+        stamp: 'REJECTED',
+      },
+    },
     regression: {
       multivariateLabel: 'Multivariate model',
       withinLabel: 'Within-entity model',
