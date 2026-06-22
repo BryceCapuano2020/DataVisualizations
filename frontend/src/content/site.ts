@@ -372,6 +372,61 @@ export const site = {
       'That miss is exactly why the system now requires every load-bearing number to be a recomputed badge — prose can carry a lie a recompute can’t see. The prose gap is named here as a limit, not hidden.',
   },
 
+  /**
+   * FIND-THE-LIMIT — the prose-gap discovery interaction (NORTHSTAR Depth 3).
+   * The interactive counterpart of the real-incident anchor: route the SAME
+   * fabricated number through two channels and watch the gate diverge —
+   * recomputed and REJECTED as a structured badge, SILENT and slipped through
+   * as a prose sentence. The copy must be confident and non-apologetic: this is
+   * a credibility feature (shipping "here is exactly where I stop working") and
+   * must NEVER imply the prose gap is small, solved, or closed. Pure UI prose;
+   * every number rendered comes from the recompute, not here.
+   */
+  findTheLimit: {
+    /** Eyebrow / pill on the panel. */
+    label: 'Find the limit',
+    /** One-line framing: the same lie, two channels, opposite outcomes. */
+    intro:
+      'The gate is deterministic, not omniscient. Route one fabricated number two ways and watch where it stops working — caught as a structured badge, missed as a prose sentence.',
+    /** Lead-in before the fixed fabricated value. */
+    theLie: 'The same lie:',
+    /** Aside naming the real value the lie is told against. */
+    truthAside: '— the real value on these rows is',
+    /** Accessible name for the channel toggle group. */
+    channelGroupLabel: 'Route the claim as a badge or as prose',
+    /** Toggle labels for the two channels. */
+    asBadge: 'As a badge',
+    asProse: 'As prose',
+    /** Tiny chip label on the rendered badge channel. */
+    badgeChipLabel: 'Correlation',
+    /** How the identical lie reads when written into a caption sentence. */
+    proseSentence: (r: string): string =>
+      `“The two measures are tightly linked (Pearson r = ${r}).”`,
+    /** Verdict stamps. */
+    rejected: 'REJECTED',
+    slips: 'Slips through',
+    /**
+     * The badge-channel REJECTED finding — written in the gate's real `Finding`
+     * voice: the claimed value did not reproduce from the shipped rows.
+     */
+    rejectedFinding: (claimed: string, actual: string, delta: string, tol: string): string =>
+      `stats.pearson_r=${claimed} does NOT match the value recomputed from the shipped rows: ` +
+      `actual r=${actual} (|Δ|=${delta} > tol ${tol}).`,
+    /** Why the badge channel is caught — there is a number to recompute. */
+    badgeExplain:
+      'A structured badge carries a number the gate recomputes from the exact shipped rows. It does not reproduce, so it is rejected — by arithmetic, not judgement.',
+    /**
+     * The boundary, stated plainly and honestly. This is the NAMED limit — the
+     * same prose gap the real incident exposed. Confident, non-apologetic, and
+     * careful never to imply the gap is small or closed.
+     */
+    boundary:
+      'The gate recomputes badges. A number living only in prose has nothing to recompute — so this lie passes. This is the prose gap, the boundary, stated not hidden.',
+    /** The "aha", restated, plus the honest non-closure of the limit. */
+    footnote:
+      'Same lie, different channel, opposite outcome. Structured claims are recompute-or-reject; free prose is not, and no deterministic gate can be. Naming exactly where it stops is the point — the limit is real and it is not closed.',
+  },
+
   /** Section labels in the market-research (explainer) renderer. */
   marketResearch: {
     covers: 'Covers',

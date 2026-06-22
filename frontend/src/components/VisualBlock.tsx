@@ -4,6 +4,7 @@ import { StatCallout } from './StatCallout';
 import { StatsBadge } from './StatsBadge';
 import { TamperStudio, pickTamperDataset } from './TamperStudio';
 import { RealIncident } from './RealIncident';
+import { FindTheLimit } from './FindTheLimit';
 import { ChartSource } from './ChartSource';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
 import { usesGeoshape } from './enhanceSpec';
@@ -76,6 +77,14 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
         tamper studio mounts on (reusing `tamperDataset` as the resolved gate),
         so the real receipt always appears next to the synthetic demo. */}
     {visual.stats && tamperDataset && <RealIncident />}
+    {/* Depth 3 — find-the-limit: the interactive counterpart of the real
+        incident. Route the same lie as a badge (recomputed → REJECTED) or as
+        prose (nothing to recompute → slips through), surfacing the named prose
+        gap. Gated to the SAME flagship visual via the shared `tamperDataset`
+        seam, sited after the real-incident anchor it dramatizes. */}
+    {visual.stats && tamperDataset && (
+      <FindTheLimit stats={visual.stats} dataset={tamperDataset} />
+    )}
     <ChartSource visual={visual} dataset={dataset} datasets={datasets} />
   </figure>
   );
