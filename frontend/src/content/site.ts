@@ -261,7 +261,7 @@ export const site = {
       collapse: 'Hide the work',
       /** One-line framing once expanded. */
       intro:
-        'No backend, no model — these exact rows, run through the same Pearson core the gate uses, right here in your browser.',
+        'No backend, no model — these exact rows, run through the same recompute core the gate uses, right here in your browser.',
       /** Column headers over the listed rows. `x`/`y` name the two columns. */
       rowsHeading: (n: number): string => `The ${n} shipped rows`,
       /** Step headings for the worked math. */
@@ -269,11 +269,15 @@ export const site = {
       stepCov: 'Covariance  Σ(x−x̄)(y−ȳ)',
       stepStd: 'Std (root of squared deviations)',
       stepResult: 'r = cov / (sₓ · s_y)',
+      /** Generic-device step headings (the formula + the value reproduced live). */
+      stepFormula: 'Formula',
+      stepRecomputed: 'Recomputed here',
       mean: (field: string): string => `mean ${field}`,
       /** Final reproduces verdict. `tol` is the numeric tolerance (e.g. "0.02"). */
       reproduces: 'REPRODUCES',
-      reproducesBody: (certified: string, tol: string): string =>
-        `Matches the certified r = ${certified} within tolerance ${tol}.`,
+      /** `label` is the device's value label (e.g. "r", "Gini"); `certified` the formatted value. */
+      reproducesBody: (label: string, certified: string, tol: string): string =>
+        `Matches the certified ${label} = ${certified} within tolerance ${tol}.`,
       /** Shown in the rare case the live recompute can't be formed (degenerate rows). */
       unavailable: 'Not enough clean rows to recompute here.',
     },
@@ -336,9 +340,12 @@ export const site = {
     /** Verdict stamps. */
     certified: 'CERTIFIED',
     rejected: 'REJECTED',
-    /** The honest "data is fixed" reminder under the chart. */
+    /** The honest "data is fixed" reminder under the chart (correlation scatter). */
     fixedNote:
       'The points are the shipped ground truth — they hold still. Only the claimed line moves.',
+    /** The generic-device "data is fixed" reminder under the value bar. */
+    fixedNoteGeneric:
+      'The shipped rows are the ground truth — they hold still. Only your claim moves.',
     /** Verdict bodies. `tol` is the numeric tolerance (e.g. "0.02"). */
     certifiedBody: (tol: string): string =>
       `The claim reproduces from the shipped rows within tolerance ${tol}. The gate certifies it.`,
@@ -354,6 +361,57 @@ export const site = {
     /** Footnote naming the boundary honestly — the browser runs a subset of the gate. */
     subsetNote:
       'This recompute runs the same Pearson core as the gate, in your browser — a deliberate subset of the full verifier, no backend, no model.',
+    /** The generic-device boundary footnote (device-neutral wording). */
+    subsetNoteGeneric:
+      'This recompute runs the same core as the gate, in your browser — a deliberate subset of the full verifier, no backend, no model.',
+    /**
+     * Per-device copy overrides. The studio is now generic over the CHEAP recomputable
+     * devices; each entry supplies the device-specific framing (intro, slider name, value
+     * labels, the gate-voiced REJECTED finding). Correlation keeps its flagship copy above;
+     * these mirror the gate's real `stats.<field>` messages so a rejection reads authentically.
+     */
+    byDevice: {
+      correlation: {
+        intro:
+          'Drag the claimed correlation. The data points never move — the gate recomputes r from those exact rows and rejects anything that does not reproduce.',
+        sliderLabel: 'Claimed Pearson r',
+        claimedLabel: 'Claimed r',
+        certifiedLabel: 'Recomputed r',
+        rejectedFinding: (claimed: string, actual: string, delta: string, tol: string): string =>
+          `stats.pearson_r=${claimed} does NOT match the value recomputed from the shipped rows: ` +
+          `actual r=${actual} (|Δ|=${delta} > tol ${tol}).`,
+      },
+      concentration: {
+        intro:
+          'Drag the claimed Gini. The values never move — the gate recomputes the Gini coefficient from those exact rows and rejects anything that does not reproduce.',
+        sliderLabel: 'Claimed Gini',
+        claimedLabel: 'Claimed Gini',
+        certifiedLabel: 'Recomputed Gini',
+        rejectedFinding: (claimed: string, actual: string, delta: string, tol: string): string =>
+          `stats.concentration.gini=${claimed} does NOT match the value recomputed from the shipped ` +
+          `rows: actual gini=${actual} (|Δ|=${delta} > tol ${tol}).`,
+      },
+      historical_percentile: {
+        intro:
+          'Drag the claimed percentile. The history never moves — the gate ranks the observed value against those exact rows and rejects anything that does not reproduce.',
+        sliderLabel: 'Claimed percentile rank',
+        claimedLabel: 'Claimed percentile',
+        certifiedLabel: 'Recomputed percentile',
+        rejectedFinding: (claimed: string, actual: string, delta: string, tol: string): string =>
+          `stats.historical_percentile.percentile_rank=${claimed} does NOT match the value ` +
+          `recomputed from the shipped rows: actual percentile_rank=${actual} (|Δ|=${delta} > tol ${tol}).`,
+      },
+      period_return: {
+        intro:
+          'Drag the claimed return. The price series never moves — the gate recomputes the total return from those exact rows and rejects anything that does not reproduce.',
+        sliderLabel: 'Claimed total return',
+        claimedLabel: 'Claimed return',
+        certifiedLabel: 'Recomputed return',
+        rejectedFinding: (claimed: string, actual: string, delta: string, tol: string): string =>
+          `stats.period_return.total_return=${claimed} does NOT match the value recomputed from the ` +
+          `shipped rows: actual total_return=${actual} (|Δ|=${delta} > tol ${tol}).`,
+      },
+    },
   },
 
   /**

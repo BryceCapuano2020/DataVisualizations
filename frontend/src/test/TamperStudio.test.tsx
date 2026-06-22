@@ -130,3 +130,88 @@ describe('TamperStudio (rendered)', () => {
     expect(screen.getByTestId('verdict-certified')).toBeInTheDocument();
   });
 });
+
+// ── CONCENTRATION device: the studio is now generic over the CHEAP devices. ──
+// Gini of [10, 20, 30, 40] ≈ 0.25 (the certified ground truth recomputed from these rows).
+const CONC_ROWS = [{ acres: 10 }, { acres: 20 }, { acres: 30 }, { acres: 40 }];
+const CONC_DATASET: Dataset = {
+  id: 'burns',
+  columns: [{ name: 'acres', type: 'number' }],
+  rows: CONC_ROWS,
+} as unknown as Dataset;
+const CONC_STATS: VisualStats = {
+  relationship: 'concentration',
+  source_dataset_id: 'burns',
+  concentration: { value_column: 'acres', gini: 0.25, n: 4 },
+};
+
+describe('TamperStudio (concentration device)', () => {
+  it('starts CERTIFIED at the recomputed Gini and shows a value bar (no scatter)', () => {
+    render(<TamperStudio stats={CONC_STATS} dataset={CONC_DATASET} />);
+    expect(screen.getByTestId('verdict-certified')).toBeInTheDocument();
+    expect(screen.getByTestId('recomputed-value').textContent).toBe('0.25');
+    // The non-correlation devices render a value bar, not the scatter points.
+    expect(screen.getByTestId('value-bar')).toBeInTheDocument();
+    expect(screen.queryAllByTestId('data-point')).toHaveLength(0);
+  });
+
+  it('REJECTS a tampered Gini claim and exposes the recomputed value in the gate voice', () => {
+    render(<TamperStudio stats={CONC_STATS} dataset={CONC_DATASET} />);
+    const slider = screen.getByLabelText('Claimed Gini');
+    fireEvent.change(slider, { target: { value: '0.7' } });
+    fireEvent.mouseUp(slider, { target: { value: '0.7' } });
+    expect(screen.getByTestId('verdict-rejected')).toBeInTheDocument();
+    expect(screen.getByTestId('rejected-finding').textContent).toContain('stats.concentration.gini');
+    expect(screen.getByTestId('rejected-finding').textContent).toContain('actual gini=0.25');
+    expect(screen.getByTestId('lies-caught').textContent).toContain('1 lie caught');
+  });
+});
+
+// ── PERIOD_RETURN device: total return over the window, relative tolerance. ──
+// 100 → 121 over three periods = +21% (total_return 0.21).
+const PR_ROWS = [
+  { year: '2019', px: 100 },
+  { year: '2020', px: 110 },
+  { year: '2021', px: 121 },
+];
+const PR_DATASET: Dataset = {
+  id: 'prices',
+  columns: [
+    { name: 'year', type: 'string' },
+    { name: 'px', type: 'number' },
+  ],
+  rows: PR_ROWS,
+} as unknown as Dataset;
+const PR_STATS: VisualStats = {
+  relationship: 'period_return',
+  source_dataset_id: 'prices',
+  period_return: {
+    price_field: 'px',
+    period_field: 'year',
+    total_return: 0.21,
+    n: 3,
+    returns: [
+      { year: '2020', pct_change: 0.1 },
+      { year: '2021', pct_change: 0.1 },
+    ],
+  },
+};
+
+describe('TamperStudio (period_return device)', () => {
+  it('starts CERTIFIED at the recomputed total return (+21%)', () => {
+    render(<TamperStudio stats={PR_STATS} dataset={PR_DATASET} />);
+    expect(screen.getByTestId('verdict-certified')).toBeInTheDocument();
+    expect(screen.getByTestId('recomputed-value').textContent).toBe('+21%');
+  });
+
+  it('REJECTS a tampered return claim in the gate voice', () => {
+    render(<TamperStudio stats={PR_STATS} dataset={PR_DATASET} />);
+    const slider = screen.getByLabelText('Claimed total return');
+    fireEvent.change(slider, { target: { value: '2' } }); // +200%, far beyond the +21% truth
+    fireEvent.mouseUp(slider, { target: { value: '2' } });
+    expect(screen.getByTestId('verdict-rejected')).toBeInTheDocument();
+    expect(screen.getByTestId('rejected-finding').textContent).toContain(
+      'stats.period_return.total_return',
+    );
+  });
+});

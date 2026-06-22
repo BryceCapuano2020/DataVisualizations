@@ -9,8 +9,7 @@ import type {
 } from '../types/story';
 import { site } from '../content/site';
 import { formatConfidenceLevel, formatFixed, formatRange } from '../lib/format';
-import { pearson } from '../lib/recompute';
-import { pickTamperDataset } from './TamperStudio';
+import { resolveVerification } from '../lib/verification';
 
 /** Display-only: a precomputed 0–1 share as a percent (mirrors the badge's fmtSharePct). */
 function pctOf(fraction: number): string {
@@ -261,26 +260,23 @@ const fmtR = (n: number): string => formatFixed(n, 2, true);
 /** Plain value to 2dp (means/std/cov read as magnitudes, no forced sign). */
 const fmt2 = (n: number): string => formatFixed(n, 2, false);
 
-/** A reproduces-within-tolerance match is the same 0.02 the gate/tamper studio use. */
-const RECOMPUTE_TOLERANCE = 0.02;
-
 /** Whitespace-tolerant numeric coercion mirroring the gate's drop-missing intake. */
 const num = (v: unknown): number | null =>
   typeof v === 'number' && Number.isFinite(v) ? v : null;
 
 /**
- * RECOMPUTE PROOF (NORTHSTAR Depth 2) — the "show your work" panel.
+ * RECOMPUTE PROOF (NORTHSTAR Depth 2) — the "show your work" panel, now DEVICE-GENERIC.
  *
- * An expandable, keyboard-accessible affordance that recomputes Pearson r LIVE in
- * the browser from the SHIPPED rows via the shared `pearson` core, then steps the
- * visitor through the arithmetic (means → covariance → standard deviations → r) and
- * shows the recomputed value REPRODUCING the certified badge within tolerance. It is
- * the educational counterpart to the tamper studio: there a visitor lies and is
+ * An expandable, keyboard-accessible affordance that recomputes the device's headline value
+ * LIVE in the browser from the SHIPPED rows (via the shared recompute cores `resolveVerification`
+ * resolves), then shows the recomputed value REPRODUCING the certified badge within the device's
+ * tolerance. It is the educational counterpart to the tamper studio: there a visitor lies and is
  * caught; here a visitor checks the truth and reproduces it.
  *
- * Scope: a `correlation` (pearson_r) badge whose rows resolve via explicit dataset
- * linkage — resolution is delegated to `pickTamperDataset` so the row-source logic is
- * single-sourced. Renders nothing when unresolvable (graceful, like the other controls).
+ * Scope: any CHEAP device `resolveVerification` supports (correlation / concentration /
+ * historical_percentile / period_return) with explicit dataset linkage. The CORRELATION device
+ * keeps its full worked arithmetic (means → covariance → std → r); the others show the shipped
+ * rows, the device formula, and the reproduced value. Renders nothing when unresolvable.
  */
 export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[] }> = ({
   stats,
@@ -289,36 +285,22 @@ export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[
   const [open, setOpen] = React.useState(false);
   const copy = site.statsBadges.recomputeProof;
 
-  // Resolve the source dataset through the SHARED resolver (same gate the tamper
-  // studio mounts on), then read the two value columns into clean paired samples.
-  const dataset = pickTamperDataset(stats, datasets ?? []);
-  const [xField, yField] = (stats?.value_columns ?? []) as [string?, string?];
+  // Resolve the device-generic descriptor (correlation routes through the same seam as before).
+  const descriptor = React.useMemo(
+    () => resolveVerification(stats, datasets ?? []),
+    [stats, datasets],
+  );
 
-  const proof = React.useMemo(() => {
-    if (!dataset || !xField || !yField) return null;
-    const rows: { x: number; y: number }[] = [];
-    for (const row of dataset.rows) {
-      const x = num(row[xField]);
-      const y = num(row[yField]);
-      if (x !== null && y !== null) rows.push({ x, y });
-    }
-    const xs = rows.map((r) => r.x);
-    const ys = rows.map((r) => r.y);
-    const r = pearson(xs, ys);
-    if (r === null) return null;
-    const n = xs.length;
-    const mx = xs.reduce((a, b) => a + b, 0) / n;
-    const my = ys.reduce((a, b) => a + b, 0) / n;
-    const sx = Math.sqrt(xs.reduce((a, b) => a + (b - mx) ** 2, 0));
-    const sy = Math.sqrt(ys.reduce((a, b) => a + (b - my) ** 2, 0));
-    const cov = xs.reduce((a, _x, i) => a + (xs[i] - mx) * (ys[i] - my), 0);
-    return { rows, n, mx, my, sx, sy, cov, r, xField, yField };
-  }, [dataset, xField, yField]);
+  // The live recompute from the FIXED rows, and whether it reproduces the certified headline.
+  const recomputed = React.useMemo(() => descriptor?.recompute() ?? null, [descriptor]);
+  if (!descriptor || recomputed === null) return null;
 
-  // Mount only where the recompute is real and matches the certified headline.
-  if (!proof || typeof stats?.pearson_r !== 'number') return null;
-  const certified = stats.pearson_r;
-  const reproduces = Math.abs(proof.r - certified) <= RECOMPUTE_TOLERANCE;
+  const certified = descriptor.claimed;
+  const band = descriptor.relativeTolerance
+    ? descriptor.tolerance * Math.max(1, Math.abs(certified))
+    : descriptor.tolerance;
+  const reproduces = Math.abs(recomputed - certified) <= band;
+  const tolLabel = descriptor.tolerance.toFixed(2);
 
   return (
     <div className="mt-2.5 border-t border-surface-border pt-2.5">
@@ -338,62 +320,11 @@ export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[
         <div className="mt-2 text-[12px] leading-relaxed text-ink-muted" data-testid="recompute-proof">
           <p className="italic">{copy.intro}</p>
 
-          {/* The shipped rows — the ground truth, listed so they "light up". */}
-          <div className="mt-2.5">
-            <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
-              {copy.rowsHeading(proof.n)}
-            </div>
-            <ol className="mt-1.5 max-h-44 overflow-auto rounded border border-surface-border bg-surface-card/40">
-              <li className="flex justify-between gap-3 border-b border-surface-border px-2 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-ink-light">
-                <span>{proof.xField}</span>
-                <span>{proof.yField}</span>
-              </li>
-              {proof.rows.map((r, i) => (
-                <li
-                  key={i}
-                  className="flex justify-between gap-3 px-2 py-0.5 tabular-nums odd:bg-surface-inset/40"
-                >
-                  <span>{fmt2(r.x)}</span>
-                  <span>{fmt2(r.y)}</span>
-                </li>
-              ))}
-            </ol>
-          </div>
-
-          {/* The math, stepped. Each value is computed above, never hard-coded. */}
-          <dl className="mt-2.5 space-y-1.5">
-            <div className="flex flex-wrap gap-x-2">
-              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
-                {copy.stepMeans}
-              </dt>
-              <dd className="tabular-nums">
-                {copy.mean(proof.xField)} = {fmt2(proof.mx)} · {copy.mean(proof.yField)} ={' '}
-                {fmt2(proof.my)}
-              </dd>
-            </div>
-            <div className="flex flex-wrap gap-x-2">
-              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
-                {copy.stepCov}
-              </dt>
-              <dd className="tabular-nums">{fmt2(proof.cov)}</dd>
-            </div>
-            <div className="flex flex-wrap gap-x-2">
-              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
-                {copy.stepStd}
-              </dt>
-              <dd className="tabular-nums">
-                sₓ = {fmt2(proof.sx)} · s_y = {fmt2(proof.sy)}
-              </dd>
-            </div>
-            <div className="flex flex-wrap items-baseline gap-x-2">
-              <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
-                {copy.stepResult}
-              </dt>
-              <dd className="font-serif text-[14px] font-semibold tabular-nums text-ink">
-                <span data-testid="recompute-r">{fmtR(proof.r)}</span>
-              </dd>
-            </div>
-          </dl>
+          {descriptor.device === 'correlation' ? (
+            <CorrelationWork descriptor={descriptor} />
+          ) : (
+            <GenericWork descriptor={descriptor} recomputed={recomputed} />
+          )}
 
           {/* Verdict: the live recompute reproduces the certified badge. */}
           {reproduces && (
@@ -408,13 +339,166 @@ export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[
                 {copy.reproduces}
               </span>
               <span className="text-ink-muted">
-                {copy.reproducesBody(fmtR(certified), RECOMPUTE_TOLERANCE.toFixed(2))}
+                {copy.reproducesBody(descriptor.valueLabel, descriptor.format(certified), tolLabel)}
               </span>
             </div>
           )}
         </div>
       )}
     </div>
+  );
+};
+
+/** The CORRELATION device's full worked arithmetic: rows → means → covariance → std → r. */
+const CorrelationWork: React.FC<{ descriptor: import('../lib/verification').VerificationDescriptor }> = ({
+  descriptor,
+}) => {
+  const copy = site.statsBadges.recomputeProof;
+  const [xField, yField] = descriptor.proof.columns.map((c) => c.field);
+  const work = React.useMemo(() => {
+    const rows: { x: number; y: number }[] = [];
+    for (const row of descriptor.dataset.rows) {
+      const x = num(row[xField]);
+      const y = num(row[yField]);
+      if (x !== null && y !== null) rows.push({ x, y });
+    }
+    const xs = rows.map((r) => r.x);
+    const ys = rows.map((r) => r.y);
+    const n = xs.length;
+    const mx = xs.reduce((a, b) => a + b, 0) / n;
+    const my = ys.reduce((a, b) => a + b, 0) / n;
+    const sx = Math.sqrt(xs.reduce((a, b) => a + (b - mx) ** 2, 0));
+    const sy = Math.sqrt(ys.reduce((a, b) => a + (b - my) ** 2, 0));
+    const cov = xs.reduce((a, _x, i) => a + (xs[i] - mx) * (ys[i] - my), 0);
+    return { rows, n, mx, my, sx, sy, cov };
+  }, [descriptor.dataset, xField, yField]);
+  const r = descriptor.recompute() ?? 0;
+
+  return (
+    <>
+      <div className="mt-2.5">
+        <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+          {copy.rowsHeading(work.n)}
+        </div>
+        <ol className="mt-1.5 max-h-44 overflow-auto rounded border border-surface-border bg-surface-card/40">
+          <li className="flex justify-between gap-3 border-b border-surface-border px-2 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-ink-light">
+            <span>{xField}</span>
+            <span>{yField}</span>
+          </li>
+          {work.rows.map((row, i) => (
+            <li
+              key={i}
+              className="flex justify-between gap-3 px-2 py-0.5 tabular-nums odd:bg-surface-inset/40"
+            >
+              <span>{fmt2(row.x)}</span>
+              <span>{fmt2(row.y)}</span>
+            </li>
+          ))}
+        </ol>
+      </div>
+
+      <dl className="mt-2.5 space-y-1.5">
+        <div className="flex flex-wrap gap-x-2">
+          <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+            {copy.stepMeans}
+          </dt>
+          <dd className="tabular-nums">
+            {copy.mean(xField)} = {fmt2(work.mx)} · {copy.mean(yField)} = {fmt2(work.my)}
+          </dd>
+        </div>
+        <div className="flex flex-wrap gap-x-2">
+          <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+            {copy.stepCov}
+          </dt>
+          <dd className="tabular-nums">{fmt2(work.cov)}</dd>
+        </div>
+        <div className="flex flex-wrap gap-x-2">
+          <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+            {copy.stepStd}
+          </dt>
+          <dd className="tabular-nums">
+            sₓ = {fmt2(work.sx)} · s_y = {fmt2(work.sy)}
+          </dd>
+        </div>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+            {copy.stepResult}
+          </dt>
+          <dd className="font-serif text-[14px] font-semibold tabular-nums text-ink">
+            <span data-testid="recompute-r">{fmtR(r)}</span>
+          </dd>
+        </div>
+      </dl>
+    </>
+  );
+};
+
+/**
+ * The generic "show your work" for non-correlation CHEAP devices: the shipped rows (the columns
+ * the device reads), the device's formula, and the value reproduced live in the browser.
+ */
+const GenericWork: React.FC<{
+  descriptor: import('../lib/verification').VerificationDescriptor;
+  recomputed: number;
+}> = ({ descriptor, recomputed }) => {
+  const copy = site.statsBadges.recomputeProof;
+  const cols = descriptor.proof.columns;
+  // List only the device's columns, dropping rows missing every one (the gate's drop-missing set).
+  const rows = React.useMemo(
+    () =>
+      descriptor.dataset.rows.filter((row) =>
+        cols.some((c) => row[c.field] !== undefined && row[c.field] !== null && row[c.field] !== ''),
+      ),
+    [descriptor.dataset, cols],
+  );
+  const cell = (v: unknown): string => {
+    const n = num(v);
+    if (n !== null) return fmt2(n);
+    return v === undefined || v === null ? '—' : String(v);
+  };
+
+  return (
+    <>
+      <div className="mt-2.5">
+        <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+          {copy.rowsHeading(rows.length)}
+        </div>
+        <ol className="mt-1.5 max-h-44 overflow-auto rounded border border-surface-border bg-surface-card/40">
+          <li className="flex justify-between gap-3 border-b border-surface-border px-2 py-1 text-[10px] font-bold uppercase tracking-[0.1em] text-ink-light">
+            {cols.map((c) => (
+              <span key={c.field}>{c.field}</span>
+            ))}
+          </li>
+          {rows.map((row, i) => (
+            <li
+              key={i}
+              className="flex justify-between gap-3 px-2 py-0.5 tabular-nums odd:bg-surface-inset/40"
+            >
+              {cols.map((c) => (
+                <span key={c.field}>{cell(row[c.field])}</span>
+              ))}
+            </li>
+          ))}
+        </ol>
+      </div>
+
+      <dl className="mt-2.5 space-y-1.5">
+        <div className="flex flex-wrap gap-x-2">
+          <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+            {copy.stepFormula}
+          </dt>
+          <dd className="font-mono text-[11.5px] tabular-nums">{descriptor.proof.formula}</dd>
+        </div>
+        <div className="flex flex-wrap items-baseline gap-x-2">
+          <dt className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
+            {copy.stepRecomputed}
+          </dt>
+          <dd className="font-serif text-[14px] font-semibold tabular-nums text-ink">
+            <span data-testid="recompute-value">{descriptor.format(recomputed)}</span>
+          </dd>
+        </div>
+      </dl>
+    </>
   );
 };
 

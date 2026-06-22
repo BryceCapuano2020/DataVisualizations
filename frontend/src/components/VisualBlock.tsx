@@ -2,7 +2,8 @@ import React from 'react';
 import { Chart } from './Chart';
 import { StatCallout } from './StatCallout';
 import { StatsBadge } from './StatsBadge';
-import { TamperStudio, pickTamperDataset } from './TamperStudio';
+import { TamperStudio } from './TamperStudio';
+import { resolveVerification } from '../lib/verification';
 import { ChartSource } from './ChartSource';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
 import { usesGeoshape } from './enhanceSpec';
@@ -31,14 +32,14 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
   // beside it (where the narrower aspect is fine).
   const isMap = usesGeoshape(visual.vega_lite as Record<string, unknown>);
 
-  // Interactive-verification seam: mount the tamper studio ONLY for a visual whose
-  // stats carry a client-recomputable statistic with explicit dataset linkage, and
-  // ONLY in verification mode. `pickTamperDataset` resolves the source dataset (from
-  // ALL story datasets) and gates the mount; `enabled` gates the whole layer so the
-  // default reading view stays a clean article. Page-level furniture (real-incident,
+  // Interactive-verification seam: mount the tamper studio ONLY for a visual whose stats
+  // resolve to a CHEAP, client-recomputable device (correlation / concentration /
+  // historical_percentile / period_return) with explicit dataset linkage, and ONLY in
+  // verification mode. `resolveVerification` gates the mount; `enabled` gates the whole layer
+  // so the default reading view stays a clean article. Page-level furniture (real-incident,
   // find-the-limit, rigor panel) lives in StoryPage, mounted once per page.
   const { enabled } = useVerificationMode();
-  const tamperDataset = pickTamperDataset(visual.stats, datasets);
+  const verification = resolveVerification(visual.stats, datasets);
 
   return (
   <figure className="my-12 rounded-xl border border-surface-border bg-surface-card px-6 py-7 shadow-[0_1px_0_0_rgba(255,255,255,0.02),0_12px_32px_-16px_rgba(0,0,0,0.7)]">
@@ -70,8 +71,8 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
       {visual.caption}
     </figcaption>
     {visual.stats && <StatsBadge stats={visual.stats} datasets={datasets} />}
-    {enabled && visual.stats && tamperDataset && (
-      <TamperStudio stats={visual.stats} dataset={tamperDataset} />
+    {enabled && visual.stats && verification && (
+      <TamperStudio stats={visual.stats} dataset={verification.dataset} />
     )}
     <ChartSource visual={visual} dataset={dataset} datasets={datasets} />
   </figure>

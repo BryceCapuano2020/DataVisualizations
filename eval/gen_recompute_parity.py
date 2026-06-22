@@ -6,9 +6,11 @@ tamper studio can recompute a badge with zero backend / zero LLM cost. To prove 
 silently drifts, this script runs the REAL Python cores over representative inputs and captures
 their outputs as the expected values:
 
-  * pearson    <- catalog.join._pearson
-  * gini       <- catalog.derive.gini_from_rows
-  * topKShare  <- catalog.derive.topk_share_from_rows
+  * pearson              <- catalog.join._pearson
+  * gini                 <- catalog.derive.gini_from_rows
+  * topKShare            <- catalog.derive.topk_share_from_rows
+  * historicalPercentile <- catalog.derive.historical_percentile_from_rows
+  * periodReturn         <- catalog.derive.period_return_from_rows
 
 Inputs include the flagship `under5-rate-vs-income-2022` pairs (read from the committed example
 story) plus hand-chosen arrays exercising every degenerate guard: n < 3, a constant column,
@@ -32,10 +34,17 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 from catalog.join import _pearson  # noqa: E402
-from catalog.derive import gini_from_rows, topk_share_from_rows  # noqa: E402
+from catalog.derive import (  # noqa: E402
+    gini_from_rows,
+    topk_share_from_rows,
+    historical_percentile_from_rows,
+    period_return_from_rows,
+)
 
 _OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "recompute_parity.json")
 _VF = "v"  # row value field for the rows-based Gini / top-k cores
+_PF = "price"   # row price field for the period-return core
+_TF = "period"  # row period field for the period-return core
 
 
 def _rows(values):
@@ -54,6 +63,36 @@ def _gini_case(values):
 def _topk_case(values, k):
     return {"fn": "topKShare", "args": [values, k],
             "expected": topk_share_from_rows(_rows(values), _VF, k)}
+
+
+def _scalar(rec, field):
+    """Pull the headline scalar (percentile_rank / total_return) from a core's dict result, or None."""
+    return None if rec is None else rec[field]
+
+
+def _hp_case(rows, observed):
+    """historical_percentile parity: capture the percentile_rank the descriptor tampers/reproduces.
+
+    The TS port `historicalPercentile(rows, moveField, observed?)` mirrors this; the test extracts
+    `.percentile_rank` (case carries `field`). `observed` of None exercises the latest-row default."""
+    rec = historical_percentile_from_rows(rows, _VF, observed=observed)
+    return {"fn": "historicalPercentile", "args": [rows, _VF, observed],
+            "field": "percentile_rank", "expected": _scalar(rec, "percentile_rank")}
+
+
+def _pr_case(rows):
+    """period_return parity: capture the total_return the descriptor tampers/reproduces.
+
+    The TS port `periodReturn(rows, priceField, periodField)` mirrors this; the test extracts
+    `.total_return` (case carries `field`)."""
+    rec = period_return_from_rows(rows, _PF, _TF)
+    return {"fn": "periodReturn", "args": [rows, _PF, _TF],
+            "field": "total_return", "expected": _scalar(rec, "total_return")}
+
+
+def _pr_rows(pairs):
+    """Adapt a list of (period, price) pairs to the row-dict shape the period-return core expects."""
+    return [{_TF: p, _PF: v} for p, v in pairs]
 
 
 def _flagship_pairs():
@@ -102,6 +141,23 @@ def _cases():
     cases.append(_topk_case([5.0, 3.0, 2.0], 0))               # edge: k < 1 -> null
     cases.append(_topk_case([2.0, -1.0, 3.0], 1))              # edge: negative -> null
     cases.append(_topk_case([0.0, 0.0], 1))                   # edge: total <= 0 -> null
+
+    # --- historicalPercentile (rows of {v: ...}; observed=None defaults to the latest row) ---
+    cases.append(_hp_case(_rows([1.0, 2.0, 3.0, 4.0, 5.0]), 3.0))    # mid value -> 0.5 (split tie)
+    cases.append(_hp_case(_rows([1.0, 2.0, 3.0, 4.0, 5.0]), 5.0))    # top value
+    cases.append(_hp_case(_rows([10.0, 20.0, 30.0, 40.0]), None))    # latest-row default (=40 -> high)
+    cases.append(_hp_case(_rows([2.0, 2.0, 2.0, 8.0]), 2.0))         # ties below+equal split
+    cases.append(_hp_case(_rows([5.0, 1.0, 9.0, 3.0]), 0.0))         # below the whole distribution -> 0
+    cases.append(_hp_case(_rows([7.0]), 7.0))                       # edge: n < 2 -> null
+    cases.append(_hp_case(_rows([]), None))                        # edge: nothing to rank -> null
+
+    # --- periodReturn (rows of {period, price}; total_return = last/first - 1) ---
+    cases.append(_pr_case(_pr_rows([("2019", 100.0), ("2020", 110.0), ("2021", 121.0)])))  # +21%
+    cases.append(_pr_case(_pr_rows([("2019", 100.0), ("2020", 80.0)])))                    # -20%
+    cases.append(_pr_case(_pr_rows([("2021", 121.0), ("2019", 100.0), ("2020", 110.0)])))  # unordered -> sorts
+    cases.append(_pr_case(_pr_rows([("2019", 50.0), ("2019", 100.0), ("2020", 150.0)])))   # dup period last-wins
+    cases.append(_pr_case(_pr_rows([("2019", 100.0)])))            # edge: < 2 periods -> null
+    cases.append(_pr_case(_pr_rows([("2019", 0.0), ("2020", 50.0)])))  # edge: zero first price -> null
 
     return cases
 

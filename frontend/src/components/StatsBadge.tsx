@@ -240,10 +240,12 @@ const DecompositionBadge: React.FC<{ stats: VisualStats; decomp: Decomposition }
  * STRICTLY DESCRIPTIVE: a description of how unevenly the column is distributed —
  * never a claim about why. The honesty line says so plainly.
  */
-const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> = ({
-  stats,
-  conc,
-}) => {
+const ConcentrationBadge: React.FC<{
+  stats: VisualStats;
+  conc: Concentration;
+  enabled: boolean;
+  datasets?: Dataset[];
+}> = ({ stats, conc, enabled, datasets }) => {
   const n = conc.n;
   const hasTopK = typeof conc.top_k === 'number' && typeof conc.top_k_share === 'number';
   return (
@@ -274,6 +276,7 @@ const ConcentrationBadge: React.FC<{ stats: VisualStats; conc: Concentration }> 
         <RobustnessLine robustness={stats.robustness} fmt={(g) => g.toFixed(2)} />
       </div>
       <DropOutlierControl robustness={stats.robustness} fmt={(g) => g.toFixed(2)} />
+      {enabled && <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.concentration.disclaimer(conc.value_column)}
       </p>
@@ -327,7 +330,12 @@ const CategoricalDecompositionBadge: React.FC<{
  * STRICTLY DESCRIPTIVE: a realized past move over a fixed window — never a forecast. The
  * honesty line says so plainly.
  */
-const PeriodReturnBadge: React.FC<{ stats: VisualStats; ret: PeriodReturn }> = ({ ret }) => {
+const PeriodReturnBadge: React.FC<{
+  stats: VisualStats;
+  ret: PeriodReturn;
+  enabled: boolean;
+  datasets?: Dataset[];
+}> = ({ stats, ret, enabled, datasets }) => {
   const n = typeof ret.n === 'number' ? ret.n : undefined;
   const hasWindow = ret.first_period != null && ret.last_period != null;
   return (
@@ -355,6 +363,7 @@ const PeriodReturnBadge: React.FC<{ stats: VisualStats; ret: PeriodReturn }> = (
           </span>
         )}
       </div>
+      {enabled && <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.periodReturn.disclaimer}
       </p>
@@ -392,7 +401,9 @@ function fmtPercentile(fraction: number): string {
 const HistoricalPercentileBadge: React.FC<{
   stats: VisualStats;
   hp: HistoricalPercentile;
-}> = ({ hp }) => {
+  enabled: boolean;
+  datasets?: Dataset[];
+}> = ({ stats, hp, enabled, datasets }) => {
   const hasRange = typeof hp.min === 'number' && typeof hp.max === 'number';
   // The observed value and range are DATA values: the central formatter resolves
   // their unit from move_field + the values in hand (a fraction move → "−2.6%", a
@@ -427,6 +438,7 @@ const HistoricalPercentileBadge: React.FC<{
           </span>
         )}
       </div>
+      {enabled && <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />}
       <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
         {site.statsBadges.historicalPercentile.disclaimer}
       </p>
@@ -459,15 +471,26 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats, datasets }) => {
   }
   if (stats.relationship === 'period_return' || stats.period_return) {
     if (!stats.period_return) return null;
-    return <PeriodReturnBadge stats={stats} ret={stats.period_return} />;
+    return (
+      <PeriodReturnBadge stats={stats} ret={stats.period_return} enabled={enabled} datasets={datasets} />
+    );
   }
   if (stats.relationship === 'historical_percentile' || stats.historical_percentile) {
     if (!stats.historical_percentile) return null;
-    return <HistoricalPercentileBadge stats={stats} hp={stats.historical_percentile} />;
+    return (
+      <HistoricalPercentileBadge
+        stats={stats}
+        hp={stats.historical_percentile}
+        enabled={enabled}
+        datasets={datasets}
+      />
+    );
   }
   if (stats.relationship === 'concentration' || stats.concentration) {
     if (!stats.concentration) return null;
-    return <ConcentrationBadge stats={stats} conc={stats.concentration} />;
+    return (
+      <ConcentrationBadge stats={stats} conc={stats.concentration} enabled={enabled} datasets={datasets} />
+    );
   }
   if (stats.relationship === 'decomposition' || stats.decomposition) {
     if (!stats.decomposition) return null;

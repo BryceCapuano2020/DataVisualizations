@@ -293,5 +293,272 @@
       1
     ],
     "expected": null
+  },
+  {
+    "fn": "historicalPercentile",
+    "args": [
+      [
+        {
+          "v": 1.0
+        },
+        {
+          "v": 2.0
+        },
+        {
+          "v": 3.0
+        },
+        {
+          "v": 4.0
+        },
+        {
+          "v": 5.0
+        }
+      ],
+      "v",
+      3.0
+    ],
+    "field": "percentile_rank",
+    "expected": 0.5
+  },
+  {
+    "fn": "historicalPercentile",
+    "args": [
+      [
+        {
+          "v": 1.0
+        },
+        {
+          "v": 2.0
+        },
+        {
+          "v": 3.0
+        },
+        {
+          "v": 4.0
+        },
+        {
+          "v": 5.0
+        }
+      ],
+      "v",
+      5.0
+    ],
+    "field": "percentile_rank",
+    "expected": 0.9
+  },
+  {
+    "fn": "historicalPercentile",
+    "args": [
+      [
+        {
+          "v": 10.0
+        },
+        {
+          "v": 20.0
+        },
+        {
+          "v": 30.0
+        },
+        {
+          "v": 40.0
+        }
+      ],
+      "v",
+      null
+    ],
+    "field": "percentile_rank",
+    "expected": 0.875
+  },
+  {
+    "fn": "historicalPercentile",
+    "args": [
+      [
+        {
+          "v": 2.0
+        },
+        {
+          "v": 2.0
+        },
+        {
+          "v": 2.0
+        },
+        {
+          "v": 8.0
+        }
+      ],
+      "v",
+      2.0
+    ],
+    "field": "percentile_rank",
+    "expected": 0.375
+  },
+  {
+    "fn": "historicalPercentile",
+    "args": [
+      [
+        {
+          "v": 5.0
+        },
+        {
+          "v": 1.0
+        },
+        {
+          "v": 9.0
+        },
+        {
+          "v": 3.0
+        }
+      ],
+      "v",
+      0.0
+    ],
+    "field": "percentile_rank",
+    "expected": 0.0
+  },
+  {
+    "fn": "historicalPercentile",
+    "args": [
+      [
+        {
+          "v": 7.0
+        }
+      ],
+      "v",
+      7.0
+    ],
+    "field": "percentile_rank",
+    "expected": null
+  },
+  {
+    "fn": "historicalPercentile",
+    "args": [
+      [],
+      "v",
+      null
+    ],
+    "field": "percentile_rank",
+    "expected": null
+  },
+  {
+    "fn": "periodReturn",
+    "args": [
+      [
+        {
+          "period": "2019",
+          "price": 100.0
+        },
+        {
+          "period": "2020",
+          "price": 110.0
+        },
+        {
+          "period": "2021",
+          "price": 121.0
+        }
+      ],
+      "price",
+      "period"
+    ],
+    "field": "total_return",
+    "expected": 0.20999999999999996
+  },
+  {
+    "fn": "periodReturn",
+    "args": [
+      [
+        {
+          "period": "2019",
+          "price": 100.0
+        },
+        {
+          "period": "2020",
+          "price": 80.0
+        }
+      ],
+      "price",
+      "period"
+    ],
+    "field": "total_return",
+    "expected": -0.19999999999999996
+  },
+  {
+    "fn": "periodReturn",
+    "args": [
+      [
+        {
+          "period": "2021",
+          "price": 121.0
+        },
+        {
+          "period": "2019",
+          "price": 100.0
+        },
+        {
+          "period": "2020",
+          "price": 110.0
+        }
+      ],
+      "price",
+      "period"
+    ],
+    "field": "total_return",
+    "expected": 0.20999999999999996
+  },
+  {
+    "fn": "periodReturn",
+    "args": [
+      [
+        {
+          "period": "2019",
+          "price": 50.0
+        },
+        {
+          "period": "2019",
+          "price": 100.0
+        },
+        {
+          "period": "2020",
+          "price": 150.0
+        }
+      ],
+      "price",
+      "period"
+    ],
+    "field": "total_return",
+    "expected": 0.5
+  },
+  {
+    "fn": "periodReturn",
+    "args": [
+      [
+        {
+          "period": "2019",
+          "price": 100.0
+        }
+      ],
+      "price",
+      "period"
+    ],
+    "field": "total_return",
+    "expected": null
+  },
+  {
+    "fn": "periodReturn",
+    "args": [
+      [
+        {
+          "period": "2019",
+          "price": 0.0
+        },
+        {
+          "period": "2020",
+          "price": 50.0
+        }
+      ],
+      "price",
+      "period"
+    ],
+    "field": "total_return",
+    "expected": null
   }
 ]

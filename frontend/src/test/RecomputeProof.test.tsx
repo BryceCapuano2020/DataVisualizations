@@ -64,9 +64,58 @@ describe('RecomputeProof', () => {
     expect(container).toBeEmptyDOMElement();
   });
 
-  it('renders nothing for a non-correlation stat', () => {
+  it('renders nothing for a non-correlation stat with no recomputable device', () => {
     const notR: VisualStats = { relationship: 'concentration' } as VisualStats;
     const { container } = render(<RecomputeProof stats={notR} datasets={datasets} />);
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+// ── CONCENTRATION device: the proof is now generic over the CHEAP devices. ──
+const concDatasets: Dataset[] = [
+  {
+    id: 'burns',
+    columns: [{ name: 'acres', type: 'number' }],
+    rows: [{ acres: 10 }, { acres: 20 }, { acres: 30 }, { acres: 40 }],
+  } as unknown as Dataset,
+];
+const concStats: VisualStats = {
+  relationship: 'concentration',
+  source_dataset_id: 'burns',
+  concentration: { value_column: 'acres', gini: 0.25, n: 4 },
+};
+
+describe('RecomputeProof (concentration device)', () => {
+  it('recomputes the Gini live and reports it reproducing the certified badge', () => {
+    render(<RecomputeProof stats={concStats} datasets={concDatasets} />);
+    fireEvent.click(screen.getByRole('button', { name: /recompute it yourself/i }));
+    expect(screen.getByTestId('recompute-proof')).toBeInTheDocument();
+    // The generic device path shows the reproduced value (Gini ≈ 0.25) + a reproduces verdict.
+    expect(screen.getByTestId('recompute-value')).toHaveTextContent('0.25');
+    expect(screen.getByTestId('recompute-reproduces')).toHaveTextContent(/reproduces/i);
+  });
+});
+
+// ── HISTORICAL_PERCENTILE device. observed=40 is the max of [10,20,30,40] -> rank 0.875. ──
+const hpDatasets: Dataset[] = [
+  {
+    id: 'series',
+    columns: [{ name: 'move', type: 'number' }],
+    rows: [{ move: 10 }, { move: 20 }, { move: 30 }, { move: 40 }],
+  } as unknown as Dataset,
+];
+const hpStats: VisualStats = {
+  relationship: 'historical_percentile',
+  source_dataset_id: 'series',
+  historical_percentile: { move_field: 'move', observed: 40, percentile_rank: 0.875, n: 4 },
+};
+
+describe('RecomputeProof (historical_percentile device)', () => {
+  it('recomputes the percentile rank live and reports it reproducing the badge', () => {
+    render(<RecomputeProof stats={hpStats} datasets={hpDatasets} />);
+    fireEvent.click(screen.getByRole('button', { name: /recompute it yourself/i }));
+    // (#{v<40}=3 + 0.5·#{v=40}=0.5)/4 = 0.875 -> "88%".
+    expect(screen.getByTestId('recompute-value')).toHaveTextContent('88%');
+    expect(screen.getByTestId('recompute-reproduces')).toHaveTextContent(/reproduces/i);
   });
 });
