@@ -4,21 +4,24 @@
 
 This document states what the project is *for* and the one build that gets it there. It is scoped as
 tightly as the gate itself, because the project whose entire premise is *"I don't let an AI overclaim"*
-cannot afford to overclaim about itself.
+cannot afford to overclaim about itself. Where the demo has limits, they are named here and surfaced on
+the page — the honesty *is* the senior-engineer signal.
 
 ---
 
 ## The goal
 
-This is a **portfolio piece for AI-engineering job applications.** Every decision below serves three
-constraints, in priority order:
+This is a **portfolio piece for AI-engineering job applications** — a general AI-engineering artifact
+that demonstrates determinism-thinking, full-stack execution, and an AI-safety-adjacent frame
+(verifying untrusted AI output). Every decision below serves three constraints, in priority order:
 
 1. **Impressive in under a minute — to both audiences.** A non-technical viewer must *feel* the wow
-   without explanation; a technical reviewer must be able to lean in and find real engineering.
+   without explanation; a technical reviewer must be able to lean in and find real engineering. The
+   hook is built **mobile-first** — most link traffic arrives on a phone.
 2. **Cheap to host, forever.** It will run as a public site with a handful of pre-written stories. A
    visitor must cost essentially nothing — no per-visit LLM calls, no heavy backend, ideally static.
 3. **Undeniably real.** Nothing faked or hand-waved. The thing that impresses must be the thing that
-   actually runs.
+   actually runs — and where it stops working, the page says so.
 
 ---
 
@@ -41,38 +44,80 @@ nothing, never rate-limits, and can't be faked — the math either reproduces or
 
 ---
 
+## The interaction model: what is fixed, what moves (read this first)
+
+The entire persuasive force of the demo depends on one thing being unambiguous: **the shipped rows are
+the immovable ground truth, and only the *claimed* statistic is ever tampered.** If the data itself
+moved, recomputing from the moved data would *confirm* the lie, not reject it — and the whole point
+collapses. So the contract, enforced in the UI and in tests:
+
+- **Fixed, always:** the data points on the chart and the rows behind them. They never move when you
+  interact. They are rendered as the visibly stable substrate.
+- **Tampered by the visitor:** the *claimed* statistic only (e.g. the asserted `r`). As you drag,
+  **the claimed regression line swings to match your lie** — clearly labeled as the *claim*, not the
+  data. The points stay exactly where they were.
+- **The gate's move:** it recomputes the statistic from the *unchanged* rows and compares to your
+  claim. The claimed line is then snapped back to the line the real rows actually support.
+
+State sequence for one tamper, precisely:
+1. **Rest** — real chart, real certified value, green CERTIFIED.
+2. **Tamper** — visitor drags the *claim*; the claimed line swings; the data points hold still; a
+   "claimed vs. certified" delta appears.
+3. **Recompute** — the gate re-derives from the fixed rows (a brief scan over the *same* points).
+4. **Verdict** — red **REJECTED** stamp + the real `Finding` message
+   (`actual r=−0.5387, |Δ|=0.30 > tol 0.02`); the claimed line snaps to the true line; a
+   **session-local** "lies caught" counter ticks up (no global counter — that would reintroduce the
+   backend we designed away).
+
+---
+
 ## What we are building: an interactive verification layer
 
-Every load-bearing number in a published story becomes a **live, tamperable object.** Three depths,
-each aimed at a different viewer, all LLM-free:
+Every load-bearing number in a published story becomes a **live, tamperable object**, on top of the
+fixed-ground-truth model above. Aimed at both audiences, all LLM-free:
 
 ### Depth 1 — Tamper studio (the <60s hook, for everyone)
-A slider/lever on a real chart: *Inflate the correlation · Flip the sign · Fabricate the Gini.* Drag
-it and three things happen in sequence:
-1. **The chart lies with you** — the regression line visibly snaps steeper, points migrate. The
-   deception is *shown*, not described.
-2. **The gate recomputes** from the rows (a brief scan over the data).
-3. **The verdict slams** — a red **REJECTED** stamp, the real `Finding` message
-   (`actual r=+0.13, |Δ|=0.72 > tol 0.02`), and the line snaps back to the truth. A "lies caught"
-   counter ticks up.
+A slider/lever on a real chart — the committed flagship is the child-mortality-vs-income correlation
+(`schema/examples/example-story-annotated.json`, visual `vis-rate-vs-income`, real r = −0.5387):
+*Inflate the correlation · Flip the sign · Fabricate the Gini.* Per the interaction model, the data
+points hold still, the **claimed** line swings to your lie, the gate recomputes from the unchanged
+rows, and the verdict slams. "I cheated and it caught me" lands in five seconds, no prose required.
 
-"I cheated and it caught me" lands in five seconds, with no prose required.
+### Real fabrication, real run (the anti-"it's circular" anchor)
+A synthetic slider alone invites the critique *"you manufactured the very thing you then catch."* The
+answer sits beside it as a first-class element: a **real fabrication a real agent shipped** — a caption
+claiming Pearson r = −0.93 when the real r on its rows was −0.958 (commit `2ea7364`). Framed honestly:
+this one **slipped the structured gate because it was stated only in prose, with no badge to
+recompute**, and was caught in human review. That miss is *why* the system now requires every
+load-bearing number to be a recomputed badge — and why the prose gap below is a named limit, not a
+hidden one. The slider makes you *feel* it; the real incident proves agents actually do this and that
+the design was forged by a real failure, not staged.
 
 ### Depth 2 — Recompute-it-yourself (the credibility layer, for technical viewers)
 Click any number and it expands: the actual rows light up, the math steps through (mean → covariance →
-r), the value reproduces, and the tolerance + verdict show. "Show your work," made interactive. This is
-where a technical reviewer confirms the verifier is genuine, not decorative.
+r), the value reproduces, and the tolerance + verdict show. "Show your work," made interactive — where
+a technical reviewer confirms the verifier is genuine, not decorative.
 
 ### Depth 3 — Find-the-limit (the sophistication flourish, for technical viewers)
 Let a visitor try to route a false claim through **prose** and discover the gate *honestly cannot* catch
-it — surfacing the project's own documented boundary. A candidate who ships a verifier that says "here is
-exactly where I stop working" reads as far more credible than a wall of green checkmarks. Honesty about
-the boundary *is* the senior-engineer signal.
+it — surfacing the project's own documented boundary, the same one the real incident above exposed. A
+candidate who ships a verifier that says "here is exactly where I stop working" reads as far more
+credible than a wall of green checkmarks.
 
-### Optional — vs. the industry (the contrast narrative, zero runtime cost)
+### How the gate actually behaves (the rigor panel — for technical viewers)
+Catches are the wow; the **false-positive rate is the rigor.** The first thing a skeptical engineer asks
+any detector is "how often does it cry wolf?" — so a small panel surfaces the *measured* numbers from
+the adversarial eval: the **catch-rate over injected failure modes** and the **false-positive rate over
+clean inputs** (the baked pipeline already shows 0 false positives across the clean baselines). "Curated
+stories that passed" is not the same as a measured FP rate; this panel makes the distinction explicit.
+
+### Optional — vs. the industry, scoped precisely (the contrast narrative, zero runtime cost)
 Run an LLM-as-judge **once, offline**, over the same tampered cases; cache its hedged "~71% maybe?"
-responses; replay them (labeled *recorded*) beside the crisp deterministic verdict. The entire field
-ships probabilistic detection; this column shows, live, why recompute is categorically different.
+responses; replay them (labeled *recorded*) beside the deterministic verdict. **The comparison must be
+scrupulously fair or it self-immolates:** a deterministic recompute and an LLM judge are not doing the
+same task. The honest, devastating claim is *"for the subclass of claims that are recomputable
+statistics, determinism dominates probabilistic detection"* — **never** the general "deterministic
+verification beats LLM judges." The page must scope it to recomputable statistics explicitly.
 
 ---
 
@@ -81,14 +126,17 @@ ships probabilistic detection; this column shows, live, why recompute is categor
 The recompute must be both **real** and **free to serve**. We get both by splitting it:
 
 - **Bake the scripted verdicts.** Run the *actual* Python gate (`run_integrity_checks`) offline over
-  the curated stories and a fixed set of attacks; ship the genuine `Finding` output as static JSON. The
-  flagship demo is instant, free, and honestly the gate's own output.
-- **Port the tiny cores to the client.** The pure math behind free-form sliders (Pearson, Gini — ~10
-  lines each) runs in-browser as TypeScript, so live tampering recomputes with no backend. A test
-  asserts the TS cores match the Python source of truth on shared fixtures, so the port cannot silently
-  drift.
-- **Net: a static site.** No database, no per-visit backend, no LLM at runtime. Cheap to host, always
-  up, infinitely scalable — *because* it is deterministic.
+  the curated stories and a fixed set of attacks; ship the genuine `Finding` output as static JSON
+  (`eval/bake_verdicts.py` → `frontend/src/content/verdicts.json`). The flagship demo is instant, free,
+  and honestly the gate's own output.
+- **Port the tiny cores to the client.** The pure math behind free-form sliders (`pearson`, `gini`,
+  `topKShare`) runs in-browser as TypeScript (`frontend/src/lib/recompute.ts`). A test asserts the TS
+  cores match the Python source of truth on shared fixtures, so the port cannot silently drift.
+  **The client cores are a documented *subset* of the real gate's coverage** — the browser recomputes
+  the few primitives the interactive surface needs, never the full verifier. The page must never imply
+  the browser port *is* the gate; the baked verdicts and the rigor panel come from the real, full gate.
+- **Net: a static site.** No database, no per-visit backend, no LLM at runtime, no global counter.
+  Cheap to host, always up, infinitely scalable — *because* it is deterministic.
 
 ---
 
@@ -103,25 +151,39 @@ The interaction is the surface; the substance underneath is what a technical rev
 - **The verifier is decoupled from the generator.** `core/` is import-clean of the agent layer and
   genre-blind. Independence is the whole point — a model checking its own output inherits its own blind
   spots; a deterministic gate does not.
-- **It stands in an unoccupied position.** The commercial field (Vectara, Galileo, Lakera, et al.)
-  ships *probabilistic* hallucination detection at ~85–92% agreement. A deterministic *semantic*
-  recompute of the actual statistics is a different category, and almost no one is building it.
+- **It stands in an unoccupied position, scoped honestly.** The commercial field (Vectara, Galileo,
+  Lakera, et al.) ships *probabilistic* hallucination detection at ~85–92% agreement. For the subclass
+  of claims that are recomputable statistics, a deterministic *semantic* recompute is a different
+  category — and almost no one is building it.
+
+---
+
+## Tight artifact, big narrative
+
+Scope the *build* tight; do not shrink the *story.* Deferring the library, the benchmark, and the
+service (below) is the right call — a shipped, undeniable demo beats a sprawling platform. But the pitch
+on the page, and in the README, stays at the level of the category: **this is the visible proof of a
+general verification primitive — journalism is genre one.** The genre registry (`core/genre.py` + four
+seams) is the standing evidence it generalizes. The demo is the proof point, not the ceiling.
 
 ---
 
 ## Plan (discrete commits, trunk-based)
 
-1. **Tamper studio v1** — client-side Pearson core + slider-makes-the-chart-lie + REJECTED stamp, on
-   the existing women-in-parliament correlation story. The highest-wattage piece; everything hangs off
-   it.
-2. **Baked verdict pipeline** — offline runner that emits genuine `run_integrity_checks` output as
-   static JSON for the curated stories + scripted attacks; wire the studio to replay it.
-3. **Recompute-it-yourself (Depth 2)** — the click-to-expand proof view (rows light up, math steps,
-   tolerance, verdict).
+Wave 1 (cores + baked verdicts) is **landed**. Remaining:
+
+1. **Tamper studio v1** — the fixed-ground-truth interaction model on the child-mortality-vs-income
+   flagship: drag the *claim*, points hold still, gate recomputes, REJECTED stamp, session-local
+   counter. Establishes the shared seams (mount point, recompute import surface, copy structure).
+2. **Real-incident element** — the −0.93/−0.958 fabrication, framed as the prose-gap miss that forged
+   the badge-required discipline, sited beside the tamper studio.
+3. **Recompute-it-yourself (Depth 2)** — the click-to-expand proof view.
 4. **Find-the-limit (Depth 3)** — the prose-gap discovery interaction.
-5. **TS↔Python parity test** — fixture-backed assertion the client cores match the source of truth.
-6. **(Optional) vs-judge column** — offline-recorded LLM-judge replay.
-7. **Polish for the <60s read** — the headline interaction must be obvious on landing; progressive
+5. **Rigor panel** — measured catch-rate + false-positive rate from the baked eval output.
+6. **TS↔Python parity test** — fixture-backed assertion the client cores match the source of truth
+   (and a note, in the test, that they are a deliberate subset).
+7. **(Optional) vs-judge column** — offline-recorded LLM-judge replay, scoped to recomputable statistics.
+8. **Polish for the <60s read** — mobile-first; headline interaction obvious on landing; progressive
    depth for those who dig.
 
 ---
@@ -130,13 +192,15 @@ The interaction is the surface; the substance underneath is what a technical rev
 
 Named so the absences read as decisions, not gaps:
 
-- **Accounts, multi-tenancy, user data upload, a "data lake."** These are months of undifferentiated
-  plumbing plus the crowded auto-dashboard problem, and they would bury the moat. If the project ever
-  wants persistence, the store is already a swappable seam (`internal/store`, bundle is opaque to the
-  column), so deferring costs nothing.
-- **Any per-visit LLM call.** The model runs once at authoring time; the hosted artifact never calls it.
-- **A real-time verification service / public library.** Packaging is deferred until external demand
-  pulls for it; the internal seam staying ready costs nothing.
+- **Accounts, multi-tenancy, user data upload, a "data lake."** Months of undifferentiated plumbing
+  plus the crowded auto-dashboard problem; they would bury the moat. If persistence is ever wanted, the
+  store is already a swappable seam (`internal/store`, bundle opaque to the column), so deferring costs
+  nothing.
+- **Any per-visit LLM call, and any global/server-side state** (including a global "lies caught"
+  counter). The model runs once at authoring time; the hosted artifact is static.
+- **A real-time verification service / public library / cross-system benchmark.** Packaging is deferred
+  until external demand pulls for it; the internal seam staying ready costs nothing.
 
-The through-line: **make the deterministic catch visible, interactive, and free — and let its honesty,
-including its limits, be the thing that impresses.**
+The through-line: **make the deterministic catch visible, interactive, and free — keep the rows the
+fixed ground truth, anchor it in a real failure, show the false-positive number, and let the honesty,
+including the limits, be the thing that impresses.**
