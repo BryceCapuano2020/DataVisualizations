@@ -101,3 +101,36 @@ prompt itself does **not** grant. Check what you actually have before relying on
 The doctrine is about the **separation of evidence-gathering from integration** and the spine-first
 contract — not parallelism for its own sake. A sequential run that honors the spine is fully
 correct; fanning out is only faster.
+
+## 8. Verify with the shared toolchain before you submit — green must mean green
+
+On top of your genre's `submit.py --dry-run --strict` + `render_lint --strict` pre-flight, these
+genre-neutral tools each close a hole the others can't see. Reach for them rather than hand-rolling;
+a clean local run only protects you if it checks what the server actually checks.
+
+- **Reconcile entity join keys — never hand-type a name→code map.** When you join external data on
+  entity names (countries, teams, tickers) to a canonical key like ISO3, run
+  `python3 catalog/reconcile.py <names|dataset.json> [--column N] [--overrides o.json]`. It
+  fuzzy-matches against the canonical universe and prints a matched / **ambiguous** / **unmatched** /
+  **collapsed** (distinct names → one code, e.g. USSR+Russia→RUS) audit; resolve every ambiguous and
+  unmatched entry, and eyeball the collapses, before shipping. A fat-fingered join key passes every
+  numeric gate while the model is silently wrong — the one correctness hole the integrity gate
+  cannot see, because it sits *under* the rows it certifies.
+- **Preview coherence before you `write()` the bundle.** `python3 core/coherence.py [--strict]
+  [--json] <bundle.json>` runs the genre-neutral coherence gate as a standalone pre-flight (it
+  otherwise fires only at submit, a rebuild-to-discover loop). It prints each dataset's resolved
+  `(publisher, source_url)` **source identity** — so a fragmented publisher string that splits one
+  real source into two (silently breaking the convergence check) is visible up front. Keep exactly
+  one publisher string per real source.
+- **Validate against the running binary's schema, not just the repo's.** `python3
+  agents/journalist/submit.py --dry-run --api-base <url>` fetches `GET /api/schema` from the live
+  backend and validates against *that* embedded schema. A clean `--dry-run` against the repo schema
+  can still 400 on POST when the running binary is stale; point `--api-base` at the backend you will
+  actually submit to so green means green. It falls back to the repo schema with a warning if the
+  fetch fails.
+- **Screenshot your own story or draft.** `node scripts/verify.mjs <slug-or-draft-id> [--draft]`
+  verifies any published story or admin draft on the already-running stack (per-figure crops,
+  asserts non-zero `svg`/`canvas`, fails fast with a clear message if Vite or the back-end is
+  unreachable instead of hanging). Use it for *your* piece — `verify-ui.mjs` is the fixed
+  example-story regression harness, not your verifier. A passing build never proves a chart drew:
+  open the PNGs and confirm real plotted data.
