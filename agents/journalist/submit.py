@@ -2,7 +2,7 @@
 """submit.py — Validate a Story bundle and POST it to the DataViz API.
 
 Usage:
-    python3 agents/journalist/submit.py [--dry-run] [--strict] <bundle.json>
+    python3 agents/journalist/submit.py [--dry-run] [--strict] [--api-base URL] <bundle.json>
 
 The gate, in order: schema/structural -> statistical-integrity (fatal blocks) -> red-team
 editorial critic (always runs, ADVISORY/non-fatal: surfaced but never blocks) -> narrative-arc
@@ -16,6 +16,11 @@ Options:
                  structural coherence on a single-beat (partial) bundle, skipping every story-
                  level check (schema envelope, genre editorial, arc-length, red-team critique).
                  For a fanned-out researcher to certify one beat's numbers before handoff.
+    --api-base URL  Override the API_BASE env var. When an api base is known (flag or env),
+                 dry-run fetches GET {api_base}/api/schema and validates against the RUNNING
+                 binary's embedded schema — so a green dry-run can't disagree with the live
+                 POST. Falls back to the repo schema file if the fetch fails (server down /
+                 old binary without the route). The live POST uses this same base.
 
 Environment variables:
     API_BASE     Base URL of the API server  (default: http://localhost:8080)
@@ -882,12 +887,13 @@ def jsonschema_validate(bundle: dict, schema: dict) -> list[str]:
     return errs
 
 
-def validate(bundle: dict, schema: dict) -> tuple[bool, list[str]]:
+def validate(bundle: dict, schema: dict, schema_source: str = "") -> tuple[bool, list[str]]:
     """Run all validations. Returns (passed, list_of_errors)."""
     errors = []
 
     if _HAS_JSONSCHEMA:
-        print("  jsonschema library available — running full JSON Schema validation.")
+        against = f" against {schema_source}" if schema_source else ""
+        print(f"  jsonschema library available — running full JSON Schema validation{against}.")
         errors += jsonschema_validate(bundle, schema)
     else:
         print("  jsonschema library not available — running structural + genre payload checks only.")
@@ -897,6 +903,31 @@ def validate(bundle: dict, schema: dict) -> tuple[bool, list[str]]:
     errors += structural_validate(bundle)
 
     return (len(errors) == 0), errors
+
+
+def fetch_live_schema(api_base: str) -> dict | None:
+    """GET {api_base}/api/schema — the JSON Schema the running binary actually enforces.
+
+    "Green means green": validating dry-run against THIS (not just the repo file) catches a
+    stale-binary skew where the repo schema changed but the deployed binary embeds an older
+    snapshot — so a green dry-run can't disagree with the live POST. Best-effort: any failure
+    (server down, or an old binary with no /api/schema route → 404) returns None so the caller
+    falls back to the repo-file schema. Never raises — dry-run must not hard-crash on this.
+    """
+    url = f"{api_base.rstrip('/')}/api/schema"
+    req = urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        print(f"  ⚠ live schema fetch {url} → HTTP {e.code} {e.reason} "
+              "(old binary without /api/schema?) — falling back to repo schema file.")
+    except (urllib.error.URLError, TimeoutError) as e:
+        reason = getattr(e, "reason", e)
+        print(f"  ⚠ could not reach {url} ({reason}) — falling back to repo schema file.")
+    except (ValueError, json.JSONDecodeError) as e:
+        print(f"  ⚠ live schema at {url} was not valid JSON ({e}) — falling back to repo schema file.")
+    return None
 
 
 def post_bundle(bundle_json: str, api_base: str, auth_token: str) -> None:
@@ -961,6 +992,19 @@ def main():
     dry_run = "--dry-run" in args
     strict = "--strict" in args
     beat = "--beat" in args
+
+    # --api-base <url>: explicit API base, overriding the API_BASE env var. Used for the
+    # live POST AND (in --dry-run) to fetch the running binary's embedded schema so dry-run
+    # validates against exactly what the binary enforces. Parse + strip it from args.
+    api_base_flag = None
+    if "--api-base" in args:
+        i = args.index("--api-base")
+        if i + 1 >= len(args):
+            print("ERROR: --api-base requires a URL argument", file=sys.stderr)
+            sys.exit(1)
+        api_base_flag = args[i + 1]
+        del args[i:i + 2]
+
     args = [a for a in args if a not in ("--dry-run", "--strict", "--beat")]
 
     if not args:
@@ -992,20 +1036,35 @@ def main():
         print("\n[beat] Fragment self-certified. Done.")
         sys.exit(0)
 
-    # Load schema
-    try:
-        schema = load_json(str(_SCHEMA_PATH))
-    except FileNotFoundError:
-        print(f"ERROR: schema not found at {_SCHEMA_PATH}", file=sys.stderr)
-        sys.exit(1)
+    # Resolve the API base (flag overrides env). Used for the live POST below and — when an
+    # api base is known — to fetch the running binary's schema so dry-run can validate against
+    # exactly what the binary enforces ("green means green").
+    api_base = api_base_flag or os.environ.get("API_BASE", "http://localhost:8080")
+
+    # Schema source: prefer the LIVE binary's embedded schema (so a green dry-run can't
+    # disagree with the live POST over a stale-binary skew); fall back to the repo file.
+    schema = None
+    schema_source = None
+    if api_base:
+        live = fetch_live_schema(api_base)
+        if live is not None:
+            schema = live
+            schema_source = f"LIVE binary schema at {api_base.rstrip('/')}/api/schema"
+    if schema is None:
+        try:
+            schema = load_json(str(_SCHEMA_PATH))
+            schema_source = f"repo schema file ({_SCHEMA_PATH})"
+        except FileNotFoundError:
+            print(f"ERROR: schema not found at {_SCHEMA_PATH}", file=sys.stderr)
+            sys.exit(1)
 
     print(f"Validating: {bundle_path}")
-    print(f"Schema:     {_SCHEMA_PATH}")
+    print(f"Schema:     {schema_source}")
     if _HAS_JSONSCHEMA:
         print(f"jsonschema: {jsonschema.__version__}")
     print()
 
-    passed, errors = validate(bundle, schema)
+    passed, errors = validate(bundle, schema, schema_source)
 
     if errors:
         print(f"\nVALIDATION FAILED — {len(errors)} error(s):\n")
@@ -1056,8 +1115,8 @@ def main():
         print("\n[dry-run] Skipping POST. Done.")
         sys.exit(0)
 
-    # Live submit
-    api_base   = os.environ.get("API_BASE", "http://localhost:8080")
+    # Live submit. Reuse the already-resolved api_base (--api-base flag, else API_BASE env)
+    # so the POST hits exactly the binary whose schema we validated against above.
     auth_token = os.environ.get("AUTH_TOKEN", "")
 
     if not auth_token:

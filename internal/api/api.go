@@ -63,6 +63,7 @@ func Handler(st Store, authToken string, allowedOrigins ...string) http.Handler 
 	mux.HandleFunc("GET /api/healthz", handleHealthz(st))
 	mux.HandleFunc("GET /api/stories", handleListPublished(st))
 	mux.HandleFunc("GET /api/stories/{slug}", handleGetStory(st))
+	mux.HandleFunc("GET /api/schema", handleSchema())
 
 	// Protected endpoints — wrapped with auth middleware.
 	auth := requireBearer(authToken)
@@ -162,6 +163,19 @@ func handleHealthz(st Store) http.HandlerFunc {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte(`{"status":"ok"}`))
+	}
+}
+
+// handleSchema serves the JSON Schema embedded in THIS binary, byte-for-byte.
+// Public (unauthenticated): the schema is not a secret and journalist tooling
+// needs it pre-auth to validate a bundle against the schema the binary actually
+// enforces, so dry-run "green" means the live POST is green too.
+func handleSchema() http.HandlerFunc {
+	body := validate.SchemaBytes()
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(body)
 	}
 }
 

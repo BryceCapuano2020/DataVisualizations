@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"testing"
 
 	"dataviz/internal/store"
+	"dataviz/internal/validate"
 )
 
 // fakeStore is a test double implementing the Store interface.
@@ -115,6 +117,35 @@ func TestHealthzUnhealthy(t *testing.T) {
 	h.ServeHTTP(w, r)
 	if w.Code != http.StatusServiceUnavailable {
 		t.Errorf("expected 503, got %d", w.Code)
+	}
+}
+
+func TestSchema(t *testing.T) {
+	h := newHandler(newFakeStore())
+	r := httptest.NewRequest("GET", "/api/schema", nil)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); ct != "application/json" {
+		t.Errorf("expected application/json, got %q", ct)
+	}
+	// Body must be byte-identical to the schema the binary enforces — that
+	// byte-equality is the whole point: dry-run validates against exactly this.
+	if !bytes.Equal(w.Body.Bytes(), validate.SchemaBytes()) {
+		t.Error("served schema is not byte-equal to validate.SchemaBytes()")
+	}
+	// And it must parse as the expected JSON Schema document.
+	var doc map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+		t.Fatalf("served schema is not valid JSON: %v", err)
+	}
+	if _, ok := doc["$schema"]; !ok {
+		if _, ok := doc["properties"]; !ok {
+			t.Error("served schema lacks both $schema and properties keys")
+		}
 	}
 }
 

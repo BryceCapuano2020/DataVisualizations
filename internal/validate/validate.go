@@ -16,6 +16,16 @@ var schemaBytes []byte
 
 var compiled *jsonschema.Schema
 
+// SchemaBytes returns a copy of the embedded JSON Schema this binary enforces.
+// It returns a copy so callers cannot mutate the package's embedded bytes; the
+// result is byte-identical to what Bundle validates against, which lets tooling
+// (e.g. dry-run) validate against the running binary's actual schema.
+func SchemaBytes() []byte {
+	out := make([]byte, len(schemaBytes))
+	copy(out, schemaBytes)
+	return out
+}
+
 const schemaURL = "https://dataviz.local/schema/story.schema.json"
 
 func init() {
