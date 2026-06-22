@@ -6,6 +6,7 @@ import { getRenderer } from '../renderers/registry';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
 import { DemoDataBanner } from '../components/DemoDataBanner';
+import { RigorPanel } from '../components/RigorPanel';
 import { site } from '../content/site';
 import { isStructureFirstStory } from './storyKind';
 
@@ -103,6 +104,10 @@ export const StoryPage: React.FC = () => {
           story,
           findingVariant: structureFirst ? 'structure' : 'flip',
         })}
+        {/* Aggregate gate behaviour — mounted ONCE per page, not per visual. */}
+        <div className="mt-12">
+          <RigorPanel />
+        </div>
         <div className="mt-16">
           <ThroughRule />
           <div className="flex items-center justify-between pt-6">

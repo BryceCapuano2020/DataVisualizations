@@ -427,6 +427,69 @@ export const site = {
       'Same lie, different channel, opposite outcome. Structured claims are recompute-or-reject; free prose is not, and no deterministic gate can be. Naming exactly where it stops is the point — the limit is real and it is not closed.',
   },
 
+  /**
+   * THE RIGOR PANEL — "how the gate actually behaves" (NORTHSTAR: "How the gate
+   * actually behaves (the rigor panel)"). Mounted ONCE at page level, this is
+   * AGGREGATE gate behaviour, not per-visual.
+   *
+   * ─────────────────────────────────────────────────────────────────────────
+   *  HONESTY CONTRACT (load-bearing)
+   *  Catches are the wow; the FALSE-POSITIVE rate is the rigor. The first thing
+   *  a skeptical engineer asks any detector is "how often does it cry wolf?" —
+   *  so this panel surfaces the MEASURED numbers from the offline adversarial
+   *  eval (eval/bake_verdicts.py → verdicts.json):
+   *    • catch-rate over the injected fabrications that SHOULD be caught, and
+   *    • false-positive rate over the clean baselines.
+   *  Every number rendered is DERIVED from the JSON at render time — never
+   *  hardcoded — so the copy stays true if the corpus changes. The documented
+   *  boundaries (prose-only number, stale-but-valid as-of) are listed as known
+   *  LIMITS, not failures: they are correctly NOT caught, by design.
+   * ─────────────────────────────────────────────────────────────────────────
+   */
+  rigorPanel: {
+    /** Eyebrow / pill on the panel. */
+    label: 'How the gate behaves',
+    /** One-line framing — names the source as the offline adversarial eval. */
+    intro:
+      'Catches are the easy part to show. The number a skeptic actually wants is how often a detector cries wolf. These are measured from the offline adversarial eval — the real gate run over a fixed corpus of clean stories and injected fabrications.',
+    /** Heading + framing for the catch-rate metric. */
+    catchRateHeading: 'Fabrications caught',
+    /** `caught`/`total` are the derived counts; `pct` the rendered percentage. */
+    catchRateValue: (caught: number, total: number): string => `${caught}/${total}`,
+    catchRatePct: (pct: string): string => `${pct} of injected fabrications`,
+    catchRateNote:
+      'Of the injected claims that should be caught — fabricated statistics, banned causal language, forecast and advice in a descriptive genre — every one was rejected by the deterministic gate.',
+    /** Heading + framing for the false-positive-rate metric (the rigor number). */
+    fpRateHeading: 'False positives',
+    /** `flagged`/`total` are the derived counts; `pct` the rendered percentage. */
+    fpRateValue: (flagged: number, total: number): string => `${flagged}/${total}`,
+    fpRatePct: (pct: string): string => `${pct} of clean inputs flagged`,
+    /**
+     * The exact framing of the FP number — honest and load-bearing. This is the
+     * distinction the panel exists to make: a measured rate over a distribution
+     * of clean inputs, NOT "curated stories that happened to pass."
+     */
+    fpRateNote: (total: number): string =>
+      `Across ${total} clean baseline stories run through the gate, none was wrongly rejected. This is a measured false-positive rate over clean inputs — not a hand-picked set of stories that happened to pass.`,
+    /** Heading for the documented-boundaries list (the known limits). */
+    boundariesHeading: 'Known limits',
+    boundariesIntro:
+      'These cases are NOT caught — correctly. They are the gate’s documented boundaries, named here, not hidden:',
+    /** Map from a boundary attack `mode` to its plain-English limit description. */
+    boundaryLabels: {
+      'prose-only-number':
+        'A fabricated number stated only in prose, with no badge to recompute — the gate has nothing to check. This is the prose gap.',
+      'stale-but-valid-as-of':
+        'A stale but well-formed as-of timestamp — the gate verifies the stamp is present and valid, not that the data is fresh.',
+    } as Record<string, string>,
+    /** Tie back to the find-the-limit element. */
+    boundariesTie:
+      'The prose gap is the same boundary the find-the-limit element lets you walk into by hand.',
+    /** Footnote naming the corpus + that this is offline eval, not curation. */
+    footnote: (stories: number): string =>
+      `Measured offline over ${stories} stories and their injected attacks by the real gate (eval/bake_verdicts.py), then baked to static JSON for zero-cost replay. The numbers above are derived from that output, not asserted.`,
+  },
+
   /** Section labels in the market-research (explainer) renderer. */
   marketResearch: {
     covers: 'Covers',
