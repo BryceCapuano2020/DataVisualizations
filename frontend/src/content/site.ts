@@ -74,6 +74,8 @@ export const site = {
       "AI models make up statistics. Ask one to analyze data and it'll confidently report a correlation or a percentage the data doesn't actually support. So I don't trust what it writes: every number an AI produces here ships with the raw rows behind it, and before a story can publish, a deterministic program re-runs that exact calculation on those rows. If the AI's number doesn't reproduce, the story is rejected — automatically. No second AI, no human spot-check. Just arithmetic, which can't be talked into lying.",
     /** The small cue inviting the reader to watch the cinematic. */
     watchCue: 'Watch it catch one ↓',
+    /** The prominent Play button on the poster — the cinematic does not autoplay. */
+    play: 'Watch it catch one ▶',
     /** Subtle replay affordance for the once-per-mount cinematic. */
     replay: 'Replay',
     /** The cinematic + interactive demo copy. */

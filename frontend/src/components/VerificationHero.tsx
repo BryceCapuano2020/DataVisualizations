@@ -10,13 +10,18 @@ import { claimReproduces, rToFraction, toleranceBand, LINE_MIN, LINE_MAX } from 
  * thesis in under 60s: an AI fabricates a correlation, a DETERMINISTIC program recomputes
  * it from the shipped rows, and the fabrication is rejected. Three stacked parts:
  *   1. the pitch (static, reads first; all copy in site.landingHero),
- *   2. a once-per-mount cinematic (~6s) — scatter → claim types in → scan-line → verdict,
+ *   2. a play-gated cinematic (~6s) — scatter → claim types in → scan-line → verdict,
  *   3. interactive controls — drag the AI's CLAIMED r; the 14 points and the recomputed
  *      actual NEVER move, only the claim does ("the data doesn't move — only the lie does").
  *
+ * The cinematic does NOT autoplay: a first session visit lands on a static POSTER (points
+ * visible + a prominent Play button) and animates only on click, giving the reader a beat to
+ * orient. After it plays through, a sessionStorage flag skips the poster on later visits
+ * (straight to the interactive end-state). `prefers-reduced-motion` skips both poster and
+ * cinematic, mounting the resolved end-state and honoring the preference.
+ *
  * The actual r is recomputed live from the shipped rows via the shared `pearson` core (never
- * hardcoded), and the verdict reuses the gate's `PEARSON_TOLERANCE`. `prefers-reduced-motion`
- * skips the cinematic and renders the resolved end-state (REJECTED + interactive controls).
+ * hardcoded), and the verdict reuses the gate's `PEARSON_TOLERANCE`.
  */
 
 const DATASET_ID = 'under5-rate-vs-income-2022';
@@ -34,7 +39,27 @@ const T = {
   handoff: 6000, // interactive controls revealed
 } as const;
 
-type Phase = keyof typeof T | 'idle';
+// 'poster' = pre-play static state (points shown, awaiting the click); 'idle' = cinematic t0.
+type Phase = keyof typeof T | 'idle' | 'poster';
+
+/** Once the cinematic has played through, skip the poster for the rest of the session. */
+const SEEN_KEY = 'throughline.hero.seen';
+
+const hasSeenCinematic = (): boolean => {
+  try {
+    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(SEEN_KEY) === '1';
+  } catch {
+    return false; // private-mode / blocked storage → treat as a fresh visit
+  }
+};
+
+const markCinematicSeen = (): void => {
+  try {
+    sessionStorage?.setItem(SEEN_KEY, '1');
+  } catch {
+    /* storage blocked — degrade to per-mount poster, no throw */
+  }
+};
 
 interface Point {
   country: string;
@@ -92,13 +117,20 @@ export const VerificationHero: React.FC = () => {
   // The visitor's claimed r — the ONLY mutable value. Starts at the AI's fabrication.
   const [claimed, setClaimed] = useState<number>(AI_CLAIM);
 
-  // Cinematic phase. Reduced-motion mounts straight to the handed-off end-state.
-  const [phase, setPhase] = useState<Phase>(reduced ? 'handoff' : 'idle');
-  const [replayKey, setReplayKey] = useState(0);
+  // Initial phase: reduced-motion OR a return visit this session → straight to the end-state;
+  // otherwise the static poster, awaiting a Play click. No cinematic on mount.
+  const [phase, setPhase] = useState<Phase>(() =>
+    reduced || hasSeenCinematic() ? 'handoff' : 'poster',
+  );
+
+  // Bumped by Play/Replay to (re)start the cinematic; 0 means "not yet started".
+  const [playNonce, setPlayNonce] = useState(0);
   const timers = useRef<number[]>([]);
 
+  const startCinematic = (): void => setPlayNonce((n) => n + 1);
+
   useEffect(() => {
-    if (reduced) return; // end-state already shown
+    if (playNonce === 0) return; // poster/end-state — nothing to schedule until Play
     timers.current.forEach(clearTimeout);
     timers.current = [];
     setPhase('idle');
@@ -106,15 +138,19 @@ export const VerificationHero: React.FC = () => {
     (Object.keys(T) as Array<keyof typeof T>).forEach((k) => {
       timers.current.push(window.setTimeout(() => setPhase(k), T[k]));
     });
+    // Persist the "seen" flag once the cinematic completes (skips the poster next visit).
+    timers.current.push(window.setTimeout(markCinematicSeen, T.handoff));
     return () => timers.current.forEach(clearTimeout);
-  }, [reduced, replayKey]);
+  }, [playNonce]);
 
   if (points.length === 0 || actual === null) return null; // defensive: nothing to demo
 
-  // Phase gating (monotone reveal). After handoff the interactive controls drive `claimed`.
-  const order: Phase[] = ['idle', 'points', 'claim', 'scan', 'recomputed', 'verdict', 'handoff'];
+  // Phase gating (monotone reveal). 'poster' precedes the cinematic but already shows points
+  // (chart never blank). After handoff the interactive controls drive `claimed`.
+  const order: Phase[] = ['poster', 'idle', 'points', 'claim', 'scan', 'recomputed', 'verdict', 'handoff'];
   const at = (p: Phase): boolean => order.indexOf(phase) >= order.indexOf(p);
   const interactive = phase === 'handoff';
+  const isPoster = phase === 'poster';
 
   // During the cinematic the claim is fixed at the AI fabrication; once interactive it tracks state.
   const shownClaim = interactive ? claimed : AI_CLAIM;
@@ -151,7 +187,7 @@ export const VerificationHero: React.FC = () => {
             points={points}
             actual={actual}
             scanning={phase === 'scan'}
-            pointsVisible={at('points')}
+            pointsVisible={isPoster || at('points')}
             caption={copy.demo.chartCaption}
           />
 
@@ -206,14 +242,27 @@ export const VerificationHero: React.FC = () => {
                 )}
               </div>
 
-              {/* Verdict badge — clean monospace, thin rule, decisive color. */}
-              <div
-                className={`mt-3 transition-opacity duration-500 ${showVerdict ? 'opacity-100' : 'opacity-0'}`}
-                aria-live="polite"
-                data-testid="hero-verdict"
-              >
-                <VerdictBadge reproduces={reproduces} copy={copy} />
-              </div>
+              {/* Poster: the prominent Play button (cinematic does NOT autoplay). Once clicked
+                  the readout/verdict above resolve through the timeline. */}
+              {isPoster ? (
+                <button
+                  type="button"
+                  onClick={startCinematic}
+                  className="mt-3 inline-flex w-fit items-center gap-2 rounded-md bg-accent px-4 py-2 text-[13px] font-bold uppercase tracking-[0.14em] text-white shadow-sm transition-colors hover:bg-accent/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+                  data-testid="hero-play"
+                >
+                  {copy.play}
+                </button>
+              ) : (
+                /* Verdict badge — clean monospace, thin rule, decisive color. */
+                <div
+                  className={`mt-3 transition-opacity duration-500 ${showVerdict ? 'opacity-100' : 'opacity-0'}`}
+                  aria-live="polite"
+                  data-testid="hero-verdict"
+                >
+                  <VerdictBadge reproduces={reproduces} copy={copy} />
+                </div>
+              )}
             </div>
 
             {/* Interactive: the verdict number line. Revealed at hand-off. */}
@@ -238,7 +287,7 @@ export const VerificationHero: React.FC = () => {
             {!reduced && interactive && (
               <button
                 type="button"
-                onClick={() => setReplayKey((k) => k + 1)}
+                onClick={startCinematic}
                 className="w-fit text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted hover:text-accent"
                 data-testid="hero-replay"
               >
