@@ -145,6 +145,16 @@ body {
   color: var(--color-ink);
 }
 
+/* Apple-style section snap on the home route only (class toggled by HomeFeed).
+   Proximity, not mandatory — never trap inside the taller-than-viewport hero.
+   Gated on reduced-motion: opt-out users get no snap and no smooth scroll. */
+@media (prefers-reduced-motion: no-preference) {
+  html.snap-home {
+    scroll-snap-type: y proximity;
+    scroll-behavior: smooth;
+  }
+}
+
 /* ---------------------------------------------------------------------------
  * Charts — interaction, tooltip theme, and entrance animation.
  * The Vega theme (fonts/colors) lives in chartTheme.ts; this is the chrome

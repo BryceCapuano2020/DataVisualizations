@@ -98,6 +98,12 @@ export const HomeFeed: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [usingMock, setUsingMock] = useState(false);
 
+  // Apple-style section snapping, scoped to the home route (CSS in index.css).
+  useEffect(() => {
+    document.documentElement.classList.add('snap-home');
+    return () => document.documentElement.classList.remove('snap-home');
+  }, []);
+
   useEffect(() => {
     listStories()
       .then(data => { setStories(data); setLoading(false); })
@@ -119,7 +125,7 @@ export const HomeFeed: React.FC = () => {
   return (
     <div className="min-h-screen">
       {/* ── Masthead (full-bleed rules, content to the container) ───────────── */}
-      <header>
+      <header className="snap-start">
 
         <div className="border-b border-surface-border">
           <div className={`${CONTAINER} flex flex-col gap-7 py-10 sm:flex-row sm:items-end sm:justify-between sm:py-12`}>
@@ -134,9 +140,11 @@ export const HomeFeed: React.FC = () => {
       </header>
 
       {/* The verification hero — the project's whole thesis, above the story grid. */}
-      <VerificationHero />
+      <div className="snap-start">
+        <VerificationHero />
+      </div>
 
-      <main className={`${CONTAINER} py-12 sm:py-14`}>
+      <main className={`${CONTAINER} snap-start py-12 sm:py-14`}>
         {usingMock && <DemoDataBanner className="mb-10" />}
 
         <div className="mb-7 flex items-baseline justify-between">
