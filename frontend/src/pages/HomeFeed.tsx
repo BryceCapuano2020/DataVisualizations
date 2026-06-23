@@ -4,6 +4,7 @@ import { listStories } from '../api/client';
 import type { StorySummary } from '../types/story';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
+import { VerificationHero } from '../components/VerificationHero';
 import { DemoDataBanner } from '../components/DemoDataBanner';
 import { site } from '../content/site';
 
@@ -131,6 +132,9 @@ export const HomeFeed: React.FC = () => {
         {/* The signature through-line, spanning the full viewport. */}
         <ThroughRule />
       </header>
+
+      {/* The verification hero — the project's whole thesis, above the story grid. */}
+      <VerificationHero />
 
       <main className={`${CONTAINER} py-12 sm:py-14`}>
         {usingMock && <DemoDataBanner className="mb-10" />}

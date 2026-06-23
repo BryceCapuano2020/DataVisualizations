@@ -58,6 +58,58 @@ export const site = {
     dek: "Traceable agent written data journalism & visualizations",
   },
 
+  /**
+   * THE LANDING HERO — the above-the-fold centerpiece that demonstrates the whole
+   * thesis in under 60s. The pitch reads BEFORE anything animates; the cinematic
+   * autoplays once on mount; the interactive controls then teach the load-bearing
+   * invariant ("the data doesn't move — only the lie does"). All numbers shown in
+   * the demo are recomputed/derived from the shipped rows — none live here.
+   */
+  landingHero: {
+    /** Two-line headline — the thesis in the author's own voice. */
+    headlineLine1: "I don't trust the AI's numbers.",
+    headlineLine2: 'So I recompute every one of them.',
+    /** The plain-language value proposition. */
+    valueProp:
+      "AI models make up statistics. Ask one to analyze data and it'll confidently report a correlation or a percentage the data doesn't actually support. So I don't trust what it writes: every number an AI produces here ships with the raw rows behind it, and before a story can publish, a deterministic program re-runs that exact calculation on those rows. If the AI's number doesn't reproduce, the story is rejected — automatically. No second AI, no human spot-check. Just arithmetic, which can't be talked into lying.",
+    /** The small cue inviting the reader to watch the cinematic. */
+    watchCue: 'Watch it catch one ↓',
+    /** Subtle replay affordance for the once-per-mount cinematic. */
+    replay: 'Replay',
+    /** The cinematic + interactive demo copy. */
+    demo: {
+      /** Caption beneath the scatter — truthful about the sample. */
+      chartCaption: 'A real chart from a real story — child mortality vs. income, 14 countries.',
+      /** The AI's claim sentence; `{value}` is the (fabricated, then draggable) r. */
+      aiClaimTemplate: 'Income and child mortality are almost perfectly linked — r = {value}.',
+      /** Tiny chip labelling the claim as the AI's. */
+      aiLabel: 'AI',
+      /** The scan/recompute readout while the scan-line sweeps. */
+      recomputing: 'recomputing on 14 rows…',
+      /** Label preceding the recomputed-from-data r. */
+      actualLabel: 'recomputed from data · r =',
+      /** Verdict badges. */
+      verdictRejected: 'REJECTED',
+      verdictReproduced: 'REPRODUCED',
+      /** One-line reason shown under a rejected verdict. */
+      verdictReason: 'Claim not reproducible from the data.',
+      /** One-line note shown under a reproduced verdict. */
+      verdictReproducedNote: 'Claim reproduces from the data within tolerance.',
+      /** The invariant the interactive controls teach. */
+      invariantTagline: "The data doesn't move — only the lie does.",
+      /** The hand-off line introducing the interactive controls. */
+      yourTurn: "Your turn — drag the AI's claim.",
+      /** Label preceding the draggable claim value. */
+      claimLabel: 'AI claims r =',
+      /** Accessible name for the draggable claim slider. */
+      sliderLabel: "The AI's claimed correlation r",
+      /** Marker labels on the verdict number line. */
+      recomputedMarkerLabel: 'recomputed',
+      claimMarkerLabel: 'AI claim',
+      toleranceBandLabel: 'tolerance band',
+    },
+  },
+
   /** The home feed: section label, empty + preview states. */
   feed: {
     /** Eyebrow above the latest-stories grid. */
