@@ -49,3 +49,61 @@ export function toleranceBand(actual: number): { lo: number; hi: number } {
     hi: Math.min(LINE_MAX, actual + PEARSON_TOLERANCE),
   };
 }
+
+/**
+ * Clamp a walkthrough step index to a valid position in a list of `len` stops, shifted by
+ * `delta` (e.g. +1 for Next, −1 for Back). Pure index math so the click-through navigation
+ * never runs off either end — the orchestrator of the manual STOPS list.
+ */
+export function clampStep(index: number, delta: number, len: number): number {
+  return Math.max(0, Math.min(len - 1, index + delta));
+}
+
+/** The cinematic phases the narration track distinguishes (a subset of the component's Phase). */
+export type NarrationPhase =
+  | 'poster'
+  | 'idle'
+  | 'points'
+  | 'claim'
+  | 'scan'
+  | 'recomputed'
+  | 'verdict'
+  | 'handoff';
+
+/** The narration copy strings the resolver maps phases onto (mirrors site.landingHero.narration). */
+export interface NarrationCopy {
+  intro: string;
+  step1: string;
+  step2: string;
+  step3: string;
+  step4: string;
+  interactive: string;
+}
+
+/** A resolved narration beat: the line to read, and (for the four core beats) its step number. */
+export interface NarrationBeat {
+  step?: number;
+  text: string;
+}
+
+/**
+ * Resolve the current cinematic phase to its narration beat. The four core beats carry a
+ * step number (1–4); the intro and the interactive hand-off carry none. Phases before the
+ * AI claim (poster/idle/points) all show the intro line.
+ */
+export function resolveNarration(phase: NarrationPhase, copy: NarrationCopy): NarrationBeat {
+  switch (phase) {
+    case 'claim':
+      return { step: 1, text: copy.step1 };
+    case 'scan':
+      return { step: 2, text: copy.step2 };
+    case 'recomputed':
+      return { step: 3, text: copy.step3 };
+    case 'verdict':
+      return { step: 4, text: copy.step4 };
+    case 'handoff':
+      return { text: copy.interactive };
+    default: // poster / idle / points → orient before the claim lands
+      return { text: copy.intro };
+  }
+}

@@ -60,10 +60,11 @@ export const site = {
 
   /**
    * THE LANDING HERO — the above-the-fold centerpiece that demonstrates the whole
-   * thesis in under 60s. The pitch reads BEFORE anything animates; the cinematic
-   * autoplays once on mount; the interactive controls then teach the load-bearing
-   * invariant ("the data doesn't move — only the lie does"). All numbers shown in
-   * the demo are recomputed/derived from the shipped rows — none live here.
+   * thesis in under 60s. The pitch reads BEFORE anything animates; the viewer then
+   * CLICKS THROUGH the walkthrough at their own pace (claim → recompute → verdict);
+   * the interactive controls then teach the load-bearing invariant ("the data doesn't
+   * move — only the lie does"). All numbers shown in the demo are recomputed/derived
+   * from the shipped rows — none live here.
    */
   landingHero: {
     /** Two-line headline — the thesis in the author's own voice. */
@@ -74,10 +75,36 @@ export const site = {
       "AI models make up statistics. Ask one to analyze data and it'll confidently report a correlation or a percentage the data doesn't actually support. So I don't trust what it writes: every number an AI produces here ships with the raw rows behind it, and before a story can publish, a deterministic program re-runs that exact calculation on those rows. If the AI's number doesn't reproduce, the story is rejected — automatically. No second AI, no human spot-check. Just arithmetic, which can't be talked into lying.",
     /** The small cue inviting the reader to watch the cinematic. */
     watchCue: 'Watch it catch one ↓',
-    /** The prominent Play button on the poster — the cinematic does not autoplay. */
-    play: 'Watch it catch one ▶',
-    /** Subtle replay affordance for the once-per-mount cinematic. */
-    replay: 'Replay',
+    /** The START button on the poster — begins the click-through walkthrough. */
+    play: 'See the gate catch a fabrication →',
+    /** Walkthrough navigation controls (click-through, viewer-paced). */
+    nav: {
+      next: 'Next →',
+      back: '← Back',
+      restart: '↺ Restart',
+      tryIt: 'Try it yourself →',
+    },
+    /** "STEP {n} OF 4" indicator above the narration line for the four core beats. */
+    stepOf: (n: number): string => `STEP ${n} OF 4`,
+    /**
+     * The per-beat NARRATION track — plain-English voice-over for the cinematic, one line
+     * per phase (intro → step1…step4 → interactive). Slow enough to read; all live here so
+     * the component hardcodes none of it. Proper unicode minus (−).
+     */
+    narration: {
+      intro:
+        'A real chart from a published story: income vs. child mortality across 14 countries.',
+      step1:
+        'The AI makes a claim: income and child mortality are almost perfectly linked — a correlation of −0.93. On this scale, −1 is a perfect link and 0 is none.',
+      step2:
+        "We don't take its word for it. A deterministic program re-runs the correlation on the 14 real data points — no AI involved, just arithmetic.",
+      step3:
+        'The data says −0.54: a real but moderate link, far weaker than the −0.93 the AI claimed.',
+      step4:
+        'The claim misses the data by 0.39 — well beyond the 0.02 margin the gate allows. Rejected: a story like this never publishes.',
+      interactive:
+        "Your turn. Drag the AI's claim along the line. The 14 data points never move — only the claim does. There's just one spot the gate accepts.",
+    },
     /** The cinematic + interactive demo copy. */
     demo: {
       /** Caption beneath the scatter — truthful about the sample. */

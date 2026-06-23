@@ -1,24 +1,34 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import exampleStory from '../data/example-story.json';
 import { site } from '../content/site';
 import { pearson } from '../lib/recompute';
 import { PEARSON_TOLERANCE } from '../lib/verification';
-import { claimReproduces, markersCollide, rToFraction, toleranceBand, LINE_MIN, LINE_MAX } from '../lib/heroDemo';
+import {
+  claimReproduces,
+  clampStep,
+  markersCollide,
+  rToFraction,
+  toleranceBand,
+  resolveNarration,
+  LINE_MIN,
+  LINE_MAX,
+} from '../lib/heroDemo';
 
 /**
  * VERIFICATION HERO — the above-the-fold centerpiece that demonstrates the project's
  * thesis in under 60s: an AI fabricates a correlation, a DETERMINISTIC program recomputes
  * it from the shipped rows, and the fabrication is rejected. Three stacked parts:
  *   1. the pitch (static, reads first; all copy in site.landingHero),
- *   2. a play-gated cinematic (~6s) — scatter → claim types in → scan-line → verdict,
+ *   2. a CLICK-THROUGH walkthrough — scatter → claim → scan-line → recompute → verdict,
+ *      the viewer advances each step with Next/Back at their own reading pace,
  *   3. interactive controls — drag the AI's CLAIMED r; the 14 points and the recomputed
  *      actual NEVER move, only the claim does ("the data doesn't move — only the lie does").
  *
- * The cinematic does NOT autoplay: a first session visit lands on a static POSTER (points
- * visible + a prominent Play button) and animates only on click, giving the reader a beat to
- * orient. After it plays through, a sessionStorage flag skips the poster on later visits
- * (straight to the interactive end-state). `prefers-reduced-motion` skips both poster and
- * cinematic, mounting the resolved end-state and honoring the preference.
+ * The walkthrough does NOT autoplay: a first session visit lands on a static POSTER (points
+ * visible + a START button), giving the reader a beat to orient, then advances only on click.
+ * Once the viewer reaches the interactive hand-off, a sessionStorage flag skips the poster on
+ * later visits (straight to the interactive end-state). `prefers-reduced-motion` starts at the
+ * end-state too and renders the scan stop without the moving scan-line.
  *
  * The actual r is recomputed live from the shipped rows via the shared `pearson` core (never
  * hardcoded), and the verdict reuses the gate's `PEARSON_TOLERANCE`.
@@ -33,20 +43,16 @@ const AI_CLAIM = -0.93; // the real caught fabrication from this story's history
 const VERDICT_GREEN = '#16a34a';
 const VERDICT_RED = '#dc2626';
 
-/** The cinematic timeline (ms offsets from mount). Total ~6s, then hands off to interactive. */
-const T = {
-  points: 250, // scatter points fade in
-  claim: 1100, // AI claim types in
-  scan: 2600, // scan-line sweeps + recompute readout
-  recomputed: 4100, // actual r resolves
-  verdict: 4900, // verdict badge resolves
-  handoff: 6000, // interactive controls revealed
-} as const;
+/**
+ * The ordered walkthrough STOPS the viewer clicks through. `poster` is the static intro;
+ * the four core beats carry step numbers in the narration; `handoff` is the interactive
+ * end-state. The monotone `at()` gating reveals each panel as the index advances.
+ */
+type Phase = 'poster' | 'claim' | 'scan' | 'recomputed' | 'verdict' | 'handoff';
+const STOPS: Phase[] = ['poster', 'claim', 'scan', 'recomputed', 'verdict', 'handoff'];
+const HANDOFF_INDEX = STOPS.indexOf('handoff');
 
-// 'poster' = pre-play static state (points shown, awaiting the click); 'idle' = cinematic t0.
-type Phase = keyof typeof T | 'idle' | 'poster';
-
-/** Once the cinematic has played through, skip the poster for the rest of the session. */
+/** Once the walkthrough reaches the interactive hand-off, skip the poster for the session. */
 const SEEN_KEY = 'throughline.hero.seen';
 
 const hasSeenCinematic = (): boolean => {
@@ -121,38 +127,28 @@ export const VerificationHero: React.FC = () => {
   // The visitor's claimed r — the ONLY mutable value. Starts at the AI's fabrication.
   const [claimed, setClaimed] = useState<number>(AI_CLAIM);
 
-  // Initial phase: reduced-motion OR a return visit this session → straight to the end-state;
-  // otherwise the static poster, awaiting a Play click. No cinematic on mount.
-  const [phase, setPhase] = useState<Phase>(() =>
-    reduced || hasSeenCinematic() ? 'handoff' : 'poster',
+  // The walkthrough position. Reduced-motion OR a return visit this session → start at the
+  // interactive end-state; otherwise the static poster, awaiting a START click.
+  const [stopIndex, setStopIndex] = useState<number>(() =>
+    reduced || hasSeenCinematic() ? HANDOFF_INDEX : 0,
   );
+  const phase = STOPS[stopIndex];
 
-  // Bumped by Play/Replay to (re)start the cinematic; 0 means "not yet started".
-  const [playNonce, setPlayNonce] = useState(0);
-  const timers = useRef<number[]>([]);
-
-  const startCinematic = (): void => setPlayNonce((n) => n + 1);
-
-  useEffect(() => {
-    if (playNonce === 0) return; // poster/end-state — nothing to schedule until Play
-    timers.current.forEach(clearTimeout);
-    timers.current = [];
-    setPhase('idle');
-    setClaimed(AI_CLAIM);
-    (Object.keys(T) as Array<keyof typeof T>).forEach((k) => {
-      timers.current.push(window.setTimeout(() => setPhase(k), T[k]));
-    });
-    // Persist the "seen" flag once the cinematic completes (skips the poster next visit).
-    timers.current.push(window.setTimeout(markCinematicSeen, T.handoff));
-    return () => timers.current.forEach(clearTimeout);
-  }, [playNonce]);
+  // Advance/retreat by one stop, clamped to the ends. Reaching the hand-off marks the
+  // walkthrough seen (skips the poster on the next visit this session).
+  const goTo = (next: number): void => {
+    setStopIndex(next);
+    if (STOPS[next] === 'handoff') markCinematicSeen();
+  };
+  const next = (): void => goTo(clampStep(stopIndex, 1, STOPS.length));
+  const back = (): void => goTo(clampStep(stopIndex, -1, STOPS.length));
+  const restart = (): void => setStopIndex(STOPS.indexOf('claim')); // replay from step 1
 
   if (points.length === 0 || actual === null) return null; // defensive: nothing to demo
 
-  // Phase gating (monotone reveal). 'poster' precedes the cinematic but already shows points
-  // (chart never blank). After handoff the interactive controls drive `claimed`.
-  const order: Phase[] = ['poster', 'idle', 'points', 'claim', 'scan', 'recomputed', 'verdict', 'handoff'];
-  const at = (p: Phase): boolean => order.indexOf(phase) >= order.indexOf(p);
+  // Phase gating (monotone reveal). 'poster' already shows points (chart never blank). After
+  // handoff the interactive controls drive `claimed`.
+  const at = (p: Phase): boolean => STOPS.indexOf(phase) >= STOPS.indexOf(p);
   const interactive = phase === 'handoff';
   const isPoster = phase === 'poster';
 
@@ -162,6 +158,9 @@ export const VerificationHero: React.FC = () => {
   const showVerdict = at('verdict');
 
   const claimText = copy.demo.aiClaimTemplate.replace('{value}', fmtR(AI_CLAIM));
+
+  // The plain-English voice-over for the current beat (intro → step1…4 → interactive).
+  const narration = resolveNarration(phase, copy.narration);
 
   return (
     <section
@@ -184,14 +183,30 @@ export const VerificationHero: React.FC = () => {
           </p>
         </div>
 
+        {/* ── Narration track: plain-English voice-over for the current beat ───────── */}
+        {/* Fixed min-height (≈3 lines mobile) so the changing sentence never reflows the
+            instrument below; aria-live announces each beat as it advances. */}
+        <div className="mt-6 min-h-[5.5rem] max-w-3xl sm:min-h-[4.25rem]" aria-live="polite">
+          {narration.step !== undefined && (
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">
+              {copy.stepOf(narration.step)}
+            </p>
+          )}
+          <p className="mt-1.5 font-serif text-[15px] leading-relaxed text-ink-light sm:text-base">
+            {narration.text}
+          </p>
+        </div>
+
         {/* ── Parts 2 & 3: the instrument ────────────────────────────────────────── */}
         <div className="mt-8 grid gap-5 lg:grid-cols-[1.1fr_1fr] lg:items-start">
-          {/* The scatter (left): 14 fixed points + the scan-line sweep. */}
+          {/* The scatter (left): 14 fixed points + the scan-line sweep. Points show from the
+              poster on (chart never blank); the sweep animates only on the scan stop. */}
           <ScatterPanel
             points={points}
             actual={actual}
             scanning={phase === 'scan'}
-            pointsVisible={isPoster || at('points')}
+            reduced={reduced}
+            pointsVisible
             caption={copy.demo.chartCaption}
           />
 
@@ -246,19 +261,9 @@ export const VerificationHero: React.FC = () => {
                 )}
               </div>
 
-              {/* Poster: the prominent Play button (cinematic does NOT autoplay). Once clicked
-                  the readout/verdict above resolve through the timeline. */}
-              {isPoster ? (
-                <button
-                  type="button"
-                  onClick={startCinematic}
-                  className="mt-3 inline-flex w-fit items-center gap-2 rounded-md bg-accent px-4 py-2 text-[13px] font-bold uppercase tracking-[0.14em] text-white shadow-sm transition-colors hover:bg-accent/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
-                  data-testid="hero-play"
-                >
-                  {copy.play}
-                </button>
-              ) : (
-                /* Verdict badge — clean monospace, thin rule, decisive color. */
+              {/* Verdict badge — clean monospace, thin rule, decisive color. Revealed once the
+                  walkthrough reaches the verdict stop; hidden (but mounted) on the poster. */}
+              {!isPoster && (
                 <div
                   className={`mt-3 transition-opacity duration-500 ${showVerdict ? 'opacity-100' : 'opacity-0'}`}
                   aria-live="polite"
@@ -287,21 +292,78 @@ export const VerificationHero: React.FC = () => {
               </p>
             </div>
 
-            {/* Subtle replay affordance (cinematic plays once per mount). */}
-            {!reduced && interactive && (
-              <button
-                type="button"
-                onClick={startCinematic}
-                className="w-fit text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted hover:text-accent"
-                data-testid="hero-replay"
-              >
-                ↺ {copy.replay}
-              </button>
-            )}
+            {/* Walkthrough navigation — the viewer drives each step at their own pace. */}
+            <NavControls
+              phase={phase}
+              copy={copy}
+              onStart={next}
+              onNext={next}
+              onBack={back}
+              onRestart={restart}
+            />
           </div>
         </div>
       </div>
     </section>
+  );
+};
+
+/** Shared base styling for walkthrough buttons — ≥40px touch targets, focus-visible ring. */
+const BTN_BASE =
+  'inline-flex min-h-[44px] items-center justify-center rounded-md px-4 py-2 text-[13px] font-bold uppercase tracking-[0.14em] transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2';
+const BTN_PRIMARY = `${BTN_BASE} bg-accent text-white shadow-sm hover:bg-accent/90`;
+const BTN_SECONDARY = `${BTN_BASE} border border-surface-border bg-surface-card text-ink-light hover:border-surface-border-strong hover:text-ink`;
+
+/**
+ * The click-through navigation — START on the poster, Back/Next through the four core beats,
+ * a primary "Try it yourself" into the interactive hand-off, then a subtle Restart. All labels
+ * come from site copy; the buttons are touch-sized and sit beneath the instrument.
+ */
+const NavControls: React.FC<{
+  phase: Phase;
+  copy: typeof site.landingHero;
+  onStart: () => void;
+  onNext: () => void;
+  onBack: () => void;
+  onRestart: () => void;
+}> = ({ phase, copy, onStart, onNext, onBack, onRestart }) => {
+  if (phase === 'poster') {
+    return (
+      <button type="button" onClick={onStart} className={`w-fit ${BTN_PRIMARY}`} data-testid="hero-start">
+        {copy.play}
+      </button>
+    );
+  }
+
+  if (phase === 'handoff') {
+    return (
+      <button
+        type="button"
+        onClick={onRestart}
+        className="w-fit text-[11px] font-semibold uppercase tracking-[0.14em] text-ink-muted hover:text-accent"
+        data-testid="hero-restart"
+      >
+        {copy.nav.restart}
+      </button>
+    );
+  }
+
+  // The four core beats: Back + (Next, or the primary "Try it yourself" on the verdict).
+  const isVerdict = phase === 'verdict';
+  return (
+    <div className="flex flex-wrap items-center gap-2.5">
+      <button type="button" onClick={onBack} className={`w-fit ${BTN_SECONDARY}`} data-testid="hero-back">
+        {copy.nav.back}
+      </button>
+      <button
+        type="button"
+        onClick={onNext}
+        className={`w-fit ${isVerdict ? BTN_PRIMARY : BTN_SECONDARY}`}
+        data-testid="hero-next"
+      >
+        {isVerdict ? copy.nav.tryIt : copy.nav.next}
+      </button>
+    </div>
   );
 };
 
@@ -330,9 +392,10 @@ const ScatterPanel: React.FC<{
   points: Point[];
   actual: number;
   scanning: boolean;
+  reduced: boolean;
   pointsVisible: boolean;
   caption: string;
-}> = ({ points, scanning, pointsVisible, caption }) => {
+}> = ({ points, scanning, reduced, pointsVisible, caption }) => {
   const geom = useMemo(() => {
     const xs = points.map((p) => p.x);
     const ys = points.map((p) => p.y);
@@ -364,19 +427,24 @@ const ScatterPanel: React.FC<{
           child mortality →
         </text>
 
-        {/* The sweeping scan-line (forensic register, restrained). */}
+        {/* The scan-line (forensic register, restrained). Sweeps once on the scan stop;
+            under prefers-reduced-motion it renders static (centered), never animating. */}
         {scanning && (
           <line
             data-testid="hero-scanline"
-            x1={PAD_L}
+            x1={reduced ? (PAD_L + VW - PAD_R) / 2 : PAD_L}
             y1={PAD_T}
-            x2={PAD_L}
+            x2={reduced ? (PAD_L + VW - PAD_R) / 2 : PAD_L}
             y2={VH - PAD_B}
             stroke="var(--color-accent)"
             strokeWidth={1.5}
           >
-            <animate attributeName="x1" from={PAD_L} to={VW - PAD_R} dur="1.4s" fill="freeze" />
-            <animate attributeName="x2" from={PAD_L} to={VW - PAD_R} dur="1.4s" fill="freeze" />
+            {!reduced && (
+              <>
+                <animate attributeName="x1" from={PAD_L} to={VW - PAD_R} dur="2.1s" fill="freeze" />
+                <animate attributeName="x2" from={PAD_L} to={VW - PAD_R} dur="2.1s" fill="freeze" />
+              </>
+            )}
           </line>
         )}
 

@@ -6,7 +6,17 @@
 
 import { describe, it, expect } from 'vitest';
 import { PEARSON_TOLERANCE } from '../lib/verification';
-import { claimReproduces, markersCollide, rToFraction, toleranceBand, LINE_MIN, LINE_MAX } from '../lib/heroDemo';
+import {
+  claimReproduces,
+  clampStep,
+  markersCollide,
+  rToFraction,
+  toleranceBand,
+  resolveNarration,
+  LINE_MIN,
+  LINE_MAX,
+  type NarrationCopy,
+} from '../lib/heroDemo';
 
 const ACTUAL = -0.5387; // the real recomputed r on the 14 rows
 
@@ -68,5 +78,50 @@ describe('toleranceBand (green band around the recomputed actual)', () => {
   it('clamps the band to the [−1, 0] line edges', () => {
     expect(toleranceBand(-0.99).lo).toBe(LINE_MIN); // would underflow past −1
     expect(toleranceBand(-0.005).hi).toBe(LINE_MAX); // would overflow past 0
+  });
+});
+
+describe('clampStep (click-through Next/Back index clamp)', () => {
+  const LEN = 6; // poster, claim, scan, recomputed, verdict, handoff
+
+  it('advances and retreats within range', () => {
+    expect(clampStep(0, 1, LEN)).toBe(1);
+    expect(clampStep(3, -1, LEN)).toBe(2);
+  });
+
+  it('clamps at the lower end (no Back past poster)', () => {
+    expect(clampStep(0, -1, LEN)).toBe(0);
+  });
+
+  it('clamps at the upper end (no Next past handoff)', () => {
+    expect(clampStep(LEN - 1, 1, LEN)).toBe(LEN - 1);
+  });
+});
+
+describe('resolveNarration (phase → narration beat)', () => {
+  const copy: NarrationCopy = {
+    intro: 'intro',
+    step1: 'one',
+    step2: 'two',
+    step3: 'three',
+    step4: 'four',
+    interactive: 'go',
+  };
+
+  it('shows the intro (no step) for every phase before the claim', () => {
+    for (const p of ['poster', 'idle', 'points'] as const) {
+      expect(resolveNarration(p, copy)).toEqual({ text: 'intro' });
+    }
+  });
+
+  it('numbers the four core beats 1–4 with their lines', () => {
+    expect(resolveNarration('claim', copy)).toEqual({ step: 1, text: 'one' });
+    expect(resolveNarration('scan', copy)).toEqual({ step: 2, text: 'two' });
+    expect(resolveNarration('recomputed', copy)).toEqual({ step: 3, text: 'three' });
+    expect(resolveNarration('verdict', copy)).toEqual({ step: 4, text: 'four' });
+  });
+
+  it('shows the interactive line with no step at hand-off', () => {
+    expect(resolveNarration('handoff', copy)).toEqual({ text: 'go' });
   });
 });
