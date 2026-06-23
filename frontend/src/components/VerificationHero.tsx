@@ -3,7 +3,7 @@ import exampleStory from '../data/example-story.json';
 import { site } from '../content/site';
 import { pearson } from '../lib/recompute';
 import { PEARSON_TOLERANCE } from '../lib/verification';
-import { claimReproduces, rToFraction, toleranceBand, LINE_MIN, LINE_MAX } from '../lib/heroDemo';
+import { claimReproduces, markersCollide, rToFraction, toleranceBand, LINE_MIN, LINE_MAX } from '../lib/heroDemo';
 
 /**
  * VERIFICATION HERO — the above-the-fold centerpiece that demonstrates the project's
@@ -28,6 +28,10 @@ const DATASET_ID = 'under5-rate-vs-income-2022';
 const X_FIELD = 'gdp_per_capita'; // income
 const Y_FIELD = 'rate_per_1000'; // child mortality
 const AI_CLAIM = -0.93; // the real caught fabrication from this story's history
+
+/** Verdict colors — shared by the number-line claim pin and the slider thumb (green = reproduced). */
+const VERDICT_GREEN = '#16a34a';
+const VERDICT_RED = '#dc2626';
 
 /** The cinematic timeline (ms offsets from mount). Total ~6s, then hands off to interactive. */
 const T = {
@@ -414,6 +418,10 @@ const VerdictLine: React.FC<{
 }> = ({ actual, claimed, reproduces, onClaim, copy, interactive }) => {
   const band = toleranceBand(actual);
   const pct = (r: number): number => rToFraction(r) * 100;
+  const claimColor = reproduces ? VERDICT_GREEN : VERDICT_RED;
+  // At the REPRODUCED payoff the two pins coincide — collapse to ONE matched pin so the
+  // labels never stack illegibly exactly where the demo pays off.
+  const matched = markersCollide(claimed, actual);
 
   return (
     <div className="mt-3">
@@ -427,20 +435,25 @@ const VerdictLine: React.FC<{
           aria-hidden
           data-testid="hero-tolerance-band"
         />
-        {/* Fixed recomputed marker. */}
-        <Marker pos={pct(actual)} color="var(--color-ink)" label={copy.demo.recomputedMarkerLabel} below />
-        {/* Draggable AI-claim marker (color tracks the verdict). */}
-        <Marker
-          pos={pct(claimed)}
-          color={reproduces ? '#16a34a' : '#dc2626'}
-          label={copy.demo.claimMarkerLabel}
-        />
+        {matched ? (
+          /* Matched: a single, clearly-intentional "reproduced" pin (no stacked twins). */
+          <Marker pos={pct(actual)} color={VERDICT_GREEN} label={copy.demo.verdictReproduced} />
+        ) : (
+          <>
+            {/* Fixed recomputed marker (label below the rail). */}
+            <Marker pos={pct(actual)} color="var(--color-ink)" label={copy.demo.recomputedMarkerLabel} below />
+            {/* Draggable AI-claim marker (label above; color tracks the verdict). */}
+            <Marker pos={pct(claimed)} color={claimColor} label={copy.demo.claimMarkerLabel} />
+          </>
+        )}
         {/* End labels. */}
         <span className="absolute left-0 top-9 font-mono text-[9px] text-ink-muted">{fmtR(LINE_MIN)}</span>
         <span className="absolute right-0 top-9 font-mono text-[9px] text-ink-muted">{LINE_MAX.toFixed(2)}</span>
       </div>
 
-      {/* Accessible draggable control: a range input over r ∈ [−1, 0]. */}
+      {/* The real control: a range input over r ∈ [−1, 0]. A tall (h-11 ≈ 44px HIG)
+          transparent hit area makes it comfortably draggable on touch even though the
+          visible rail above stays slim; the native thumb's color tracks the verdict. */}
       <input
         type="range"
         min={LINE_MIN}
@@ -451,7 +464,8 @@ const VerdictLine: React.FC<{
         aria-label={copy.demo.sliderLabel}
         aria-valuetext={fmtR(claimed)}
         onChange={(e) => onClaim(Number(e.target.value))}
-        className="mt-1 h-2 w-full cursor-pointer touch-none appearance-none rounded-full bg-surface-border accent-accent disabled:cursor-not-allowed"
+        className="-mt-1 h-11 w-full cursor-pointer touch-none disabled:cursor-not-allowed"
+        style={{ accentColor: claimColor }}
         data-testid="hero-claim-slider"
       />
       <div className="mt-1.5 flex items-center justify-between text-[11px] text-ink-muted">
@@ -469,7 +483,11 @@ const VerdictLine: React.FC<{
   );
 };
 
-/** A single marker pin on the number line. */
+/**
+ * A single readout marker on the number line — a flat dot, NOT a grab handle. The slider
+ * below is the real (accessible, draggable) control; these pins only report a position, so
+ * they read as quiet readout dots and don't invite a drag that does nothing.
+ */
 const Marker: React.FC<{ pos: number; color: string; label: string; below?: boolean }> = ({
   pos,
   color,
@@ -478,15 +496,13 @@ const Marker: React.FC<{ pos: number; color: string; label: string; below?: bool
 }) => (
   <div className="absolute top-0 -translate-x-1/2" style={{ left: `${pos}%` }}>
     <span
-      className={`absolute whitespace-nowrap text-[9px] font-semibold ${
-        below ? 'top-9' : 'top-0'
-      }`}
+      className={`absolute whitespace-nowrap text-[9px] font-semibold ${below ? 'top-9' : 'top-0'}`}
       style={{ color, transform: 'translateX(-50%)', left: '50%' }}
     >
       {label}
     </span>
     <span
-      className="absolute top-[22px] h-3 w-3 -translate-x-1/2 rounded-full border-2 border-surface-card"
+      className="absolute top-[23px] h-2 w-2 -translate-x-1/2 rounded-full ring-2 ring-surface-card"
       style={{ backgroundColor: color }}
     />
   </div>

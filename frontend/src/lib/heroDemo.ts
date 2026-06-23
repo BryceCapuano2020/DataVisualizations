@@ -23,6 +23,16 @@ export function claimReproduces(claimed: number, actual: number): boolean {
 }
 
 /**
+ * True iff the claim sits close enough to the recomputed value that their two number-line
+ * pins would collide — i.e. the REPRODUCED "win" state. Reuses the verdict band exactly
+ * (`claimReproduces`), so the two markers collapse to one precisely when the claim is
+ * certified: the matched state reads as a single, intentional pin, never two stacked ones.
+ */
+export function markersCollide(claimed: number, actual: number): boolean {
+  return claimReproduces(claimed, actual);
+}
+
+/**
  * Map a correlation value on [LINE_MIN, LINE_MAX] to a 0–1 fractional position on the
  * verdict number line (0 = left edge = −1, 1 = right edge = 0). Values outside the range
  * clamp to the edges so an off-scale claim still renders a marker at the boundary.

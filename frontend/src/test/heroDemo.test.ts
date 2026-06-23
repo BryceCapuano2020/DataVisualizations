@@ -6,7 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { PEARSON_TOLERANCE } from '../lib/verification';
-import { claimReproduces, rToFraction, toleranceBand, LINE_MIN, LINE_MAX } from '../lib/heroDemo';
+import { claimReproduces, markersCollide, rToFraction, toleranceBand, LINE_MIN, LINE_MAX } from '../lib/heroDemo';
 
 const ACTUAL = -0.5387; // the real recomputed r on the 14 rows
 
@@ -27,6 +27,18 @@ describe('claimReproduces (the verdict predicate)', () => {
   it('rejects just outside the band', () => {
     expect(claimReproduces(ACTUAL + PEARSON_TOLERANCE + 1e-6, ACTUAL)).toBe(false);
     expect(claimReproduces(ACTUAL - PEARSON_TOLERANCE - 1e-6, ACTUAL)).toBe(false);
+  });
+});
+
+describe('markersCollide (collapse the two pins at the reproduced payoff)', () => {
+  it('does NOT collide at the AI fabrication −0.93 (two distinct pins)', () => {
+    expect(markersCollide(-0.93, ACTUAL)).toBe(false);
+  });
+
+  it('collides exactly when the claim reproduces (matched → single pin)', () => {
+    expect(markersCollide(ACTUAL, ACTUAL)).toBe(true);
+    expect(markersCollide(ACTUAL + PEARSON_TOLERANCE - 1e-6, ACTUAL)).toBe(true);
+    expect(markersCollide(ACTUAL + PEARSON_TOLERANCE + 1e-6, ACTUAL)).toBe(false);
   });
 });
 
