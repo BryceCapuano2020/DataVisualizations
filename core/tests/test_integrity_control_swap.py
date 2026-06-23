@@ -262,5 +262,34 @@ class TestControlSwapStructural(unittest.TestCase):
         self.assertIn("stat-linkage", _checks(_fatals(integrity.run_integrity_checks(story))))
 
 
+class TestControlSwapCandidateFields(unittest.TestCase):
+    """Unit tests for the control_swap_candidate_fields exclusion logic."""
+
+    def test_residual_artifacts_excluded(self):
+        cols = [
+            {"name": "outcome", "type": "number"},
+            {"name": "focal", "type": "number"},
+            {"name": "adj1", "type": "number"},
+            {"name": "cand_a", "type": "number"},
+            {"name": "residential_broadband", "type": "number"},
+            {"name": "residual_z", "type": "number"},
+            {"name": "resid_focal", "type": "number"},
+            {"name": "residual_outcome", "type": "number"},
+        ]
+        cands = control_swap_candidate_fields(cols, "outcome", "focal", ["adj1"])
+        # Normal covariates qualify — including names that merely start with "resid"
+        # but are NOT fit artifacts (residential_*, resident_*).
+        self.assertIn("cand_a", cands)
+        self.assertIn("residential_broadband", cands)
+        # Residual artifacts are excluded (mechanically correlated with outcome)
+        self.assertNotIn("residual_z", cands)
+        self.assertNotIn("resid_focal", cands)
+        self.assertNotIn("residual_outcome", cands)
+        # Model fields are excluded
+        self.assertNotIn("outcome", cands)
+        self.assertNotIn("focal", cands)
+        self.assertNotIn("adj1", cands)
+
+
 if __name__ == "__main__":
     unittest.main()
