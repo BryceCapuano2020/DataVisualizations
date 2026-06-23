@@ -311,6 +311,20 @@ html.lenis body {
   to { stroke-dashoffset: 0; }
 }
 
+/* Verdict reveal — a quick pop so the climax lands. REJECTED adds a 2-frame shake. */
+@keyframes hero-verdict-in {
+  0% { opacity: 0; transform: scale(0.92); }
+  60% { transform: scale(1.03); }
+  100% { opacity: 1; transform: scale(1); }
+}
+@keyframes hero-verdict-in-shake {
+  0% { opacity: 0; transform: scale(0.92) translateX(0); }
+  50% { opacity: 1; transform: scale(1.03) translateX(-4px); }
+  70% { transform: scale(1) translateX(4px); }
+  85% { transform: translateX(-2px); }
+  100% { opacity: 1; transform: scale(1) translateX(0); }
+}
+
 .hero-sweep-line {
   animation: hero-sweep var(--hero-sweep-dur, 2.1s) cubic-bezier(0.4, 0, 0.2, 1) forwards;
 }
@@ -325,7 +339,13 @@ html.lenis body {
 .hero-actual-line {
   stroke-dasharray: 1;
   stroke-dashoffset: 1;
-  animation: hero-line-draw 0.8s cubic-bezier(0.45, 0.05, 0.2, 1) forwards;
+  animation: hero-line-draw 1.05s cubic-bezier(0.45, 0.05, 0.2, 1) forwards;
+}
+.hero-verdict-in {
+  animation: hero-verdict-in 0.45s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+.hero-verdict-in-shake {
+  animation: hero-verdict-in-shake 0.5s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
 }
 
 /* Reduced-motion: no sweep, no scale, no draw-on — show the lines, sequence only
@@ -337,6 +357,8 @@ html.lenis body {
     animation: none !important;
     stroke-dashoffset: 0 !important;
   }
+  .hero-verdict-in,
+  .hero-verdict-in-shake { animation: none !important; }
 }
 
 /* Respect users who prefer reduced motion: show everything, animate nothing */

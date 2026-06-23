@@ -111,6 +111,11 @@ export const site = {
       posterEyebrow: 'Live demo · 30 seconds',
       posterLede:
         'An AI claimed two things were almost perfectly linked. Watch a deterministic gate recompute it from the raw data — and reject the fabrication.',
+      /** Figure title above the scatter — the published-chart heading. */
+      chartTitle: 'Income vs. child mortality — 14 countries (2022)',
+      /** Axis titles (with units) on the scatter. */
+      xAxisLabel: 'Income — GDP per capita ($)',
+      yAxisLabel: 'Child mortality (per 1,000)',
       /** Caption beneath the scatter — truthful about the sample. */
       chartCaption: 'A real chart from a real story — child mortality vs. income, 14 countries.',
       /** The AI's claim sentence; `{value}` is the (fabricated, then draggable) r. */

@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import exampleStory from '../data/example-story.json';
 import { site } from '../content/site';
 import { pearson } from '../lib/recompute';
+import { formatValue } from '../lib/format';
 import { PEARSON_TOLERANCE } from '../lib/verification';
 import {
   claimReproduces,
@@ -58,21 +59,23 @@ interface Point {
   y: number;
 }
 
-/** SVG geometry constants for the inline scatter. */
+/** SVG geometry constants for the inline scatter. Padding leaves room for tick labels +
+    axis titles so the chart reads as a published figure (cloud stays well inside the frame). */
 const VW = 360;
-const VH = 200;
-const PAD_L = 30;
-const PAD_R = 16;
-const PAD_T = 16;
-const PAD_B = 26;
+const VH = 224;
+const PAD_L = 56;
+const PAD_R = 18;
+const PAD_T = 14;
+const PAD_B = 50;
 
 const scale = (v: number, d0: number, d1: number, p0: number, p1: number): number =>
   d1 === d0 ? (p0 + p1) / 2 : p0 + ((v - d0) / (d1 - d0)) * (p1 - p0);
 
-/** Single source of truth for the scan sweep: the CSS sweep duration AND per-point pulse delay. */
-const SCAN_DUR_S = 2.1;
+/** Single source of truth for the scan sweep: the CSS sweep duration AND per-point pulse delay.
+    Paced ~30% slower than a snappy minimum so the beat breathes without dragging. */
+const SCAN_DUR_S = 2.7;
 /** A point's pulse duration — short and restrained, well inside the sweep. */
-const PULSE_DUR_S = 0.4;
+const PULSE_DUR_S = 0.52;
 /** The sweep's start/end x in pixels (the CSS translateX runs from SWEEP_X0 to SWEEP_X1). */
 const SWEEP_X0 = PAD_L;
 const SWEEP_X1 = VW - PAD_R;
@@ -114,6 +117,23 @@ const prefersReducedMotion = (): boolean =>
   typeof window !== 'undefined' &&
   typeof window.matchMedia === 'function' &&
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/**
+ * Axis tick labels, magnitude/unit-aware via the central formatter.
+ *  - income (currency): compact thousands — "$1.5k", "$64k" — built on format.ts magnitude;
+ *  - mortality (plain): "3", "79".
+ */
+export const fmtIncomeTick = (v: number): string => {
+  if (!Number.isFinite(v)) return '—';
+  if (Math.abs(v) >= 1000) {
+    // Reuse the central plain formatter for the magnitude, then suffix "k".
+    const k = formatValue(v / 1000, { unitSpec: { kind: 'plain' }, sig: 2 });
+    return `$${k}k`;
+  }
+  return formatValue(v, { unitSpec: { kind: 'currency' } });
+};
+export const fmtMortalityTick = (v: number): string =>
+  formatValue(v, { unitSpec: { kind: 'plain' }, sig: 2 });
 
 /** Signed 2dp, proper unicode minus — "−0.54". */
 const fmtR = (n: number): string => {
@@ -207,6 +227,9 @@ export const VerificationHero: React.FC = () => {
             scanning={phase === 'scan'}
             reduced={reduced}
             pointsVisible
+            title={copy.demo.chartTitle}
+            xAxisLabel={copy.demo.xAxisLabel}
+            yAxisLabel={copy.demo.yAxisLabel}
             caption={copy.demo.chartCaption}
           />
 
@@ -274,14 +297,10 @@ export const VerificationHero: React.FC = () => {
                   )}
                 </div>
 
-                {/* Verdict badge — clean monospace, thin rule, decisive color. Revealed once the
-                    walkthrough reaches the verdict stop. */}
-                <div
-                  className={`mt-3 transition-opacity duration-500 ${showVerdict ? 'opacity-100' : 'opacity-0'}`}
-                  aria-live="polite"
-                  data-testid="hero-verdict"
-                >
-                  <VerdictBadge reproduces={reproduces} copy={copy} />
+                {/* Verdict badge — the climax. Mounted only once the walkthrough reaches the
+                    verdict stop so the entrance animation plays ON reveal (not every re-render). */}
+                <div className="mt-3" aria-live="polite" data-testid="hero-verdict">
+                  {showVerdict && <VerdictBadge reproduces={reproduces} reduced={reduced} copy={copy} />}
                 </div>
               </div>
             )}
@@ -379,25 +398,38 @@ const NavControls: React.FC<{
   );
 };
 
-/** The clean, confident verdict badge — monospace, thin rule, one decisive color. */
-const VerdictBadge: React.FC<{ reproduces: boolean; copy: typeof site.landingHero }> = ({
-  reproduces,
-  copy,
-}) => (
-  <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
-    <span
-      className={`inline-flex w-fit items-center border-l-2 px-3 py-1 font-mono text-[13px] font-bold uppercase tracking-[0.22em] ${
-        reproduces ? 'border-green-600 text-green-600' : 'border-red-600 text-red-600'
-      }`}
-      data-testid={reproduces ? 'hero-verdict-reproduced' : 'hero-verdict-rejected'}
+/**
+ * The verdict — the visual payoff of the walkthrough. A tinted band with a clear border and a
+ * large bold-mono call (REJECTED in red, REPRODUCED in green), the reason beside/below it. The
+ * one-shot entrance plays on MOUNT (the parent mounts this only on reveal): REJECTED gets a quick
+ * pop + 2-frame shake, REPRODUCED a gentle pop. Reduced-motion just appears (no animation class).
+ */
+const VerdictBadge: React.FC<{
+  reproduces: boolean;
+  reduced: boolean;
+  copy: typeof site.landingHero;
+}> = ({ reproduces, reduced, copy }) => {
+  const tone = reproduces
+    ? 'border-green-600/70 bg-green-600/10'
+    : 'border-red-600/70 bg-red-600/10';
+  const callColor = reproduces ? 'text-green-600' : 'text-red-600';
+  const anim = reduced ? '' : reproduces ? 'hero-verdict-in' : 'hero-verdict-in-shake';
+  return (
+    <div
+      className={`flex flex-col gap-2 rounded-md border px-4 py-3 sm:flex-row sm:items-center sm:gap-4 ${tone} ${anim}`}
     >
-      {reproduces ? copy.demo.verdictReproduced : copy.demo.verdictRejected}
-    </span>
-    <span className="text-[12px] leading-relaxed text-ink-muted">
-      {reproduces ? copy.demo.verdictReproducedNote : copy.demo.verdictReason}
-    </span>
-  </div>
-);
+      <span
+        className={`font-mono text-[20px] font-bold uppercase tracking-[0.22em] ${callColor} sm:text-[22px]`}
+        data-testid={reproduces ? 'hero-verdict-reproduced' : 'hero-verdict-rejected'}
+      >
+        {reproduces ? copy.demo.verdictReproduced : copy.demo.verdictRejected}
+      </span>
+      <span className="text-[12px] leading-relaxed text-ink-light">
+        {reproduces ? copy.demo.verdictReproducedNote : copy.demo.verdictReason}
+      </span>
+    </div>
+  );
+};
 
 /**
  * The fixed 14-point scatter. Points never move. Two correlation lines render where the data
@@ -417,8 +449,11 @@ const ScatterPanel: React.FC<{
   scanning: boolean;
   reduced: boolean;
   pointsVisible: boolean;
+  title: string;
+  xAxisLabel: string;
+  yAxisLabel: string;
   caption: string;
-}> = ({ points, phase, claimed, actual, scanning, reduced, pointsVisible, caption }) => {
+}> = ({ points, phase, claimed, actual, scanning, reduced, pointsVisible, title, xAxisLabel, yAxisLabel, caption }) => {
   const geom = useMemo(() => {
     const xs = points.map((p) => p.x);
     const ys = points.map((p) => p.y);
@@ -428,7 +463,7 @@ const ScatterPanel: React.FC<{
     const yMax = Math.max(...ys);
     const px = (x: number): number => scale(x, xMin, xMax, PAD_L, VW - PAD_R);
     const py = (y: number): number => scale(y, yMin, yMax, VH - PAD_B, PAD_T);
-    return { px, py, xMin, xMax };
+    return { px, py, xMin, xMax, yMin, yMax };
   }, [points]);
 
   // The two lines in pixel space (through the centroid, slope = r·σy/σx). Recomputed only when
@@ -447,8 +482,16 @@ const ScatterPanel: React.FC<{
   const showClaimLine = stop >= STOPS.indexOf('claim');
   const showActualLine = stop >= STOPS.indexOf('recomputed');
 
+  // Tick positions: min / mid / max of each data range, formatted via the central formatter.
+  const xTicks = [geom.xMin, (geom.xMin + geom.xMax) / 2, geom.xMax];
+  const yTicks = [geom.yMin, (geom.yMin + geom.yMax) / 2, geom.yMax];
+
   return (
     <figure className="m-0 overflow-hidden rounded-lg border border-surface-border bg-surface-inset">
+      {/* Published-chart title inside the figure, above the plot. */}
+      <figcaption className="border-b border-surface-border px-3 py-2 text-[12px] font-bold leading-snug text-ink">
+        {title}
+      </figcaption>
       <svg
         viewBox={`0 0 ${VW} ${VH}`}
         role="img"
@@ -463,14 +506,64 @@ const ScatterPanel: React.FC<{
           </clipPath>
         </defs>
 
-        {/* Faint axes. */}
+        {/* Axes. */}
         <line x1={PAD_L} y1={PAD_T} x2={PAD_L} y2={VH - PAD_B} stroke="var(--color-surface-border-strong)" strokeWidth={1} />
         <line x1={PAD_L} y1={VH - PAD_B} x2={VW - PAD_R} y2={VH - PAD_B} stroke="var(--color-surface-border-strong)" strokeWidth={1} />
-        <text x={PAD_L} y={VH - 8} fontSize={9} fill="var(--color-ink-muted)" className="font-mono">
-          income →
+
+        {/* X ticks (min/mid/max) — small marks + muted mono labels under the axis. */}
+        {xTicks.map((v, i) => {
+          const cx = geom.px(v);
+          return (
+            <g key={`xt-${i}`}>
+              <line x1={cx} y1={VH - PAD_B} x2={cx} y2={VH - PAD_B + 4} stroke="var(--color-surface-border-strong)" strokeWidth={1} />
+              <text
+                x={cx}
+                y={VH - PAD_B + 15}
+                fontSize={8.5}
+                fill="var(--color-ink-muted)"
+                textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}
+                className="font-mono"
+              >
+                {fmtIncomeTick(v)}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Y ticks (min/mid/max) — small marks + muted mono labels left of the axis. */}
+        {yTicks.map((v, i) => {
+          const cy = geom.py(v);
+          return (
+            <g key={`yt-${i}`}>
+              <line x1={PAD_L - 4} y1={cy} x2={PAD_L} y2={cy} stroke="var(--color-surface-border-strong)" strokeWidth={1} />
+              <text x={PAD_L - 7} y={cy + 3} fontSize={8.5} fill="var(--color-ink-muted)" textAnchor="end" className="font-mono">
+                {fmtMortalityTick(v)}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Axis titles (with units) — readable, replacing the old tiny arrows. */}
+        <text
+          x={PAD_L + (VW - PAD_R - PAD_L) / 2}
+          y={VH - 6}
+          fontSize={10}
+          fontWeight={600}
+          fill="var(--color-ink-light)"
+          textAnchor="middle"
+        >
+          {xAxisLabel}
         </text>
-        <text x={6} y={PAD_T + 4} fontSize={9} fill="var(--color-ink-muted)" className="font-mono" transform={`rotate(-90 6 ${VH / 2})`}>
-          child mortality →
+        <text
+          x={13}
+          y={PAD_T + (VH - PAD_B - PAD_T) / 2}
+          fontSize={10}
+          fontWeight={600}
+          fill="var(--color-ink-light)"
+          textAnchor="middle"
+          transform={`rotate(-90 13 ${PAD_T + (VH - PAD_B - PAD_T) / 2})`}
+        >
+          {yAxisLabel}
         </text>
 
         {/* The two correlation lines — the lie (dashed red) vs the recomputed truth (solid ink).
@@ -563,9 +656,11 @@ const ScatterPanel: React.FC<{
                 data-testid="hero-point"
                 cx={cx}
                 cy={geom.py(p.y)}
-                r={4}
+                r={5}
                 fill="var(--color-accent)"
                 fillOpacity={0.85}
+                stroke="var(--color-surface-inset)"
+                strokeWidth={0.75}
                 className={`transition-opacity duration-500 ${pulseClass}`}
                 style={
                   {
