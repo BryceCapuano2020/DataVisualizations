@@ -7,6 +7,7 @@ import type { StorySummary } from '../types/story';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
 import { VerificationHero } from '../components/VerificationHero';
+import { SpotTheLie } from '../components/SpotTheLie';
 import { DemoDataBanner } from '../components/DemoDataBanner';
 import { site } from '../content/site';
 
@@ -189,6 +190,11 @@ export const HomeFeed: React.FC = () => {
       <div ref={heroRef}>
         <VerificationHero />
       </div>
+
+      {/* Act 2 — Spot the lie: generic-AI vs Throughline, with a real live catch. */}
+      <section className={CONTAINER}>
+        <SpotTheLie />
+      </section>
 
       <main ref={mainRef} className={`${CONTAINER} py-12 sm:py-14`}>
         {usingMock && <DemoDataBanner className="mb-10" />}
