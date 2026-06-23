@@ -50,6 +50,49 @@ export function toleranceBand(actual: number): { lo: number; hi: number } {
   };
 }
 
+/** Two data-space endpoints of a line; consumed by the hero scatter's px()/py() scales. */
+export interface LineEndpoints {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+}
+
+/**
+ * The least-squares line a correlation `r` IMPLIES, in the data's original units: it passes
+ * through the centroid (x̄, ȳ) with slope r·(σy/σx) (population std). This is honest — it is
+ * literally "the line this correlation strength would draw" — so plotting the AI's claimed r
+ * beside the recomputed r shows the fabrication as the GAP between two lines over the cloud.
+ *
+ * Returns the line's endpoints at `xMin` and `xMax`. Guards a degenerate σx===0 (all x equal)
+ * by returning a horizontal line at ȳ — no division by zero, no NaN.
+ */
+export function correlationLineEndpoints(
+  points: { x: number; y: number }[],
+  r: number,
+  xMin: number,
+  xMax: number,
+): LineEndpoints {
+  const n = points.length;
+  if (n === 0) return { x1: xMin, y1: 0, x2: xMax, y2: 0 };
+
+  const xBar = points.reduce((s, p) => s + p.x, 0) / n;
+  const yBar = points.reduce((s, p) => s + p.y, 0) / n;
+  const varX = points.reduce((s, p) => s + (p.x - xBar) ** 2, 0) / n;
+  const varY = points.reduce((s, p) => s + (p.y - yBar) ** 2, 0) / n;
+  const sigmaX = Math.sqrt(varX);
+  const sigmaY = Math.sqrt(varY);
+
+  // σx===0 ⇒ slope undefined; the only honest line is flat at the mean.
+  const slope = sigmaX === 0 ? 0 : r * (sigmaY / sigmaX);
+  return {
+    x1: xMin,
+    y1: yBar + slope * (xMin - xBar),
+    x2: xMax,
+    y2: yBar + slope * (xMax - xBar),
+  };
+}
+
 /**
  * Clamp a walkthrough step index to a valid position in a list of `len` stops, shifted by
  * `delta` (e.g. +1 for Next, −1 for Back). Pure index math so the click-through navigation

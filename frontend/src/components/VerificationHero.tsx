@@ -6,6 +6,7 @@ import { PEARSON_TOLERANCE } from '../lib/verification';
 import {
   claimReproduces,
   clampStep,
+  correlationLineEndpoints,
   markersCollide,
   rToFraction,
   toleranceBand,
@@ -68,13 +69,20 @@ const PAD_B = 26;
 const scale = (v: number, d0: number, d1: number, p0: number, p1: number): number =>
   d1 === d0 ? (p0 + p1) / 2 : p0 + ((v - d0) / (d1 - d0)) * (p1 - p0);
 
-/** Single source of truth for the scan sweep: line `<animate dur>` AND per-point pulse timing. */
+/** Single source of truth for the scan sweep: the CSS sweep duration AND per-point pulse delay. */
 const SCAN_DUR_S = 2.1;
 /** A point's pulse duration — short and restrained, well inside the sweep. */
-const PULSE_DUR_S = 0.35;
-/** The sweep's start/end x in pixels (mirrors the scan-line `from`/`to`). */
+const PULSE_DUR_S = 0.4;
+/** The sweep's start/end x in pixels (the CSS translateX runs from SWEEP_X0 to SWEEP_X1). */
 const SWEEP_X0 = PAD_L;
 const SWEEP_X1 = VW - PAD_R;
+
+/** The plot rect both correlation lines are clipped to (a steep line can't escape the axes). */
+const PLOT_CLIP_ID = 'hero-plot-clip';
+
+/** Line colors: the AI's unverified claim reads in alarm red; the recomputed truth in ink. */
+const CLAIM_LINE_COLOR = VERDICT_RED;
+const ACTUAL_LINE_COLOR = 'var(--color-ink)';
 
 /**
  * When the left→right sweep crosses a point at pixel-x `cx`, in seconds from sweep start.
@@ -193,6 +201,8 @@ export const VerificationHero: React.FC = () => {
               poster on (chart never blank); the sweep animates only on the scan stop. */}
           <ScatterPanel
             points={points}
+            phase={phase}
+            claimed={shownClaim}
             actual={actual}
             scanning={phase === 'scan'}
             reduced={reduced}
@@ -377,15 +387,26 @@ const VerdictBadge: React.FC<{ reproduces: boolean; copy: typeof site.landingHer
   </div>
 );
 
-/** The fixed 14-point scatter with a sweeping scan-line. Points never move. */
+/**
+ * The fixed 14-point scatter. Points never move. Two correlation lines render where the data
+ * lives — the AI's CLAIMED r (dashed, red) and the recomputed ACTUAL r (solid, ink) — and the
+ * GAP between them over the cloud IS the visual of the fabrication. On the scan stop a CSS
+ * sweep travels left→right and each point lights up as it's crossed.
+ *
+ * All scan motion is CSS keyframes (index.css), NOT SVG SMIL: SMIL begin offsets are relative
+ * to the SVG document timeline (page-old), so they'd be in the past by the time the viewer
+ * reaches the scan step and paint a frozen end-state. CSS animations start on mount/keychange.
+ */
 const ScatterPanel: React.FC<{
   points: Point[];
+  phase: Phase;
+  claimed: number;
   actual: number;
   scanning: boolean;
   reduced: boolean;
   pointsVisible: boolean;
   caption: string;
-}> = ({ points, scanning, reduced, pointsVisible, caption }) => {
+}> = ({ points, phase, claimed, actual, scanning, reduced, pointsVisible, caption }) => {
   const geom = useMemo(() => {
     const xs = points.map((p) => p.x);
     const ys = points.map((p) => p.y);
@@ -395,8 +416,24 @@ const ScatterPanel: React.FC<{
     const yMax = Math.max(...ys);
     const px = (x: number): number => scale(x, xMin, xMax, PAD_L, VW - PAD_R);
     const py = (y: number): number => scale(y, yMin, yMax, VH - PAD_B, PAD_T);
-    return { px, py };
+    return { px, py, xMin, xMax };
   }, [points]);
+
+  // The two lines in pixel space (through the centroid, slope = r·σy/σx). Recomputed only when
+  // the geometry or the relevant r changes; both clipped to the plot rect on render.
+  const claimLine = useMemo(
+    () => correlationLineEndpoints(points, claimed, geom.xMin, geom.xMax),
+    [points, claimed, geom.xMin, geom.xMax],
+  );
+  const actualLine = useMemo(
+    () => correlationLineEndpoints(points, actual, geom.xMin, geom.xMax),
+    [points, actual, geom.xMin, geom.xMax],
+  );
+
+  // Monotone reveal mirroring the parent's at(): claim line from `claim` on, actual from `recomputed` on.
+  const stop = STOPS.indexOf(phase);
+  const showClaimLine = stop >= STOPS.indexOf('claim');
+  const showActualLine = stop >= STOPS.indexOf('recomputed');
 
   return (
     <figure className="m-0 overflow-hidden rounded-lg border border-surface-border bg-surface-inset">
@@ -407,6 +444,13 @@ const ScatterPanel: React.FC<{
         className="block h-auto w-full"
         preserveAspectRatio="xMidYMid meet"
       >
+        {/* Clip both correlation lines to the plot rect so a steep line can't escape the axes. */}
+        <defs>
+          <clipPath id={PLOT_CLIP_ID}>
+            <rect x={PAD_L} y={PAD_T} width={VW - PAD_R - PAD_L} height={VH - PAD_B - PAD_T} />
+          </clipPath>
+        </defs>
+
         {/* Faint axes. */}
         <line x1={PAD_L} y1={PAD_T} x2={PAD_L} y2={VH - PAD_B} stroke="var(--color-surface-border-strong)" strokeWidth={1} />
         <line x1={PAD_L} y1={VH - PAD_B} x2={VW - PAD_R} y2={VH - PAD_B} stroke="var(--color-surface-border-strong)" strokeWidth={1} />
@@ -417,83 +461,112 @@ const ScatterPanel: React.FC<{
           child mortality →
         </text>
 
-        {/* The traveling scan-line (forensic register, restrained). Sweeps once on the scan
-            stop. HIGH-MOTION (positional translation) → live mode ONLY; reduced-motion users
-            opt out of the sweep and instead get the in-place brightness pulse below. */}
-        {scanning && !reduced && (
-          <line
-            data-testid="hero-scanline"
-            x1={PAD_L}
-            y1={PAD_T}
-            x2={PAD_L}
-            y2={VH - PAD_B}
-            stroke="var(--color-accent)"
-            strokeWidth={1.5}
-          >
-            <animate attributeName="x1" from={SWEEP_X0} to={SWEEP_X1} dur={`${SCAN_DUR_S}s`} fill="freeze" />
-            <animate attributeName="x2" from={SWEEP_X0} to={SWEEP_X1} dur={`${SCAN_DUR_S}s`} fill="freeze" />
-          </line>
-        )}
+        {/* The two correlation lines — the lie (dashed red) vs the recomputed truth (solid ink).
+            Both clipped to the plot. The actual line draws on when it appears. */}
+        <g clipPath={`url(#${PLOT_CLIP_ID})`}>
+          {showClaimLine && (
+            <line
+              data-testid="hero-claim-line"
+              x1={geom.px(claimLine.x1)}
+              y1={geom.py(claimLine.y1)}
+              x2={geom.px(claimLine.x2)}
+              y2={geom.py(claimLine.y2)}
+              stroke={CLAIM_LINE_COLOR}
+              strokeWidth={2}
+              strokeDasharray="5 4"
+              strokeLinecap="round"
+              opacity={0.95}
+            />
+          )}
+          {showActualLine && (
+            <line
+              key={`hero-actual-line-${phase}`}
+              data-testid="hero-actual-line"
+              className={reduced ? undefined : 'hero-actual-line'}
+              pathLength={1}
+              x1={geom.px(actualLine.x1)}
+              y1={geom.py(actualLine.y1)}
+              x2={geom.px(actualLine.x2)}
+              y2={geom.py(actualLine.y2)}
+              stroke={ACTUAL_LINE_COLOR}
+              strokeWidth={2.5}
+              strokeLinecap="round"
+            />
+          )}
+        </g>
 
-        {/* Per-point sweep ring: as the scan-line crosses each point it lights up with a faint
-            EXPANDING ring (radius/scale change) in left→right order. High-motion → live only;
-            the reduced-motion pulse below substitutes a no-translation brightness flash.
-            Keyed so `begin` offsets restart cleanly on every (re-)entry of the scan stop. */}
+        {/* The traveling scan-line. CSS translateX sweep (--hero-sweep-dx) keyed per scan entry so
+            it replays on re-entry. HIGH-MOTION → live only; reduced-motion hides it (CSS) and
+            relies on the in-place point brighten below. A faint trailing glow sells the "scan". */}
         {scanning && !reduced && (
-          <g key="hero-scan-pulse" data-testid="hero-scan-pulse">
-            {points.map((p, i) => {
-              const cx = geom.px(p.x);
-              const cy = geom.py(p.y);
-              const begin = `${pointPulseDelay(cx).toFixed(3)}s`;
-              return (
-                <circle key={p.country || i} cx={cx} cy={cy} r={4} fill="none" stroke="var(--color-accent)" strokeWidth={1.5} opacity={0}>
-                  {/* Expanding faint ring that fades back to nothing. */}
-                  <animate attributeName="r" from={4} to={9} dur={`${PULSE_DUR_S}s`} begin={begin} fill="remove" />
-                  <animate attributeName="opacity" values="0.7;0" dur={`${PULSE_DUR_S}s`} begin={begin} fill="remove" />
-                </circle>
-              );
-            })}
+          <g
+            key={`hero-sweep-${phase}`}
+            className="hero-sweep-line"
+            style={
+              {
+                ['--hero-sweep-dx' as string]: `${SWEEP_X1 - SWEEP_X0}px`,
+                ['--hero-sweep-dur' as string]: `${SCAN_DUR_S}s`,
+              } as React.CSSProperties
+            }
+          >
+            <defs>
+              <linearGradient id="hero-sweep-glow" x1="0" x2="1" y1="0" y2="0">
+                <stop offset="0%" stopColor="var(--color-accent)" stopOpacity={0} />
+                <stop offset="100%" stopColor="var(--color-accent)" stopOpacity={0.28} />
+              </linearGradient>
+            </defs>
+            <rect
+              x={SWEEP_X0 - 14}
+              y={PAD_T}
+              width={14}
+              height={VH - PAD_B - PAD_T}
+              fill="url(#hero-sweep-glow)"
+            />
+            <line
+              data-testid="hero-scanline"
+              x1={SWEEP_X0}
+              y1={PAD_T}
+              x2={SWEEP_X0}
+              y2={VH - PAD_B}
+              stroke="var(--color-accent)"
+              strokeWidth={2}
+            />
           </g>
         )}
 
-        {/* The 14 fixed points. The "every point is re-checked" beat plays on BOTH paths:
-            - live: a brief radius bump as the sweep crosses each point (returns to r=4);
-            - reduced-motion: a gentle in-place opacity brighten/dim (NO position/scale change)
-              sequenced left→right via the same pointPulseDelay timing — visible feedback that
-              every point is re-checked, without the motion reduced-motion users opted out of.
-            Keyed so the SMIL `begin` offsets restart cleanly on each (re-)entry of the scan. */}
-        {points.map((p, i) => {
-          const cx = geom.px(p.x);
-          const begin = `${pointPulseDelay(cx).toFixed(3)}s`;
-          return (
-            <circle
-              key={p.country || i}
-              data-testid="hero-point"
-              cx={cx}
-              cy={geom.py(p.y)}
-              r={4}
-              fill="var(--color-accent)"
-              fillOpacity={0.85}
-              className="transition-opacity duration-500"
-              style={{ opacity: pointsVisible ? 1 : 0, transitionDelay: `${i * 35}ms` }}
-            >
-              {scanning && !reduced && (
-                <animate key="bump" attributeName="r" values="4;7;4" dur={`${PULSE_DUR_S}s`} begin={begin} fill="remove" />
-              )}
-              {scanning && reduced && (
-                <animate
-                  key="reduced-pulse"
-                  data-testid="hero-reduced-pulse"
-                  attributeName="fill-opacity"
-                  values="0.85;1;0.4;0.85"
-                  dur={`${PULSE_DUR_S}s`}
-                  begin={begin}
-                  fill="remove"
-                />
-              )}
-            </circle>
-          );
-        })}
+        {/* The 14 fixed points. On the scan stop each point is checked left→right via a CSS
+            animation-delay proportional to its x (pointPulseDelay):
+            - live: a brief scale + brightness pulse (hero-point-pulse);
+            - reduced-motion: an in-place brightness brighten/dim (hero-point-pulse-reduced),
+              no translate/scale.
+            The group is keyed per scan entry so the CSS animations restart on re-entry. */}
+        <g key={scanning ? `hero-points-scan-${phase}` : 'hero-points'} data-testid="hero-scan-pulse">
+          {points.map((p, i) => {
+            const cx = geom.px(p.x);
+            const delay = `${pointPulseDelay(cx).toFixed(3)}s`;
+            const pulseClass = scanning ? (reduced ? 'hero-point-pulse-reduced' : 'hero-point-pulse') : '';
+            return (
+              <circle
+                key={p.country || i}
+                data-testid="hero-point"
+                cx={cx}
+                cy={geom.py(p.y)}
+                r={4}
+                fill="var(--color-accent)"
+                fillOpacity={0.85}
+                className={`transition-opacity duration-500 ${pulseClass}`}
+                style={
+                  {
+                    opacity: pointsVisible ? 1 : 0,
+                    transitionDelay: `${i * 35}ms`,
+                    ['--hero-pulse-delay' as string]: delay,
+                    ['--hero-pulse-dur' as string]: `${PULSE_DUR_S}s`,
+                  } as React.CSSProperties
+                }
+              />
+            );
+          })}
+        </g>
       </svg>
       <figcaption className="border-t border-surface-border px-3 py-2 text-[11px] leading-snug text-ink-muted">
         {caption}

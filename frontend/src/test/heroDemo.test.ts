@@ -10,6 +10,7 @@ import { pointPulseDelay } from '../components/VerificationHero';
 import {
   claimReproduces,
   clampStep,
+  correlationLineEndpoints,
   markersCollide,
   rToFraction,
   toleranceBand,
@@ -79,6 +80,50 @@ describe('toleranceBand (green band around the recomputed actual)', () => {
   it('clamps the band to the [−1, 0] line edges', () => {
     expect(toleranceBand(-0.99).lo).toBe(LINE_MIN); // would underflow past −1
     expect(toleranceBand(-0.005).hi).toBe(LINE_MAX); // would overflow past 0
+  });
+});
+
+describe('correlationLineEndpoints (the line a correlation implies)', () => {
+  // A symmetric cloud with x̄=2, ȳ=2 and equal σ on both axes.
+  const cloud = [
+    { x: 1, y: 1 },
+    { x: 2, y: 2 },
+    { x: 3, y: 3 },
+    { x: 2, y: 1 },
+    { x: 2, y: 3 },
+  ];
+
+  it('r=0 → a horizontal line at ȳ', () => {
+    const { y1, y2 } = correlationLineEndpoints(cloud, 0, 0, 4);
+    expect(y1).toBeCloseTo(2, 10); // ȳ
+    expect(y2).toBeCloseTo(2, 10);
+  });
+
+  it('passes through the centroid (x̄, ȳ)', () => {
+    const { x1, y1, x2, y2 } = correlationLineEndpoints(cloud, -0.8, 0, 4);
+    const slope = (y2 - y1) / (x2 - x1);
+    const yAtXbar = y1 + slope * (2 - x1); // x̄ = 2
+    expect(yAtXbar).toBeCloseTo(2, 10); // ȳ = 2
+  });
+
+  it('steeper |r| ⇒ steeper slope (same sign)', () => {
+    const shallow = correlationLineEndpoints(cloud, -0.4, 0, 4);
+    const steep = correlationLineEndpoints(cloud, -0.9, 0, 4);
+    const slopeOf = (e: { x1: number; y1: number; x2: number; y2: number }) =>
+      (e.y2 - e.y1) / (e.x2 - e.x1);
+    expect(slopeOf(steep)).toBeLessThan(slopeOf(shallow)); // both negative; steeper = more negative
+    expect(Math.abs(slopeOf(steep))).toBeGreaterThan(Math.abs(slopeOf(shallow)));
+  });
+
+  it('guards σx===0 (all x equal) with a flat line at ȳ, no NaN', () => {
+    const vertical = [
+      { x: 5, y: 1 },
+      { x: 5, y: 3 },
+    ];
+    const { y1, y2 } = correlationLineEndpoints(vertical, -0.93, 0, 10);
+    expect(y1).toBe(2); // ȳ
+    expect(y2).toBe(2);
+    expect(Number.isNaN(y1)).toBe(false);
   });
 });
 

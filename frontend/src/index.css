@@ -271,6 +271,74 @@ html.lenis body {
 @keyframes chart-fade { to { opacity: 1; } }
 @keyframes chart-grow { to { transform: scaleX(1); } }
 
+/* ---------------------------------------------------------------------------
+ * VerificationHero scatter — scan/recompute motion, CSS-driven.
+ * These MUST be CSS (not SVG SMIL): the hero's <animate> elements only mount when
+ * the viewer reaches the scan step — often 10s+ after load — by which time SMIL's
+ * begin offsets (relative to the page-old SVG document timeline) are already in the
+ * past, so the browser paints the frozen end-state and nothing visibly moves. A CSS
+ * animation starts when its element/class mounts, so it plays every time, however
+ * long the page has been open. The scan group is React-keyed per scan entry to
+ * replay cleanly on re-entry.
+ * ------------------------------------------------------------------------- */
+
+/* The traveling scan-line sweeps the plot left→right once. translateX is offset in
+   px via a CSS var so the keyframe stays geometry-agnostic. */
+@keyframes hero-sweep {
+  from { transform: translateX(0); }
+  to { transform: translateX(var(--hero-sweep-dx)); }
+}
+
+/* A point lights up as the sweep crosses it: a brief scale + brightness bump that
+   settles back. transform-box/origin pin the scale to the point's own center. */
+@keyframes hero-point-pulse {
+  0% { transform: scale(1); filter: none; }
+  45% { transform: scale(1.85); filter: brightness(1.5); }
+  100% { transform: scale(1); filter: none; }
+}
+
+/* Reduced-motion substitute: the same left→right "checked" sequence with NO
+   translate/scale — only an in-place brightness brighten/dim. */
+@keyframes hero-point-pulse-reduced {
+  0% { opacity: 0.85; }
+  45% { opacity: 1; }
+  70% { opacity: 0.45; }
+  100% { opacity: 0.85; }
+}
+
+/* The recomputed correlation line draws on from x̄ outward (pathLength=1 stamped). */
+@keyframes hero-line-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+.hero-sweep-line {
+  animation: hero-sweep var(--hero-sweep-dur, 2.1s) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+.hero-point-pulse {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: hero-point-pulse var(--hero-pulse-dur, 0.4s) ease-out var(--hero-pulse-delay, 0s) both;
+}
+.hero-point-pulse-reduced {
+  animation: hero-point-pulse-reduced var(--hero-pulse-dur, 0.4s) ease-in-out var(--hero-pulse-delay, 0s) both;
+}
+.hero-actual-line {
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: hero-line-draw 0.8s cubic-bezier(0.45, 0.05, 0.2, 1) forwards;
+}
+
+/* Reduced-motion: no sweep, no scale, no draw-on — show the lines, sequence only
+   an in-place brightness check. */
+@media (prefers-reduced-motion: reduce) {
+  .hero-sweep-line { display: none; }
+  .hero-point-pulse { animation: none !important; transform: none !important; }
+  .hero-actual-line {
+    animation: none !important;
+    stroke-dashoffset: 0 !important;
+  }
+}
+
 /* Respect users who prefer reduced motion: show everything, animate nothing */
 @media (prefers-reduced-motion: reduce) {
   .chart-embed,
