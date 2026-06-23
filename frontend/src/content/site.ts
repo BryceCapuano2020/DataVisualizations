@@ -67,14 +67,14 @@ export const site = {
    * from the shipped rows — none live here.
    */
   landingHero: {
-    /** Two-line headline — the thesis in the author's own voice. */
-    headlineLine1: "I don't trust the AI's numbers.",
-    headlineLine2: 'So I recompute every one of them.',
+    /** Two-line headline — the product thesis (line 2 renders in the accent color). */
+    headlineLine1: 'Data journalism you can',
+    headlineLine2: 'check, line by line.',
     /** The plain-language value proposition. */
     valueProp:
-      "AI models make up statistics. Ask one to analyze data and it'll confidently report a correlation or a percentage the data doesn't actually support. So I don't trust what it writes: every number an AI produces here ships with the raw rows behind it, and before a story can publish, a deterministic program re-runs that exact calculation on those rows. If the AI's number doesn't reproduce, the story is rejected — automatically. No second AI, no human spot-check. Just arithmetic, which can't be talked into lying.",
+      'Throughline publishes AI-written stories — then recomputes every statistic from its raw source before it goes live. If a number doesn’t reproduce, the story is rejected, automatically.',
     /** The small cue inviting the reader to watch the cinematic. */
-    watchCue: 'Watch it catch one ↓',
+    watchCue: 'Watch the gate catch a real one ↓',
     /** The START button on the poster — begins the click-through walkthrough. */
     play: 'See the gate catch a fabrication →',
     /** Walkthrough navigation controls (click-through, viewer-paced). */
@@ -107,6 +107,10 @@ export const site = {
     },
     /** The cinematic + interactive demo copy. */
     demo: {
+      /** Poster (first-load) framing — orients the guest before the walkthrough starts. */
+      posterEyebrow: 'Live demo · 30 seconds',
+      posterLede:
+        'An AI claimed two things were almost perfectly linked. Watch a deterministic gate recompute it from the raw data — and reject the fabrication.',
       /** Caption beneath the scatter — truthful about the sample. */
       chartCaption: 'A real chart from a real story — child mortality vs. income, 14 countries.',
       /** The AI's claim sentence; `{value}` is the (fabricated, then draggable) r. */

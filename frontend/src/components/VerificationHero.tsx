@@ -212,58 +212,70 @@ export const VerificationHero: React.FC = () => {
 
           {/* The verdict instrument (right): claim, recompute readout, verdict, number line. */}
           <div className="flex flex-col gap-4">
-            {/* The AI's claim. */}
-            <div
-              className={`rounded-lg border border-surface-border bg-surface-card p-4 transition-opacity duration-500 ${
-                at('claim') ? 'opacity-100' : 'opacity-0'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <span className="inline-flex items-center rounded-full bg-surface-inset px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-muted">
-                  {copy.demo.aiLabel}
-                </span>
-                <span className="text-[11px] uppercase tracking-[0.14em] text-ink-muted">
-                  {interactive ? copy.demo.claimLabel : ''}
-                </span>
+            {/* Poster framing: on first load there is no claim/verdict content yet, so instead of
+                empty bordered cards we show an inviting eyebrow + lede above the START button — the
+                whole right column reads as one purposeful "press play" unit. */}
+            {isPoster && (
+              <div className="flex flex-col gap-3">
+                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">
+                  {copy.demo.posterEyebrow}
+                </p>
+                <p className="font-serif text-[15px] leading-relaxed text-ink-light sm:text-base">
+                  {copy.demo.posterLede}
+                </p>
               </div>
-              <p className="mt-2 font-serif text-[15px] leading-snug text-ink-light">
-                {interactive ? (
-                  <>
-                    {copy.demo.claimLabel}{' '}
-                    <span className="font-semibold tabular-nums text-ink" data-testid="hero-claim-value">
-                      {fmtR(claimed)}
-                    </span>
-                  </>
-                ) : (
-                  claimText
-                )}
-              </p>
-            </div>
+            )}
 
-            {/* The recompute readout + verdict. */}
-            <div className="rounded-lg border border-surface-border bg-surface-card p-4">
-              {/* Scan / recompute line. */}
-              <div className="flex items-center gap-2 text-[12px] text-ink-muted" aria-live="polite">
-                {phase === 'scan' ? (
-                  <>
-                    <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
-                    <span className="font-mono">{copy.demo.recomputing}</span>
-                  </>
-                ) : at('recomputed') ? (
-                  <span className="font-mono">
-                    {copy.demo.actualLabel}{' '}
-                    <span className="font-semibold tabular-nums text-ink" data-testid="hero-actual-value">
-                      {fmtR(actual)}
-                    </span>
+            {/* The AI's claim — bordered card renders only once the claim phase has content. */}
+            {at('claim') && (
+              <div className="rounded-lg border border-surface-border bg-surface-card p-4">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center rounded-full bg-surface-inset px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-muted">
+                    {copy.demo.aiLabel}
                   </span>
-                ) : (
-                  <span className="opacity-0">{copy.demo.recomputing}</span>
-                )}
+                  <span className="text-[11px] uppercase tracking-[0.14em] text-ink-muted">
+                    {interactive ? copy.demo.claimLabel : ''}
+                  </span>
+                </div>
+                <p className="mt-2 font-serif text-[15px] leading-snug text-ink-light">
+                  {interactive ? (
+                    <>
+                      {copy.demo.claimLabel}{' '}
+                      <span className="font-semibold tabular-nums text-ink" data-testid="hero-claim-value">
+                        {fmtR(claimed)}
+                      </span>
+                    </>
+                  ) : (
+                    claimText
+                  )}
+                </p>
               </div>
+            )}
 
-              {/* Verdict badge — clean monospace, thin rule, decisive color. Revealed once the
-                  walkthrough reaches the verdict stop; hidden (but mounted) on the poster. */}
-              {!isPoster && (
+            {/* The recompute readout + verdict — bordered card renders only once the scan begins. */}
+            {at('scan') && (
+              <div className="rounded-lg border border-surface-border bg-surface-card p-4">
+                {/* Scan / recompute line. */}
+                <div className="flex items-center gap-2 text-[12px] text-ink-muted" aria-live="polite">
+                  {phase === 'scan' ? (
+                    <>
+                      <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
+                      <span className="font-mono">{copy.demo.recomputing}</span>
+                    </>
+                  ) : at('recomputed') ? (
+                    <span className="font-mono">
+                      {copy.demo.actualLabel}{' '}
+                      <span className="font-semibold tabular-nums text-ink" data-testid="hero-actual-value">
+                        {fmtR(actual)}
+                      </span>
+                    </span>
+                  ) : (
+                    <span className="opacity-0">{copy.demo.recomputing}</span>
+                  )}
+                </div>
+
+                {/* Verdict badge — clean monospace, thin rule, decisive color. Revealed once the
+                    walkthrough reaches the verdict stop. */}
                 <div
                   className={`mt-3 transition-opacity duration-500 ${showVerdict ? 'opacity-100' : 'opacity-0'}`}
                   aria-live="polite"
@@ -271,8 +283,8 @@ export const VerificationHero: React.FC = () => {
                 >
                   <VerdictBadge reproduces={reproduces} copy={copy} />
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Interactive: the verdict number line. Revealed at hand-off. */}
             <div
