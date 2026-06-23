@@ -24,11 +24,11 @@ import {
  *   3. interactive controls — drag the AI's CLAIMED r; the 14 points and the recomputed
  *      actual NEVER move, only the claim does ("the data doesn't move — only the lie does").
  *
- * The walkthrough does NOT autoplay: a first session visit lands on a static POSTER (points
- * visible + a START button), giving the reader a beat to orient, then advances only on click.
- * Once the viewer reaches the interactive hand-off, a sessionStorage flag skips the poster on
- * later visits (straight to the interactive end-state). `prefers-reduced-motion` starts at the
- * end-state too and renders the scan stop without the moving scan-line.
+ * The walkthrough does NOT autoplay: EVERY load lands on a static POSTER (points visible +
+ * a START button), giving the reader a beat to orient, then advances only on click. The
+ * walkthrough is the hero's entire point, so it is always reachable — no skip on return
+ * visits, and `prefers-reduced-motion` still steps through every beat (the step-2 scan plays
+ * a gentle in-place highlight instead of the traveling sweep — see ScatterPanel).
  *
  * The actual r is recomputed live from the shipped rows via the shared `pearson` core (never
  * hardcoded), and the verdict reuses the gate's `PEARSON_TOLERANCE`.
@@ -50,26 +50,6 @@ const VERDICT_RED = '#dc2626';
  */
 type Phase = 'poster' | 'claim' | 'scan' | 'recomputed' | 'verdict' | 'handoff';
 const STOPS: Phase[] = ['poster', 'claim', 'scan', 'recomputed', 'verdict', 'handoff'];
-const HANDOFF_INDEX = STOPS.indexOf('handoff');
-
-/** Once the walkthrough reaches the interactive hand-off, skip the poster for the session. */
-const SEEN_KEY = 'throughline.hero.seen';
-
-const hasSeenCinematic = (): boolean => {
-  try {
-    return typeof sessionStorage !== 'undefined' && sessionStorage.getItem(SEEN_KEY) === '1';
-  } catch {
-    return false; // private-mode / blocked storage → treat as a fresh visit
-  }
-};
-
-const markCinematicSeen = (): void => {
-  try {
-    sessionStorage?.setItem(SEEN_KEY, '1');
-  } catch {
-    /* storage blocked — degrade to per-mount poster, no throw */
-  }
-};
 
 interface Point {
   country: string;
@@ -144,21 +124,14 @@ export const VerificationHero: React.FC = () => {
   // The visitor's claimed r — the ONLY mutable value. Starts at the AI's fabrication.
   const [claimed, setClaimed] = useState<number>(AI_CLAIM);
 
-  // The walkthrough position. Reduced-motion OR a return visit this session → start at the
-  // interactive end-state; otherwise the static poster, awaiting a START click.
-  const [stopIndex, setStopIndex] = useState<number>(() =>
-    reduced || hasSeenCinematic() ? HANDOFF_INDEX : 0,
-  );
+  // The walkthrough position. ALWAYS starts at the static poster — the walkthrough is the
+  // hero's whole point, so every visitor (including reduced-motion and return visits) gets it.
+  const [stopIndex, setStopIndex] = useState<number>(0);
   const phase = STOPS[stopIndex];
 
-  // Advance/retreat by one stop, clamped to the ends. Reaching the hand-off marks the
-  // walkthrough seen (skips the poster on the next visit this session).
-  const goTo = (next: number): void => {
-    setStopIndex(next);
-    if (STOPS[next] === 'handoff') markCinematicSeen();
-  };
-  const next = (): void => goTo(clampStep(stopIndex, 1, STOPS.length));
-  const back = (): void => goTo(clampStep(stopIndex, -1, STOPS.length));
+  // Advance/retreat by one stop, clamped to the ends.
+  const next = (): void => setStopIndex(clampStep(stopIndex, 1, STOPS.length));
+  const back = (): void => setStopIndex(clampStep(stopIndex, -1, STOPS.length));
   const restart = (): void => setStopIndex(STOPS.indexOf('claim')); // replay from step 1
 
   if (points.length === 0 || actual === null) return null; // defensive: nothing to demo
@@ -261,7 +234,7 @@ export const VerificationHero: React.FC = () => {
             <div className="rounded-lg border border-surface-border bg-surface-card p-4">
               {/* Scan / recompute line. */}
               <div className="flex items-center gap-2 text-[12px] text-ink-muted" aria-live="polite">
-                {phase === 'scan' && !reduced ? (
+                {phase === 'scan' ? (
                   <>
                     <span className="inline-block h-1.5 w-1.5 animate-pulse rounded-full bg-accent" />
                     <span className="font-mono">{copy.demo.recomputing}</span>
@@ -444,31 +417,28 @@ const ScatterPanel: React.FC<{
           child mortality →
         </text>
 
-        {/* The scan-line (forensic register, restrained). Sweeps once on the scan stop;
-            under prefers-reduced-motion it renders static (centered), never animating. */}
-        {scanning && (
+        {/* The traveling scan-line (forensic register, restrained). Sweeps once on the scan
+            stop. HIGH-MOTION (positional translation) → live mode ONLY; reduced-motion users
+            opt out of the sweep and instead get the in-place brightness pulse below. */}
+        {scanning && !reduced && (
           <line
             data-testid="hero-scanline"
-            x1={reduced ? (PAD_L + VW - PAD_R) / 2 : PAD_L}
+            x1={PAD_L}
             y1={PAD_T}
-            x2={reduced ? (PAD_L + VW - PAD_R) / 2 : PAD_L}
+            x2={PAD_L}
             y2={VH - PAD_B}
             stroke="var(--color-accent)"
             strokeWidth={1.5}
           >
-            {!reduced && (
-              <>
-                <animate attributeName="x1" from={SWEEP_X0} to={SWEEP_X1} dur={`${SCAN_DUR_S}s`} fill="freeze" />
-                <animate attributeName="x2" from={SWEEP_X0} to={SWEEP_X1} dur={`${SCAN_DUR_S}s`} fill="freeze" />
-              </>
-            )}
+            <animate attributeName="x1" from={SWEEP_X0} to={SWEEP_X1} dur={`${SCAN_DUR_S}s`} fill="freeze" />
+            <animate attributeName="x2" from={SWEEP_X0} to={SWEEP_X1} dur={`${SCAN_DUR_S}s`} fill="freeze" />
           </line>
         )}
 
-        {/* Per-point sweep pulse: as the scan-line crosses each point, it briefly lights up
-            (faint expanding ring + a small radius bump) in left→right order, reinforcing that
-            EVERY one of the 14 real points is re-checked. Gated on the live (non-reduced) scan;
-            keyed so `begin` offsets restart cleanly on every (re-)entry of the scan stop. */}
+        {/* Per-point sweep ring: as the scan-line crosses each point it lights up with a faint
+            EXPANDING ring (radius/scale change) in left→right order. High-motion → live only;
+            the reduced-motion pulse below substitutes a no-translation brightness flash.
+            Keyed so `begin` offsets restart cleanly on every (re-)entry of the scan stop. */}
         {scanning && !reduced && (
           <g key="hero-scan-pulse" data-testid="hero-scan-pulse">
             {points.map((p, i) => {
@@ -486,10 +456,15 @@ const ScatterPanel: React.FC<{
           </g>
         )}
 
-        {/* The 14 fixed points. During the live sweep each gets a brief radius bump as the
-            scan-line crosses it, then returns to its resting r=4 (fill="remove"). */}
+        {/* The 14 fixed points. The "every point is re-checked" beat plays on BOTH paths:
+            - live: a brief radius bump as the sweep crosses each point (returns to r=4);
+            - reduced-motion: a gentle in-place opacity brighten/dim (NO position/scale change)
+              sequenced left→right via the same pointPulseDelay timing — visible feedback that
+              every point is re-checked, without the motion reduced-motion users opted out of.
+            Keyed so the SMIL `begin` offsets restart cleanly on each (re-)entry of the scan. */}
         {points.map((p, i) => {
           const cx = geom.px(p.x);
+          const begin = `${pointPulseDelay(cx).toFixed(3)}s`;
           return (
             <circle
               key={p.country || i}
@@ -503,12 +478,16 @@ const ScatterPanel: React.FC<{
               style={{ opacity: pointsVisible ? 1 : 0, transitionDelay: `${i * 35}ms` }}
             >
               {scanning && !reduced && (
+                <animate key="bump" attributeName="r" values="4;7;4" dur={`${PULSE_DUR_S}s`} begin={begin} fill="remove" />
+              )}
+              {scanning && reduced && (
                 <animate
-                  key="bump"
-                  attributeName="r"
-                  values="4;7;4"
+                  key="reduced-pulse"
+                  data-testid="hero-reduced-pulse"
+                  attributeName="fill-opacity"
+                  values="0.85;1;0.4;0.85"
                   dur={`${PULSE_DUR_S}s`}
-                  begin={`${pointPulseDelay(cx).toFixed(3)}s`}
+                  begin={begin}
                   fill="remove"
                 />
               )}
