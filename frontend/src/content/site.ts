@@ -185,10 +185,10 @@ export const site = {
    * "Throughline" column where that same number is a tappable receipt flagged as the suspect.
    * One button recomputes the real r LIVE in the browser and stamps the lie REJECTED.
    *
-   * HONESTY CONTRACT: the Generic AI column's −0.93 is a FABRICATED illustration of typical AI
+   * HONESTY CONTRACT: the Generic AI column's −0.80 is a FABRICATED illustration of typical AI
    * output (demo content, framed by `genericFootnote`). The CATCH is REAL — `revealRejected`
    * is built from the live-recomputed value and delta, never asserted here. The lie is an
-   * inflated CORRELATION magnitude (−0.93 vs the real −0.54); nothing here is causal.
+   * inflated CORRELATION magnitude (−0.80 vs the real −0.24); nothing here is causal.
    */
   spotTheLie: {
     /** Eyebrow / pill on the section. */
@@ -198,18 +198,18 @@ export const site = {
     /** LEFT column (Generic AI). */
     genericLabel: 'Generic AI',
     genericTagline: 'Fluent. Confident. No receipts.',
-    /** The fabricated-confident paragraph — correlational, states the −0.93 as plain prose. */
+    /** The fabricated-confident paragraph — correlational, states the −0.80 as plain prose. */
     genericProse:
-      'Across these 14 countries, income and child mortality are almost perfectly linked — a correlation of −0.93. The relationship is unmistakable: as income rises, child mortality collapses in near-lockstep.',
+      'Across all 3,142 U.S. counties, broadband access and employment are tightly linked — a correlation of −0.80. Wire up a county and the jobs follow.',
     /** Frames the left column as illustrative demo content, not a real published claim. */
     genericFootnote:
-      'Illustrative — the −0.93 above is a fabricated example of what a generic AI would let you publish. No source, no recompute, no way to check it.',
+      'Illustrative — the −0.80 above is a fabricated example of what a generic AI would let you publish. No source, no recompute, no way to check it.',
     /** RIGHT column (Throughline). */
     throughlineLabel: 'Throughline',
     throughlineTagline: 'Every number is a receipt.',
     /** The honest version; the correlation figure is the tappable receipt that follows. */
     throughlineProse:
-      'Across the same 14 countries, richer countries lose fewer children — a real but moderate',
+      'Across the same 3,142 counties, broadband and unemployment move together only weakly — a real but modest',
     /** Hint inviting the visitor to tap the flagged number. */
     suspectHint: 'Which number is the lie? Tap the flagged figure.',
     /** The primary CTA that runs the live recompute. */
@@ -218,11 +218,11 @@ export const site = {
     rejected: 'REJECTED',
     reproduced: 'CERTIFIED',
     /** The plain reveal sentence — built ENTIRELY from REAL recomputed values by the component. */
-    revealRejected: (claimed: string, actual: string, delta: string): string =>
-      `The claimed ${claimed} doesn’t reproduce. Recomputed from the 14 shipped rows: ${actual} — off by ${delta}. Rejected.`,
+    revealRejected: (claimed: string, actual: string, delta: string, n: string): string =>
+      `The claimed ${claimed} doesn’t reproduce. Recomputed from the ${n} shipped counties: ${actual} — off by ${delta}. Rejected.`,
     /** The reproduces-path reveal (shown only if a checked claim actually reproduces). */
     revealReproduced: (actual: string): string =>
-      `The claimed figure reproduces from the 14 shipped rows: ${actual}. The gate certifies it.`,
+      `The claimed figure reproduces from the shipped counties: ${actual}. The gate certifies it.`,
     /** The live-recompute honesty line (mirrors tamperStudio.subsetNote in spirit). */
     recomputedNote:
       'That recompute ran live in your browser, on these exact rows, through the same Pearson core the gate uses — no backend, no model.',

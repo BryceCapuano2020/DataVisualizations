@@ -10,22 +10,22 @@
 import { describe, it, expect } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { SpotTheLie } from '../components/SpotTheLie';
-import exampleStory from '../data/example-story.json';
+import demoStory from '../data/demo-story.json';
 import type { Story } from '../types/story';
 import { resolveVerification } from '../lib/verification';
 
-const FABRICATED_R = -0.93; // mirrors the component's demo lie
+const FABRICATED_R = -0.8; // mirrors the component's demo lie
 
 // Resolve the SAME live descriptor the component uses, from the bundled story (no API/mocks).
-const story = exampleStory as unknown as Story;
+const story = demoStory as unknown as Story;
 const visual = story.visuals.find(
   (v) => v.stats?.relationship === 'correlation' && typeof v.stats?.pearson_r === 'number',
 )!;
 const descriptor = resolveVerification(visual.stats, story.datasets)!;
 if (descriptor.mode !== 'live') throw new Error('expected a live correlation descriptor');
 const recomputed = descriptor.recompute()!;
-const expectedValue = descriptor.format(recomputed); // e.g. "−0.54"
-const expectedDelta = Math.abs(FABRICATED_R - recomputed).toFixed(2); // e.g. "0.39"
+const expectedValue = descriptor.format(recomputed); // e.g. "−0.24"
+const expectedDelta = Math.abs(FABRICATED_R - recomputed).toFixed(2); // e.g. "0.56"
 
 describe('SpotTheLie', () => {
   it('renders both newsroom column labels', () => {
@@ -34,14 +34,14 @@ describe('SpotTheLie', () => {
     expect(screen.getByText('Throughline')).toBeInTheDocument();
   });
 
-  it('shows the fabricated −0.93 as plain prose and the Throughline suspect as a flagged button', () => {
+  it('shows the fabricated −0.80 as plain prose and the Throughline suspect as a flagged button', () => {
     render(<SpotTheLie />);
-    // The Generic AI column states −0.93 as ordinary prose text.
-    expect(screen.getByText(/correlation of −0\.93/)).toBeInTheDocument();
+    // The Generic AI column states −0.80 as ordinary prose text.
+    expect(screen.getByText(/correlation of −0\.80/)).toBeInTheDocument();
     // The Throughline suspect is an interactive (button) receipt carrying the same claimed value.
     const suspect = screen.getByRole('button', { name: /tap the flagged figure/i });
     expect(suspect.tagName).toBe('BUTTON');
-    expect(suspect).toHaveTextContent('−0.93');
+    expect(suspect).toHaveTextContent('−0.80');
   });
 
   it('does not reveal the verdict before the suspect is checked', () => {

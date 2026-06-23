@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import exampleStory from '../data/example-story.json';
+import demoStory from '../data/demo-story.json';
 import type { Story, Visual } from '../types/story';
 import { site } from '../content/site';
 import { resolveVerification } from '../lib/verification';
@@ -7,23 +7,24 @@ import { Term } from './Term';
 
 /**
  * SPOT THE LIE (Act 2) — the signature demo moment. The SAME finding is shown two ways:
- * a fluent "Generic AI" column that states a FABRICATED correlation (r = −0.93) as fact,
+ * a fluent "Generic AI" column that states a FABRICATED correlation (r = −0.80) as fact,
  * and the "Throughline" column where that same number is a tappable RECEIPT flagged as the
  * suspect. The visitor presses one button and the gate's Pearson core recomputes the real r
  * LIVE in the browser from the FIXED shipped rows — stamping the lie REJECTED.
  *
- * TRUST CONTRACT (load-bearing): the fabricated −0.93 is clearly-framed demo content — what a
+ * TRUST CONTRACT (load-bearing): the fabricated −0.80 is clearly-framed demo content — what a
  * generic AI would let you publish. The CATCH is REAL: the REJECTED verdict, the recomputed
- * value, and the delta ALL come from `descriptor.recompute()` (the same core the gate uses),
- * never hardcoded. The lie is an inflated CORRELATION magnitude, kept strictly correlational.
+ * value (the certified −0.24), and the delta ALL come from `descriptor.recompute()` (the same
+ * core the gate uses), never hardcoded. The lie is an inflated CORRELATION magnitude, kept
+ * strictly correlational.
  *
- * OFFLINE-ONLY: reads the bundled example story directly (no API), exactly like VerificationHero.
+ * OFFLINE-ONLY: reads the bundled broadband story directly (no API), like VerificationHero.
  */
 
-/** The demo lie — the real caught fabrication from this story's history (Commit 11 swaps this). */
-const FABRICATED_R = -0.93;
+/** The demo lie — a fabricated "tight link" foil; the real r on these rows is −0.24, so it rejects. */
+const FABRICATED_R = -0.8;
 
-const story = exampleStory as unknown as Story;
+const story = demoStory as unknown as Story;
 
 /** The story's correlation visual: relationship === 'correlation' with a numeric pearson_r. */
 function findCorrelationVisual(s: Story): Visual | undefined {
@@ -102,6 +103,8 @@ export const SpotTheLie: React.FC = () => {
   const band = descriptor.tolerance;
   const reproduces = recomputed !== null && Math.abs(fabricated - recomputed) <= band;
   const delta = recomputed !== null ? Math.abs(fabricated - recomputed) : null;
+  // The shipped-row count, woven into the reveal so the catch names its real sample size.
+  const rowCount = descriptor.dataset.rows.length.toLocaleString('en-US');
 
   return (
     <div className="border-y border-surface-border bg-surface-card/30 py-12 sm:py-16">
@@ -113,7 +116,7 @@ export const SpotTheLie: React.FC = () => {
 
       {/* The two newsrooms, side by side (stack on mobile). */}
       <div className="mt-7 grid gap-5 lg:grid-cols-2 lg:items-stretch">
-        {/* LEFT — Generic AI: fluent, confident, the fabricated −0.93 as ordinary prose. */}
+        {/* LEFT — Generic AI: fluent, confident, the fabricated −0.80 as ordinary prose. */}
         <div className="flex flex-col gap-3 rounded-lg border border-surface-border bg-surface-inset/60 p-5 opacity-90">
           <ColumnHead label={copy.genericLabel} tagline={copy.genericTagline} muted />
           <p className="font-serif text-[15px] leading-relaxed text-ink-muted">{copy.genericProse}</p>
@@ -151,7 +154,7 @@ export const SpotTheLie: React.FC = () => {
 
           {/* THE REVEAL — the verdict is DERIVED from the live recompute (reproduces?), never a
               constant stamp: REJECTED when the claim doesn't reproduce, CERTIFIED when it does.
-              For this demo's fabricated −0.93 it rejects, but the branch is genuinely computed. */}
+              For this demo's fabricated −0.80 it rejects, but the branch is genuinely computed. */}
           {checked && recomputed !== null && delta !== null && (
             <div className="mt-1 flex flex-col gap-2.5" data-testid="spot-reveal" aria-live="polite">
               {reproduces ? (
@@ -179,6 +182,7 @@ export const SpotTheLie: React.FC = () => {
                       descriptor.format(fabricated),
                       descriptor.format(recomputed),
                       delta.toFixed(2),
+                      rowCount,
                     )}
                   </p>
                 </>

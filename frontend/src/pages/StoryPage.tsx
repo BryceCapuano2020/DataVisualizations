@@ -4,6 +4,7 @@ import { getStory } from '../api/client';
 import type { Story } from '../types/story';
 import { getRenderer } from '../renderers/registry';
 import exampleStory from '../data/example-story.json';
+import demoStory from '../data/demo-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
 import { DemoDataBanner } from '../components/DemoDataBanner';
 import { HonestLimits } from '../components/HonestLimits';
@@ -57,8 +58,11 @@ export const StoryPage: React.FC = () => {
     getStory(slug)
       .then(s => { setStory(s); setLoading(false); })
       .catch(() => {
-        // API unreachable — fall back to bundled example
-        if (slug === (exampleStory as Story).slug || slug === 'example') {
+        // API unreachable — fall back to a bundled story when the slug is one we ship offline.
+        if (slug === (demoStory as Story).slug) {
+          setStory(demoStory as Story);
+          setUsingMock(true);
+        } else if (slug === (exampleStory as Story).slug || slug === 'example') {
           setStory(exampleStory as Story);
           setUsingMock(true);
         } else {
