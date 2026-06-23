@@ -871,6 +871,45 @@ export const site = {
       `The gate recomputes the numbers, not the story around them. Act 1’s line — “${quote}” — asserts a cause. The gate can certify that the two measures move together; it can never certify that one made the other happen. Correlation is recomputable; causation is a claim no arithmetic can check.`,
   },
 
+  /**
+   * THE GUIDED TOUR — a thin, opt-in controller (DemoTour) that walks a first-time
+   * visitor through the landing's demo acts with brief narration, then hands off into
+   * the real story (Acts 4–6 live on the story page). Each step `targetId` MUST match an
+   * `id` on the landing section it scrolls to. Pure UI prose; the controller carries no
+   * logic copy beyond these labels.
+   */
+  tour: {
+    /** Fixed launcher-button label (hidden while the tour runs). */
+    launch: 'Take the 90-second tour',
+    /** Exit button — returns to free scroll. */
+    exit: 'Let me explore',
+    /** Advance button. */
+    next: 'Next →',
+    /** Final-step button (ends the tour). */
+    done: 'Done',
+    /** Progress indicator, e.g. "Step 2 of 4". */
+    stepOf: (n: number, total: number): string => `Step ${n} of ${total}`,
+    /** The ordered steps. `targetId` matches the landing section ids exactly. */
+    steps: [
+      {
+        targetId: 'the-stakes',
+        text: 'A confident, sourceless claim like this is exactly what a generic AI will hand you — no receipts, no way to check it.',
+      },
+      {
+        targetId: 'spot-the-lie',
+        text: 'The same story, two ways. Press Check and the gate recomputes the real number live, in your browser, and rejects the lie.',
+      },
+      {
+        targetId: 'how-it-works',
+        text: 'Step through the exact recompute the gate runs — then drag the claim yourself and watch the data hold still.',
+      },
+      {
+        targetId: 'story-handoff',
+        text: 'The rest — interrogate a finding, the honest limits, the chain of custody — lives in the real story. Open it.',
+      },
+    ] as { targetId: string; text: string }[],
+  },
+
   /** Section labels in the market-research (explainer) renderer. */
   marketResearch: {
     covers: 'Covers',

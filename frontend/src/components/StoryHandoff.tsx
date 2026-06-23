@@ -19,7 +19,7 @@ export const StoryHandoff: React.FC = () => {
   const copy = site.landingFlow.handoff;
 
   return (
-    <section className="border-t border-surface-border" aria-labelledby="handoff-heading">
+    <section id="story-handoff" className="border-t border-surface-border" aria-labelledby="handoff-heading">
       <div className={`${CONTAINER} py-16 sm:py-20`}>
         <div className="max-w-2xl">
           <h2

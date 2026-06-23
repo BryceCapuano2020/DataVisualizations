@@ -24,7 +24,7 @@ export const StakesPullQuote: React.FC = () => {
   };
 
   return (
-    <section className="border-b border-surface-border" aria-labelledby="stakes-heading">
+    <section id="the-stakes" className="border-b border-surface-border" aria-labelledby="stakes-heading">
       <div className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
         <p
           id="stakes-heading"

@@ -10,6 +10,7 @@ import { StakesPullQuote } from '../components/StakesPullQuote';
 import { VerificationHero } from '../components/VerificationHero';
 import { SpotTheLie } from '../components/SpotTheLie';
 import { StoryHandoff } from '../components/StoryHandoff';
+import { DemoTour } from '../components/DemoTour';
 import { DemoDataBanner } from '../components/DemoDataBanner';
 import { site } from '../content/site';
 
@@ -198,7 +199,7 @@ export const HomeFeed: React.FC = () => {
 
       {/* The mechanic — the reframed verification hero, an intentional "how the check
           works" illustration on a deliberately simple example (NOT a competing story). */}
-      <section className="border-t border-surface-border">
+      <section id="how-it-works" className="border-t border-surface-border">
         <div className={`${CONTAINER} pt-14 sm:pt-16`}>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">
             {site.landingFlow.heroEyebrow}
@@ -243,6 +244,9 @@ export const HomeFeed: React.FC = () => {
           </ul>
         )}
       </main>
+
+      {/* The opt-in guided tour — a fixed launcher that walks the landing acts, then frees the visitor. */}
+      <DemoTour />
     </div>
   );
 };
