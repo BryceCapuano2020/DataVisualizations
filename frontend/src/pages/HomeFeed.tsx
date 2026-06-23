@@ -113,19 +113,24 @@ export const HomeFeed: React.FC = () => {
     if (typeof window.matchMedia !== 'function') return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
+    // Fast, decisive Apple-like glide: quick start, quick settle.
+    const duration = 0.8;                                    // ~0.8s glide
+    const easing = (t: number) => (t === 1 ? 1 : 1 - Math.pow(2, -10 * t)); // easeOutExpo
+
     const lenis = new Lenis({
-      duration: 1.1,                                          // ~1.1s glide
-      easing: (t) => 1 - Math.pow(1 - t, 3),                 // easeOutCubic
+      duration,
+      easing,
       smoothWheel: true,
     });
 
     // Proximity snap: only engages near a boundary, so the taller-than-viewport
-    // hero never traps — the grid and page bottom stay reachable.
+    // hero never traps — the grid and page bottom stay reachable. Match the
+    // scroll's duration/easing so the snap glide feels identical.
     const snap = new Snap(lenis, {
       type: 'proximity',
       distanceThreshold: '15%',                              // engage only within 15% of viewport
-      duration: 1.1,
-      easing: (t) => 1 - Math.pow(1 - t, 3),
+      duration,
+      easing,
     });
     [headerRef, heroRef, mainRef].forEach(
       (ref) => ref.current && snap.addElement(ref.current, { align: ['start'] }),
