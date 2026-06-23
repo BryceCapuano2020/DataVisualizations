@@ -793,7 +793,65 @@ export const site = {
       reviewSourcing: 'Review sourcing carefully before publishing',
     },
   },
+
+  /**
+   * GLOSSARY — plain-language glosses for the statistical jargon the site uses.
+   * Keyed by a stable token id; each entry pairs the canonical symbol/short label
+   * (`term`) with one jargon-free sentence (`gloss`). Consumed by the inline
+   * <Term> component, which underlines the token and pops the gloss on hover/focus.
+   * Keep glosses plain — no jargon inside the explanation.
+   */
+  glossary: {
+    pearson_r: {
+      term: 'r',
+      gloss:
+        'How tightly two things move together, from −1 (perfect opposite) through 0 (no link) to +1 (perfect together).',
+    },
+    eta2: {
+      term: 'η²',
+      gloss:
+        'Share of the variation explained by which group something is in — 0 = none, 1 = all.',
+    },
+    gini: {
+      term: 'Gini',
+      gloss:
+        'How unevenly something is shared out, from 0 (everyone equal) to 1 (one person has it all).',
+    },
+    vif: {
+      term: 'VIF',
+      gloss:
+        "How much two predictors overlap — high means they carry the same information, making each one's effect hard to separate.",
+    },
+    control_swap: {
+      term: 'control for',
+      gloss:
+        'Re-checking a link after holding another factor steady, to see how much of it that factor explains.',
+    },
+    leave_one_out: {
+      term: 'leave-one-out',
+      gloss:
+        'Re-running the result with each single data point removed in turn, to see if any one point is driving it.',
+    },
+    r_squared: {
+      term: 'R²',
+      gloss:
+        "Share of the outcome's variation the model accounts for, from 0 (none) to 1 (all).",
+    },
+    percentile: {
+      term: 'percentile',
+      gloss:
+        'Where a value ranks against its own history — the 90th percentile means higher than 90% of past readings.',
+    },
+    tolerance: {
+      term: 'tolerance',
+      gloss:
+        'The tiny rounding wiggle-room the gate allows when matching a claimed number to the recomputed one.',
+    },
+  },
 };
 
 /** The shape of the central copy module, for typed consumers if needed. */
 export type SiteContent = typeof site;
+
+/** A valid `Term` glossary key — the union of glossary entry ids. */
+export type GlossaryKey = keyof typeof site.glossary;
