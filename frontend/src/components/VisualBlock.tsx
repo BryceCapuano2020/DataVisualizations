@@ -4,7 +4,7 @@ import { StatCallout } from './StatCallout';
 import { StatsBadge } from './StatsBadge';
 import { TamperStudio } from './TamperStudio';
 import { resolveVerification } from '../lib/verification';
-import { ChartSource } from './ChartSource';
+import { ChainOfCustody } from './ChartSource';
 import { ChartErrorBoundary } from './ChartErrorBoundary';
 import { usesGeoshape } from './enhanceSpec';
 import { resolveTitle } from './resolveTitle';
@@ -80,7 +80,7 @@ export const VisualBlock: React.FC<VisualBlockProps> = ({ visual, dataset, datas
     {enabled && visual.stats && verification && verification.mode === 'live' && (
       <TamperStudio stats={visual.stats} dataset={verification.dataset} />
     )}
-    <ChartSource visual={visual} dataset={dataset} datasets={datasets} />
+    <ChainOfCustody visual={visual} dataset={dataset} datasets={datasets} />
   </figure>
   );
 };

@@ -311,6 +311,11 @@ export const site = {
     /** Honest "we recomputed it" line shown beside the audit note in the panel. */
     recomputedNote:
       'Every statistic on this chart was recomputed from exactly these rows at publish and certified by the integrity gate.',
+    /** Lead-in above the clickable headline number (Act 6 chain of custody). */
+    followThisNumber: 'Follow this number to its source',
+    /** aria-label on the clickable headline number that opens the source panel. */
+    followAria:
+      'Open the source rows, dataset, URL, retrieval date, and fingerprint behind this number',
   },
 
   /**

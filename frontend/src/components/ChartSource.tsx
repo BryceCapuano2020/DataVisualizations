@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import type { Dataset, SourceFingerprint, Visual } from '../types/story';
 import { site } from '../content/site';
+import { resolveVerification } from '../lib/verification';
+import { ReceiptNumber } from './SpotTheLie';
 
 interface ChartSourceProps {
   visual: Visual;
@@ -8,6 +10,12 @@ interface ChartSourceProps {
   dataset: Dataset;
   /** Every dataset in the story — needed to walk `derived_from` to root sources. */
   datasets: Dataset[];
+  /** Controlled open state. When omitted the panel owns its own (backward-compatible). */
+  open?: boolean;
+  /** Called with the next open state; when provided the panel is fully controlled. */
+  onToggle?: (open: boolean) => void;
+  /** DOM id on the panel root, so an external affordance can scroll it into view. */
+  id?: string;
 }
 
 function formatDate(iso: string): string {
@@ -125,8 +133,11 @@ const FingerprintRow: React.FC<{ publisher: string; fp: SourceFingerprint }> = (
  * an expandable table of the EXACT rows × contributing columns that produced the
  * chart — so every number on the chart is auditable back to its source.
  */
-export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datasets }) => {
-  const [open, setOpen] = useState(false);
+export const ChartSource: React.FC<ChartSourceProps> = (props) => {
+  const { visual, dataset, datasets } = props;
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = props.open ?? internalOpen;
+  const setOpen = (v: boolean): void => (props.onToggle ? props.onToggle(v) : setInternalOpen(v));
   const byId = useMemo(() => Object.fromEntries(datasets.map(d => [d.id, d])), [datasets]);
 
   // Contributing columns: the builder's authoritative stamp if present, else the
@@ -154,7 +165,7 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
   const fingerprints = useMemo(() => sourceFingerprints(dataset, roots), [dataset, roots]);
 
   return (
-    <div className="mt-4 border-t border-surface-border pt-3 text-xs text-ink-muted">
+    <div id={props.id} className="mt-4 border-t border-surface-border pt-3 text-xs text-ink-muted">
       <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1.5">
         <span className="font-semibold uppercase tracking-[0.16em] text-[10px] text-ink-muted/80">
           {site.provenance.source}
@@ -180,7 +191,7 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
         )}
         <button
           type="button"
-          onClick={() => setOpen(o => !o)}
+          onClick={() => setOpen(!open)}
           aria-expanded={open}
           className="ml-auto rounded border border-surface-border px-2 py-0.5 font-medium text-ink-muted transition-colors hover:border-accent/50 hover:text-accent"
         >
@@ -274,5 +285,67 @@ export const ChartSource: React.FC<ChartSourceProps> = ({ visual, dataset, datas
         </div>
       )}
     </div>
+  );
+};
+
+/** The certified headline number to make a click-target, or null when none resolves. */
+function headlineFigure(
+  visual: Visual,
+  datasets: Dataset[],
+): { label: string; value: string } | null {
+  const desc = resolveVerification(visual.stats, datasets);
+  if (!desc) return null;
+  if (desc.mode === 'live') return { label: desc.valueLabel, value: desc.format(desc.claimed) };
+  if (desc.mode === 'certified-offline' && desc.figures[0]) {
+    return { label: desc.figures[0].label, value: desc.figures[0].value };
+  }
+  return null;
+}
+
+/**
+ * CHAIN OF CUSTODY (Act 6) — promotes a chart's certified HEADLINE number into a
+ * "follow this number to its source" click target. Tapping it opens the ChartSource
+ * panel (controlled) and scrolls to it: the exact rows, the dataset card, the source
+ * URL, retrieval date, and SHA-256 fingerprint. Every value surfaced is REAL bundle
+ * provenance — nothing is invented. When no headline resolves it degrades to the bare
+ * panel (still openable via its own footer toggle).
+ */
+export const ChainOfCustody: React.FC<{
+  visual: Visual;
+  dataset: Dataset;
+  datasets: Dataset[];
+}> = ({ visual, dataset, datasets }) => {
+  const [open, setOpen] = useState(false);
+  const panelId = `custody-${visual.id}`;
+  const headline = headlineFigure(visual, datasets);
+
+  const openAndScroll = (): void => {
+    setOpen(true);
+    requestAnimationFrame(() =>
+      document.getElementById(panelId)?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' }),
+    );
+  };
+
+  return (
+    <>
+      {headline && (
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
+          <span>{site.provenance.followThisNumber}</span>
+          <ReceiptNumber
+            value={`${headline.label} = ${headline.value}`}
+            ariaLabel={site.provenance.followAria}
+            onClick={openAndScroll}
+          />
+        </div>
+      )}
+      <ChartSource
+        visual={visual}
+        dataset={dataset}
+        datasets={datasets}
+        open={open}
+        onToggle={setOpen}
+        id={panelId}
+      />
+    </>
   );
 };
