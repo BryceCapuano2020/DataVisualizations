@@ -9,6 +9,7 @@ import { Wordmark, ThroughRule } from '../components/Brand';
 import { StakesPullQuote } from '../components/StakesPullQuote';
 import { VerificationHero } from '../components/VerificationHero';
 import { SpotTheLie } from '../components/SpotTheLie';
+import { StoryHandoff } from '../components/StoryHandoff';
 import { DemoDataBanner } from '../components/DemoDataBanner';
 import { site } from '../content/site';
 
@@ -190,15 +191,29 @@ export const HomeFeed: React.FC = () => {
       {/* Act 1 — The stakes: a fabricated, sourceless AI claim, framed so you want to check it. */}
       <StakesPullQuote />
 
-      {/* The verification hero — the project's whole thesis, above the story grid. */}
-      <div ref={heroRef}>
-        <VerificationHero />
-      </div>
-
       {/* Act 2 — Spot the lie: generic-AI vs Throughline, with a real live catch. */}
       <section id="spot-the-lie" className={CONTAINER}>
         <SpotTheLie />
       </section>
+
+      {/* The mechanic — the reframed verification hero, an intentional "how the check
+          works" illustration on a deliberately simple example (NOT a competing story). */}
+      <section className="border-t border-surface-border">
+        <div className={`${CONTAINER} pt-14 sm:pt-16`}>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">
+            {site.landingFlow.heroEyebrow}
+          </p>
+          <p className="mt-4 max-w-2xl font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-[1.15rem]">
+            {site.landingFlow.heroIntro}
+          </p>
+        </div>
+        <div ref={heroRef}>
+          <VerificationHero />
+        </div>
+      </section>
+
+      {/* The handoff — into the real, certified broadband story (verification pre-enabled). */}
+      <StoryHandoff />
 
       <main ref={mainRef} className={`${CONTAINER} py-12 sm:py-14`}>
         {usingMock && <DemoDataBanner className="mb-10" />}

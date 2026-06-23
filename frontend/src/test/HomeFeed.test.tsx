@@ -71,3 +71,35 @@ describe('HomeFeed genre preview', () => {
     expect(screen.queryByTestId('genre-preview')).not.toBeInTheDocument();
   });
 });
+
+describe('HomeFeed landing IA', () => {
+  beforeEach(() => {
+    listStories.mockReset();
+    listStories.mockResolvedValue([]);
+  });
+
+  it('renders the acts in order: stakes → spot-the-lie → reframed hero', () => {
+    renderFeed();
+    // Act 1 stakes quote, Act 2 spot-the-lie labels, and the reframed hero eyebrow.
+    expect(screen.getByTestId('stakes-cta')).toBeInTheDocument();
+    expect(screen.getByText(/Spot the lie/i)).toBeInTheDocument();
+    expect(screen.getByText('How the check works')).toBeInTheDocument();
+
+    // Source order: spot-the-lie precedes the reframed hero (mechanic moved below it).
+    const spotTheLie = document.getElementById('spot-the-lie');
+    const heroEyebrow = screen.getByText('How the check works');
+    expect(spotTheLie).not.toBeNull();
+    expect(
+      spotTheLie!.compareDocumentPosition(heroEyebrow) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('hands off to the flagship broadband story with verification pre-enabled', () => {
+    renderFeed();
+    const cta = screen.getByTestId('story-handoff-cta');
+    expect(cta).toHaveAttribute(
+      'href',
+      '/story/broadband-unemployment-by-county?verify=1',
+    );
+  });
+});

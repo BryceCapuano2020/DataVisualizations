@@ -230,6 +230,29 @@ export const site = {
     certifiedReceiptLabel: 'recomputed · certified',
   },
 
+  /**
+   * THE LANDING FLOW — the IA glue that orders the acts and hands off to the real
+   * story. `heroEyebrow`/`heroIntro` reframe the child-mortality cinematic as an
+   * intentional "how the check works" mechanic illustration (a clean teaching
+   * example), NOT a competing topic. `handoff` invites the visitor into the full,
+   * REAL certified broadband story (verification pre-enabled). Honest copy: the
+   * mechanic is illustrative; the handoff story is the genuine certified correlation.
+   */
+  landingFlow: {
+    /** Eyebrow above the reframed hero. */
+    heroEyebrow: 'How the check works',
+    /** One line framing the hero as a deliberate, simple teaching example. */
+    heroIntro:
+      'Step through the exact recompute, then drag the claim yourself — on a deliberately simple, clean example.',
+    /** The handoff into the flagship broadband story. */
+    handoff: {
+      title: 'Now read the real one.',
+      body:
+        'The mechanic above runs on a clean teaching example. This is the genuine, certified story — broadband and unemployment across all 3,142 U.S. counties — with every number recomputed from its source. Open it with verification mode on and tamper with the data yourself.',
+      cta: 'Read the broadband story →',
+    },
+  },
+
   /** The home feed: section label, empty + preview states. */
   feed: {
     /** Eyebrow above the latest-stories grid. */
