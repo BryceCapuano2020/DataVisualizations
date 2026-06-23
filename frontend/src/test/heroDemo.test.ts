@@ -6,6 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { PEARSON_TOLERANCE } from '../lib/verification';
+import { pointPulseDelay } from '../components/VerificationHero';
 import {
   claimReproduces,
   clampStep,
@@ -95,6 +96,22 @@ describe('clampStep (click-through Next/Back index clamp)', () => {
 
   it('clamps at the upper end (no Next past handoff)', () => {
     expect(clampStep(LEN - 1, 1, LEN)).toBe(LEN - 1);
+  });
+});
+
+describe('pointPulseDelay (scan-line crossing time per point)', () => {
+  // Sweep spans pixel-x 30 → 344 over SCAN_DUR_S = 2.1s.
+  it('fires immediately at/left of the sweep start', () => {
+    expect(pointPulseDelay(30)).toBe(0);
+    expect(pointPulseDelay(0)).toBe(0); // clamped, never negative
+  });
+
+  it('fires at the full scan duration at the sweep end', () => {
+    expect(pointPulseDelay(344)).toBeCloseTo(2.1, 10);
+  });
+
+  it('fires at the half duration at the sweep midpoint', () => {
+    expect(pointPulseDelay(187)).toBeCloseTo(1.05, 10);
   });
 });
 

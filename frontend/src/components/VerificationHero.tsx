@@ -88,6 +88,23 @@ const PAD_B = 26;
 const scale = (v: number, d0: number, d1: number, p0: number, p1: number): number =>
   d1 === d0 ? (p0 + p1) / 2 : p0 + ((v - d0) / (d1 - d0)) * (p1 - p0);
 
+/** Single source of truth for the scan sweep: line `<animate dur>` AND per-point pulse timing. */
+const SCAN_DUR_S = 2.1;
+/** A point's pulse duration — short and restrained, well inside the sweep. */
+const PULSE_DUR_S = 0.35;
+/** The sweep's start/end x in pixels (mirrors the scan-line `from`/`to`). */
+const SWEEP_X0 = PAD_L;
+const SWEEP_X1 = VW - PAD_R;
+
+/**
+ * When the left→right sweep crosses a point at pixel-x `cx`, in seconds from sweep start.
+ * Clamped to ≥0 so a point at/left of the start fires immediately.
+ */
+export const pointPulseDelay = (cx: number): number => {
+  const frac = (cx - SWEEP_X0) / (SWEEP_X1 - SWEEP_X0);
+  return Math.max(0, frac * SCAN_DUR_S);
+};
+
 /** Read the 14 fixed (income, mortality) points from the shipped dataset rows. */
 function readPoints(): Point[] {
   const ds = (exampleStory as { datasets: Array<{ id: string; rows: Record<string, unknown>[] }> }).datasets.find(
@@ -441,27 +458,63 @@ const ScatterPanel: React.FC<{
           >
             {!reduced && (
               <>
-                <animate attributeName="x1" from={PAD_L} to={VW - PAD_R} dur="2.1s" fill="freeze" />
-                <animate attributeName="x2" from={PAD_L} to={VW - PAD_R} dur="2.1s" fill="freeze" />
+                <animate attributeName="x1" from={SWEEP_X0} to={SWEEP_X1} dur={`${SCAN_DUR_S}s`} fill="freeze" />
+                <animate attributeName="x2" from={SWEEP_X0} to={SWEEP_X1} dur={`${SCAN_DUR_S}s`} fill="freeze" />
               </>
             )}
           </line>
         )}
 
-        {/* The 14 fixed points. */}
-        {points.map((p, i) => (
-          <circle
-            key={p.country || i}
-            data-testid="hero-point"
-            cx={geom.px(p.x)}
-            cy={geom.py(p.y)}
-            r={4}
-            fill="var(--color-accent)"
-            fillOpacity={0.85}
-            className="transition-opacity duration-500"
-            style={{ opacity: pointsVisible ? 1 : 0, transitionDelay: `${i * 35}ms` }}
-          />
-        ))}
+        {/* Per-point sweep pulse: as the scan-line crosses each point, it briefly lights up
+            (faint expanding ring + a small radius bump) in left→right order, reinforcing that
+            EVERY one of the 14 real points is re-checked. Gated on the live (non-reduced) scan;
+            keyed so `begin` offsets restart cleanly on every (re-)entry of the scan stop. */}
+        {scanning && !reduced && (
+          <g key="hero-scan-pulse" data-testid="hero-scan-pulse">
+            {points.map((p, i) => {
+              const cx = geom.px(p.x);
+              const cy = geom.py(p.y);
+              const begin = `${pointPulseDelay(cx).toFixed(3)}s`;
+              return (
+                <circle key={p.country || i} cx={cx} cy={cy} r={4} fill="none" stroke="var(--color-accent)" strokeWidth={1.5} opacity={0}>
+                  {/* Expanding faint ring that fades back to nothing. */}
+                  <animate attributeName="r" from={4} to={9} dur={`${PULSE_DUR_S}s`} begin={begin} fill="remove" />
+                  <animate attributeName="opacity" values="0.7;0" dur={`${PULSE_DUR_S}s`} begin={begin} fill="remove" />
+                </circle>
+              );
+            })}
+          </g>
+        )}
+
+        {/* The 14 fixed points. During the live sweep each gets a brief radius bump as the
+            scan-line crosses it, then returns to its resting r=4 (fill="remove"). */}
+        {points.map((p, i) => {
+          const cx = geom.px(p.x);
+          return (
+            <circle
+              key={p.country || i}
+              data-testid="hero-point"
+              cx={cx}
+              cy={geom.py(p.y)}
+              r={4}
+              fill="var(--color-accent)"
+              fillOpacity={0.85}
+              className="transition-opacity duration-500"
+              style={{ opacity: pointsVisible ? 1 : 0, transitionDelay: `${i * 35}ms` }}
+            >
+              {scanning && !reduced && (
+                <animate
+                  key="bump"
+                  attributeName="r"
+                  values="4;7;4"
+                  dur={`${PULSE_DUR_S}s`}
+                  begin={`${pointPulseDelay(cx).toFixed(3)}s`}
+                  fill="remove"
+                />
+              )}
+            </circle>
+          );
+        })}
       </svg>
       <figcaption className="border-t border-surface-border px-3 py-2 text-[11px] leading-snug text-ink-muted">
         {caption}
