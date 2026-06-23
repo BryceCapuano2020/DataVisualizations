@@ -332,6 +332,7 @@ export const site = {
       heading: 'Control for a covariate',
       unadjusted: 'Unadjusted',
       accountsFor: (pct: string): string => `accounts for ${pct}`,
+      strengthens: 'strengthens the link',
       baseAdjustors: (names: string): string => `already adjusts for ${names}`,
       note: 'Each value is the focal association after adjusting for that one covariate — certified by the gate, never re-fit here. Descriptive, not a causal pathway.',
     },
@@ -857,6 +858,11 @@ export const site = {
       term: 'tolerance',
       gloss:
         'The tiny rounding wiggle-room the gate allows when matching a claimed number to the recomputed one.',
+    },
+    suppression: {
+      term: 'suppression',
+      gloss:
+        'When adjusting for another factor makes a link look STRONGER, not weaker — the factor was masking part of it.',
     },
   },
 };

@@ -11,6 +11,7 @@ import { site } from '../content/site';
 import { formatConfidenceLevel, formatFixed, formatRange } from '../lib/format';
 import { resolveVerification, type CertifiedOfflineDescriptor } from '../lib/verification';
 import { bakedRejectionFor, type BakedRejection } from '../lib/bakedRejection';
+import { Term } from './Term';
 
 /** Display-only: a precomputed 0–1 share as a percent (mirrors the badge's fmtSharePct). */
 function pctOf(fraction: number): string {
@@ -241,7 +242,14 @@ export const ControlSwapControl: React.FC<{ swap?: ControlSwap; fmt: (n: number)
           </span>
         </span>
         {activeCandidate && typeof share === 'number' && (
-          <span className="italic">({copy.accountsFor(pctOf(share))})</span>
+          share > 0 ? (
+            // Positive share only — a negative share means suppression, labeled below (never "0%").
+            <span className="italic" data-testid="control-swap-share">({copy.accountsFor(pctOf(share))})</span>
+          ) : (
+            <span className="italic" data-testid="control-swap-suppression">
+              ({copy.strengthens} — <Term name="suppression">suppression</Term>)
+            </span>
+          )
         )}
       </div>
       <div className="mt-1.5 flex flex-wrap gap-1.5" role="group" aria-label={copy.heading}>

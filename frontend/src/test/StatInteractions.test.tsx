@@ -100,12 +100,34 @@ describe('ControlSwapControl', () => {
     fireEvent.click(screen.getByRole('button', { name: 'cand_a' }));
     expect(value()).toBe('0.50');
     expect(screen.getByText(/accounts for 38%/)).toBeInTheDocument();
+    // A positive share renders the percent chip, never the suppression chip.
+    expect(screen.queryByTestId('control-swap-suppression')).toBeNull();
     // Switching candidates swaps again; never a re-fit.
     fireEvent.click(screen.getByRole('button', { name: 'cand_b' }));
     expect(value()).toBe('0.70');
     // Back to unadjusted.
     fireEvent.click(screen.getByRole('button', { name: 'Unadjusted' }));
     expect(value()).toBe('0.80');
+  });
+
+  it('labels a NEGATIVE share as suppression — never the self-contradicting "0%"', () => {
+    const suppressorSwap: ControlSwap = {
+      ...swap,
+      total_r: 0.52,
+      candidates: [{ field: 'residual_z', adjusted_r: 0.94, share_accounted: -0.81, vif: 1.0 }],
+    };
+    render(<ControlSwapControl swap={suppressorSwap} fmt={fmt2} />);
+    fireEvent.click(screen.getByRole('button', { name: 'residual_z' }));
+    // Shows the certified adjusted_r (strengthened link), not a re-fit.
+    expect(screen.getByTestId('control-swap-value').textContent).toBe('0.94');
+    // Honest suppression label replaces the "accounts for X%" chip.
+    const chip = screen.getByTestId('control-swap-suppression');
+    expect(chip.textContent).toMatch(/strengthens/);
+    expect(chip.textContent).toMatch(/suppression/);
+    expect(screen.queryByTestId('control-swap-share')).toBeNull();
+    // The mislabeled "0%" must never appear for a negative share.
+    expect(screen.queryByText(/accounts for 0%/)).toBeNull();
+    expect(screen.queryByText(/0%/)).toBeNull();
   });
 });
 
