@@ -6,8 +6,7 @@ import { getRenderer } from '../renderers/registry';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
 import { DemoDataBanner } from '../components/DemoDataBanner';
-import { RigorPanel } from '../components/RigorPanel';
-import { RealIncident } from '../components/RealIncident';
+import { HonestLimits } from '../components/HonestLimits';
 import { FindTheLimit } from '../components/FindTheLimit';
 import { VerificationToggle } from '../components/VerificationToggle';
 import {
@@ -134,8 +133,9 @@ export const StoryPage: React.FC = () => {
 /**
  * The loaded-story body, inside the verification-mode provider. Renders the
  * genre body, the reader-facing toggle (self-gated to verifiable stories), and —
- * ONLY in verification mode — the page-level verification furniture (real
- * incident, find-the-limit, rigor panel), each mounted ONCE per page.
+ * ONLY in verification mode — the page-level verification furniture
+ * (find-the-limit, then HonestLimits = real incident + causal limit + rigor
+ * panel), each mounted ONCE per page.
  */
 const StoryBody: React.FC<{ story: Story }> = ({ story }) => {
   const { enabled } = useVerificationMode();
@@ -168,13 +168,12 @@ const StoryBody: React.FC<{ story: Story }> = ({ story }) => {
       {enabled && (
         <div className="mt-12 flex flex-col gap-8">
           {/* Page-level verification furniture — mounted ONCE, not per visual.
-              RealIncident is a fixed historical anchor; FindTheLimit drives its
-              badge path from THIS story's first live device (or a generic
-              illustrative example when the story is heavy-only). */}
-          <RealIncident />
+              FindTheLimit drives its badge path from THIS story's first live
+              device (or a generic illustrative example when the story is
+              heavy-only); HonestLimits composes the real miss, the causal
+              boundary, and the derived rigor numbers into the credibility close. */}
           <FindTheLimit descriptor={liveDescriptor} />
-          {/* Aggregate gate behaviour. */}
-          <RigorPanel />
+          <HonestLimits />
         </div>
       )}
     </>

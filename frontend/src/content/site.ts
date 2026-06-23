@@ -819,6 +819,30 @@ export const site = {
       `Measured offline over ${stories} stories and their injected attacks by the real gate (eval/bake_verdicts.py), then baked to static JSON for zero-cost replay. The numbers above are derived from that output, not asserted.`,
   },
 
+  /**
+   * THE HONEST LIMITS (Act 5) — the credibility close. Composes the real miss
+   * (RealIncident) and the measured rigor numbers (RigorPanel) under one frame,
+   * plus the third honest boundary: the gate certifies the CORRELATION, never the
+   * causal claim Act 1's pull-quote asserts. Confident, non-apologetic — the
+   * boundaries are named, not hidden, and naming them is the feature.
+   */
+  honestLimits: {
+    /** Eyebrow / pill on the section. */
+    label: 'The honest limits',
+    /** The section heading — what it does and where it stops. */
+    heading: 'Where it works, and where it stops',
+    /** Plain framing: deterministic, not omniscient; the boundaries are named, not hidden. */
+    intro:
+      'The gate is deterministic, not omniscient. It recomputes every load-bearing number from the raw source — and there are exactly three places it stops. Here they are, named, not buried.',
+    /**
+     * The causal-overreach boundary, embedding Act 1's pull-quote (single source
+     * of truth: site.stakes.quote). Names the gap plainly: the gate certifies the
+     * correlation moves as claimed, NEVER that one thing caused the other.
+     */
+    causalLimit: (quote: string): string =>
+      `The gate recomputes the numbers, not the story around them. Act 1’s line — “${quote}” — asserts a cause. The gate can certify that the two measures move together; it can never certify that one made the other happen. Correlation is recomputable; causation is a claim no arithmetic can check.`,
+  },
+
   /** Section labels in the market-research (explainer) renderer. */
   marketResearch: {
     covers: 'Covers',
