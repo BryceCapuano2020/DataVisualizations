@@ -133,6 +133,9 @@ export const site = {
       verdictReason: 'Claim not reproducible from the data.',
       /** One-line note shown under a reproduced verdict. */
       verdictReproducedNote: 'Claim reproduces from the data within tolerance.',
+      /** The exact-math fold line under a rejected verdict — the precise figures behind the plain reason. */
+      verdictReasonExact: (actual: string, delta: string, tol: string): string =>
+        `Recomputed from the data: ${actual}. The claim is off by ${delta} — beyond the ${tol} tolerance the gate allows.`,
       /** The invariant the interactive controls teach. */
       invariantTagline: "The data doesn't move — only the lie does.",
       /** The hand-off line introducing the interactive controls. */
@@ -483,6 +486,14 @@ export const site = {
     rejectedFinding: (claimed: string, actual: string, delta: string, tol: string): string =>
       `stats.pearson_r=${claimed} does NOT match the value recomputed from the shipped rows: ` +
       `actual r=${actual} (|Δ|=${delta} > tol ${tol}).`,
+    /** Summary label for the "show the exact math" fold over the raw gate finding. */
+    exactMathLabel: 'Show the exact math',
+    /**
+     * The plain-English reject sentence shown on top (device-neutral; the caller passes
+     * the device-formatted value strings). The exact gate finding folds behind it.
+     */
+    rejectedPlain: (claimed: string, actual: string, delta: string): string =>
+      `You claimed ${claimed}, the data says ${actual} — off by ${delta}.`,
     /** Session-local "lies caught" counter. `n` is the count this session. */
     liesCaught: (n: number): string => `${n} ${n === 1 ? 'lie' : 'lies'} caught this session`,
     /** Footnote naming the boundary honestly — the browser runs a subset of the gate. */

@@ -4,6 +4,7 @@ import { site } from '../content/site';
 import { pearson } from '../lib/recompute';
 import { formatValue } from '../lib/format';
 import { PEARSON_TOLERANCE } from '../lib/verification';
+import { ExactValue } from './ExactValue';
 import {
   claimReproduces,
   clampStep,
@@ -300,7 +301,15 @@ export const VerificationHero: React.FC = () => {
                 {/* Verdict badge — the climax. Mounted only once the walkthrough reaches the
                     verdict stop so the entrance animation plays ON reveal (not every re-render). */}
                 <div className="mt-3" aria-live="polite" data-testid="hero-verdict">
-                  {showVerdict && <VerdictBadge reproduces={reproduces} reduced={reduced} copy={copy} />}
+                  {showVerdict && (
+                    <VerdictBadge
+                      reproduces={reproduces}
+                      reduced={reduced}
+                      copy={copy}
+                      actual={actual}
+                      claimed={AI_CLAIM}
+                    />
+                  )}
                 </div>
               </div>
             )}
@@ -408,7 +417,9 @@ const VerdictBadge: React.FC<{
   reproduces: boolean;
   reduced: boolean;
   copy: typeof site.landingHero;
-}> = ({ reproduces, reduced, copy }) => {
+  actual: number;
+  claimed: number;
+}> = ({ reproduces, reduced, copy, actual, claimed }) => {
   const tone = reproduces
     ? 'border-green-600/70 bg-green-600/10'
     : 'border-red-600/70 bg-red-600/10';
@@ -424,9 +435,23 @@ const VerdictBadge: React.FC<{
       >
         {reproduces ? copy.demo.verdictReproduced : copy.demo.verdictRejected}
       </span>
-      <span className="text-[12px] leading-relaxed text-ink-light">
-        {reproduces ? copy.demo.verdictReproducedNote : copy.demo.verdictReason}
-      </span>
+      {reproduces ? (
+        <span className="text-[12px] leading-relaxed text-ink-light">
+          {copy.demo.verdictReproducedNote}
+        </span>
+      ) : (
+        /* Plain reason on top; the precise recomputed/Δ/tolerance line folds behind it. */
+        <div className="flex flex-col gap-1.5">
+          <span className="text-[12px] leading-relaxed text-ink-light">{copy.demo.verdictReason}</span>
+          <ExactValue summary={site.tamperStudio.exactMathLabel}>
+            {copy.demo.verdictReasonExact(
+              fmtR(actual),
+              fmtR(Math.abs(claimed - actual)).replace(/^[+−]/, ''),
+              PEARSON_TOLERANCE.toFixed(2),
+            )}
+          </ExactValue>
+        </div>
+      )}
     </div>
   );
 };

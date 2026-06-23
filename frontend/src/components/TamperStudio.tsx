@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import type { Dataset, VisualStats } from '../types/story';
 import { site } from '../content/site';
 import { resolveVerification, type LiveDescriptor } from '../lib/verification';
+import { ExactValue } from './ExactValue';
 
 // `pickTamperDataset` (the correlation seam) lives in lib/verification to avoid a
 // component↔lib import cycle; re-exported here so its existing importers are unchanged.
@@ -257,11 +258,16 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
               {copy.rejected}
             </span>
             <p
-              className="font-mono text-[12px] leading-relaxed text-ink-light"
-              data-testid="rejected-finding"
+              className="text-[12.5px] leading-relaxed text-ink-light"
+              data-testid="rejected-plain"
             >
-              {deviceCopy.rejectedFinding(fmt(claimed), fmt(certified), delta.toFixed(2), fmtTolShort)}
+              {copy.rejectedPlain(fmt(claimed), fmt(certified), delta.toFixed(2))}
             </p>
+            <ExactValue summary={copy.exactMathLabel}>
+              <p data-testid="rejected-finding">
+                {deviceCopy.rejectedFinding(fmt(claimed), fmt(certified), delta.toFixed(2), fmtTolShort)}
+              </p>
+            </ExactValue>
             <button
               type="button"
               onClick={snapToTruth}
