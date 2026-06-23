@@ -392,14 +392,16 @@ export const site = {
      * NEVER re-fits in the browser. `dropped(i)`/`fullSample` label the current view.
      */
     dropOutlier: {
-      heading: 'Drop a point',
+      heading: 'Is this just one weird data point?',
       fullSample: 'Full sample',
       dropped: (i: number): string => `Unit ${i} dropped`,
       prev: 'Previous unit',
       next: 'Next unit',
       mostInfluential: 'Most influential',
       reset: 'Full sample',
-      note: 'Each value is the certified estimate recomputed with that one unit left out — read from the gate, never re-fit here.',
+      /** Glossed method sub-label (wraps "leave-one-out" in a <Term>). */
+      methodLabel: 'Drop each point in turn',
+      note: 'Drop any single point and the answer barely moves. Each value is read from the gate, never re-fit here.',
     },
     /**
      * Copy for the interactive CONTROL-SWAP toggle — switches the focal–outcome
@@ -408,12 +410,14 @@ export const site = {
      * and gate-certified. `accountsFor(pct)` annotates a candidate's attenuation share.
      */
     controlSwap: {
-      heading: 'Control for a covariate',
+      heading: "Isn't it really just another factor?",
       unadjusted: 'Unadjusted',
       accountsFor: (pct: string): string => `accounts for ${pct}`,
       strengthens: 'strengthens the link',
       baseAdjustors: (names: string): string => `already adjusts for ${names}`,
-      note: 'Each value is the focal association after adjusting for that one covariate — certified by the gate, never re-fit here. Descriptive, not a causal pathway.',
+      /** Glossed method sub-label (wraps "control for" in a <Term>). */
+      methodLabel: 'Pick a factor to',
+      note: 'Hold one other factor steady and the link still stands. Each value is certified by the gate, never re-fit here. Descriptive, not a causal pathway.',
     },
     /**
      * Copy for the StatInspector shell — the presentational host that surfaces a

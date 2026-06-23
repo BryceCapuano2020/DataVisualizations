@@ -113,10 +113,8 @@ export const DropOutlierControl: React.FC<{ robustness?: Robustness; fmt: (n: nu
 
   return (
     <div className="mt-2.5 border-t border-surface-border pt-2.5 text-[12px] text-ink-muted">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
-          {copy.heading}
-        </span>
+      <p className="text-[12px] font-semibold text-ink-light">{copy.heading}</p>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
         <span>
           {dropped === null ? copy.fullSample : copy.dropped(dropped + 1)}&nbsp;=&nbsp;
           <span className="font-semibold tabular-nums text-ink" data-testid="drop-outlier-value">
@@ -182,7 +180,9 @@ export const DropOutlierControl: React.FC<{ robustness?: Robustness; fmt: (n: nu
           );
         })}
       </div>
-      <p className="mt-1.5 italic leading-relaxed">{copy.note}</p>
+      <p className="mt-1.5 italic leading-relaxed">
+        {copy.methodLabel} (<Term name="leave_one_out">leave-one-out</Term>). {copy.note}
+      </p>
     </div>
   );
 };
@@ -231,10 +231,8 @@ export const ControlSwapControl: React.FC<{ swap?: ControlSwap; fmt: (n: number)
 
   return (
     <div className="mt-2.5 border-t border-surface-border pt-2.5 text-[12px] text-ink-muted">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-light">
-          {copy.heading}
-        </span>
+      <p className="text-[12px] font-semibold text-ink-light">{copy.heading}</p>
+      <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
         <span>
           {swap.focal.field}&nbsp;r&nbsp;=&nbsp;
           <span className="font-semibold tabular-nums text-ink" data-testid="control-swap-value">
@@ -259,7 +257,9 @@ export const ControlSwapControl: React.FC<{ swap?: ControlSwap; fmt: (n: number)
       {Array.isArray(swap.base_adjustors) && swap.base_adjustors.length > 0 && (
         <p className="mt-1.5">{copy.baseAdjustors(swap.base_adjustors.join(', '))}</p>
       )}
-      <p className="mt-1.5 italic leading-relaxed">{copy.note}</p>
+      <p className="mt-1.5 italic leading-relaxed">
+        {copy.methodLabel} <Term name="control_swap">control for</Term>. {copy.note}
+      </p>
     </div>
   );
 };
