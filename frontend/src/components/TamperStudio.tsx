@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dataset, VisualStats } from '../types/story';
 import { site } from '../content/site';
 import { resolveVerification, type LiveDescriptor } from '../lib/verification';
@@ -86,6 +86,16 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
   const liesCaughtRef = useRef(0);
   const [liesCaught, setLiesCaught] = useState(0);
   const lastRejectedKey = useRef<string | null>(null);
+  // The REAL wall-clock time the deterministic recompute took on the last caught lie.
+  const [caughtMs, setCaughtMs] = useState<number | null>(null);
+  // Transient "pop" flag: true for ~300ms after the counter increments so it visibly ticks.
+  const [bumped, setBumped] = useState(false);
+  useEffect(() => {
+    if (liesCaught === 0) return;
+    setBumped(true);
+    const t = setTimeout(() => setBumped(false), 300);
+    return () => clearTimeout(t);
+  }, [liesCaught]);
 
   if (certified === null) return null;
 
@@ -106,8 +116,13 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
     if (Math.abs(v - certified) > b) {
       const key = v.toFixed(3);
       if (lastRejectedKey.current !== key) {
+        // Time a REAL recompute of the FIXED rows — performance.now() around descriptor.recompute().
+        const t0 = performance.now();
+        descriptor.recompute();
+        const elapsedMs = performance.now() - t0;
         liesCaughtRef.current += 1;
         setLiesCaught(liesCaughtRef.current);
+        setCaughtMs(elapsedMs);
         lastRejectedKey.current = key;
       }
     }
@@ -116,7 +131,12 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
   const snapToTruth = (): void => {
     setClaimed(certified);
     lastRejectedKey.current = null;
+    setCaughtMs(null);
   };
+
+  // Honest ms formatter for the live recompute time — sub-ms is the point (instant determinism).
+  const fmtCaught = (ms: number): string =>
+    ms >= 1 ? `${ms.toFixed(1)} ms` : ms >= 0.01 ? `${ms.toFixed(2)} ms` : '<0.01 ms';
 
   // Presets: "inflate" pushes toward the slider's far edge in the certified value's direction;
   // "flip" mirrors about zero (clamped). Both meaningful across devices.
@@ -138,7 +158,9 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
         </span>
         {liesCaught > 0 && (
           <span
-            className="text-[11px] font-semibold tabular-nums text-red-500"
+            className={`inline-flex items-center rounded-full border border-red-600/40 bg-red-600/10 px-2.5 py-0.5 text-[12px] font-bold tabular-nums text-red-600 transition-transform duration-200 ease-out ${
+              bumped ? 'scale-110 text-red-500' : 'scale-100'
+            }`}
             data-testid="lies-caught"
             aria-live="polite"
           >
@@ -251,18 +273,34 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
           </div>
         ) : (
           <div className="flex flex-col gap-2">
-            <span
-              className="inline-flex w-fit items-center rounded-md border-2 border-red-600 bg-red-600/10 px-2.5 py-0.5 text-[13px] font-extrabold uppercase tracking-[0.2em] text-red-600"
-              data-testid="verdict-rejected"
-            >
-              {copy.rejected}
-            </span>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className="inline-flex w-fit items-center rounded-md border-2 border-red-600 bg-red-600/10 px-2.5 py-0.5 text-[13px] font-extrabold uppercase tracking-[0.2em] text-red-600"
+                data-testid="verdict-rejected"
+              >
+                {copy.rejected}
+              </span>
+              {caughtMs !== null && (
+                <span
+                  className="inline-flex items-center gap-1 rounded-full bg-red-600/10 px-2 py-0.5 text-[11.5px] font-bold tabular-nums text-red-600"
+                  data-testid="caught-in"
+                  title={copy.caughtInNote}
+                >
+                  {copy.caughtIn(fmtCaught(caughtMs))}
+                </span>
+              )}
+            </div>
             <p
               className="text-[12.5px] leading-relaxed text-ink-light"
               data-testid="rejected-plain"
             >
               {copy.rejectedPlain(fmt(claimed), fmt(certified), delta.toFixed(2))}
             </p>
+            {caughtMs !== null && (
+              <p className="text-[11px] italic leading-relaxed text-ink-muted">
+                {copy.caughtInNote}.
+              </p>
+            )}
             <ExactValue summary={copy.exactMathLabel}>
               <p data-testid="rejected-finding">
                 {deviceCopy.rejectedFinding(fmt(claimed), fmt(certified), delta.toFixed(2), fmtTolShort)}

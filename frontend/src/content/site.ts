@@ -576,6 +576,10 @@ export const site = {
       `You claimed ${claimed}, the data says ${actual} — off by ${delta}.`,
     /** Session-local "lies caught" counter. `n` is the count this session. */
     liesCaught: (n: number): string => `${n} ${n === 1 ? 'lie' : 'lies'} caught this session`,
+    /** Game readout: the REAL wall-clock time the in-browser recompute took. `ms` is the formatted label. */
+    caughtIn: (ms: string): string => `caught in ${ms}`,
+    /** Honesty clause: the stopwatch is a live measure of the deterministic recompute, not a fabricated number. */
+    caughtInNote: 'live elapsed time of the deterministic recompute — measured, not staged',
     /** Footnote naming the boundary honestly — the browser runs a subset of the gate. */
     subsetNote:
       'This recompute runs the same Pearson core as the gate, in your browser — a deliberate subset of the full verifier, no backend, no model.',

@@ -112,11 +112,43 @@ describe('TamperStudio (rendered)', () => {
     fireEvent.mouseUp(slider, { target: { value: '0.9' } });
 
     expect(screen.getByTestId('verdict-rejected')).toBeInTheDocument();
+    // Commit-2 layout preserved: plain verdict on top, exact gate finding folded behind it.
+    expect(screen.getByTestId('rejected-plain')).toBeInTheDocument();
     // The rejection message exposes the value recomputed from the FIXED rows.
     expect(screen.getByTestId('rejected-finding').textContent).toContain('actual r=−0.54');
     expect(screen.getByTestId('rejected-finding').textContent).toContain('tol 0.02');
     // Session-local counter incremented (no persistence, no global state).
     expect(screen.getByTestId('lies-caught').textContent).toContain('1 lie caught');
+  });
+
+  it('shows a REAL "caught in X ms" stopwatch on a rejected settle', () => {
+    render(<TamperStudio stats={STATS} dataset={DATASET} />);
+    const slider = screen.getByLabelText('Claimed Pearson r');
+    fireEvent.change(slider, { target: { value: '0.9' } });
+    fireEvent.mouseUp(slider, { target: { value: '0.9' } });
+
+    // performance.now() is available in jsdom; elapsed may be 0 → still renders "<0.01 ms".
+    const caught = screen.getByTestId('caught-in');
+    expect(caught).toBeInTheDocument();
+    expect(caught.textContent).toMatch(/ms/);
+  });
+
+  it('counts the same lie once but a DISTINCT lie value again', () => {
+    render(<TamperStudio stats={STATS} dataset={DATASET} />);
+    const slider = screen.getByLabelText('Claimed Pearson r');
+
+    fireEvent.change(slider, { target: { value: '0.9' } });
+    fireEvent.mouseUp(slider, { target: { value: '0.9' } });
+    expect(screen.getByTestId('lies-caught').textContent).toContain('1 lie caught');
+
+    // Re-settling the SAME lie does not double-count.
+    fireEvent.mouseUp(slider, { target: { value: '0.9' } });
+    expect(screen.getByTestId('lies-caught').textContent).toContain('1 lie caught');
+
+    // A DISTINCT rejected value increments again.
+    fireEvent.change(slider, { target: { value: '0.8' } });
+    fireEvent.mouseUp(slider, { target: { value: '0.8' } });
+    expect(screen.getByTestId('lies-caught').textContent).toContain('2 lies caught');
   });
 
   it('snapping back to truth re-certifies', () => {
