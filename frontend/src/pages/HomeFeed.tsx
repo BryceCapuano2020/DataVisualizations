@@ -6,6 +6,7 @@ import { listStories } from '../api/client';
 import type { StorySummary } from '../types/story';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
+import { StakesPullQuote } from '../components/StakesPullQuote';
 import { VerificationHero } from '../components/VerificationHero';
 import { SpotTheLie } from '../components/SpotTheLie';
 import { DemoDataBanner } from '../components/DemoDataBanner';
@@ -186,13 +187,16 @@ export const HomeFeed: React.FC = () => {
         <ThroughRule />
       </header>
 
+      {/* Act 1 — The stakes: a fabricated, sourceless AI claim, framed so you want to check it. */}
+      <StakesPullQuote />
+
       {/* The verification hero — the project's whole thesis, above the story grid. */}
       <div ref={heroRef}>
         <VerificationHero />
       </div>
 
       {/* Act 2 — Spot the lie: generic-AI vs Throughline, with a real live catch. */}
-      <section className={CONTAINER}>
+      <section id="spot-the-lie" className={CONTAINER}>
         <SpotTheLie />
       </section>
 

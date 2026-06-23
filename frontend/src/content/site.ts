@@ -59,6 +59,34 @@ export const site = {
   },
 
   /**
+   * THE STAKES (Act 1) — the emotional hook that opens the landing. A single
+   * FABRICATED, consequential, CAUSAL pull-quote ("…saw a 23% drop in
+   * unemployment") styled as a real published line, framed unmistakably as the
+   * kind of sourceless claim a generic AI will write for you. The visitor is
+   * invited to learn to check it (one CTA into Act 2).
+   *
+   * HONESTY CONTRACT (load-bearing): the quote is a clearly-labelled DEMO foil —
+   * NOT gate output, and the gate certifies NOTHING here. Its causal overreach is
+   * deliberate (Act 5 names it as an honesty bullet later); the copy must never
+   * imply the gate certified causation. Frame it strictly as the generic-AI claim
+   * the visitor is about to learn to verify.
+   */
+  stakes: {
+    /** Eyebrow above the pull-quote. */
+    label: 'The stakes',
+    /** The fabricated causal pull-quote — a single editable string (topic is swappable). */
+    quote: 'Counties that expanded broadband saw a 23% drop in unemployment.',
+    /** Attribution chip framing it as confident, sourceless generic-AI output. */
+    attribution: '— the kind of line a generic AI will write for you. Confident. Sourceless.',
+    /** The frame line under the quote — the invitation to check it. */
+    frame: 'ChatGPT would let you publish this. Here, you can check it.',
+    /** The single primary CTA advancing to Act 2 (Spot the lie). */
+    cta: 'Check a claim like it →',
+    /** Honest aside — this is an illustrative claim to learn on, not a certified result. */
+    note: 'An illustrative claim — exactly the kind you’re about to learn to verify, not a result we’ve certified.',
+  },
+
+  /**
    * THE LANDING HERO — the above-the-fold centerpiece that demonstrates the whole
    * thesis in under 60s. The pitch reads BEFORE anything animates; the viewer then
    * CLICKS THROUGH the walkthrough at their own pace (claim → recompute → verdict);
