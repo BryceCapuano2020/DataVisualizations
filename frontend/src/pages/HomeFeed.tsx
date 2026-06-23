@@ -1,5 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import Lenis from 'lenis';
+import Snap from 'lenis/snap';
 import { listStories } from '../api/client';
 import type { StorySummary } from '../types/story';
 import exampleStory from '../data/example-story.json';
@@ -98,10 +100,49 @@ export const HomeFeed: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [usingMock, setUsingMock] = useState(false);
 
-  // Apple-style section snapping, scoped to the home route (CSS in index.css).
+  const headerRef = useRef<HTMLElement>(null);
+  const heroRef = useRef<HTMLDivElement>(null);
+  const mainRef = useRef<HTMLElement>(null);
+
+  // Lenis smooth scroll + gentle section snapping, scoped to the home route.
+  // Native scroll is restored on unmount (story/review routes) and for users
+  // who prefer reduced motion (no Lenis at all → no inertia, no snap).
   useEffect(() => {
-    document.documentElement.classList.add('snap-home');
-    return () => document.documentElement.classList.remove('snap-home');
+    // Skip Lenis without a real browser layout/matchMedia (SSR, tests) or when
+    // the user prefers reduced motion → native scroll, no inertia, no snap.
+    if (typeof window.matchMedia !== 'function') return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+
+    const lenis = new Lenis({
+      duration: 1.1,                                          // ~1.1s glide
+      easing: (t) => 1 - Math.pow(1 - t, 3),                 // easeOutCubic
+      smoothWheel: true,
+    });
+
+    // Proximity snap: only engages near a boundary, so the taller-than-viewport
+    // hero never traps — the grid and page bottom stay reachable.
+    const snap = new Snap(lenis, {
+      type: 'proximity',
+      distanceThreshold: '15%',                              // engage only within 15% of viewport
+      duration: 1.1,
+      easing: (t) => 1 - Math.pow(1 - t, 3),
+    });
+    [headerRef, heroRef, mainRef].forEach(
+      (ref) => ref.current && snap.addElement(ref.current, { align: ['start'] }),
+    );
+
+    let rafId = 0;
+    const raf = (time: number) => {
+      lenis.raf(time);
+      rafId = requestAnimationFrame(raf);
+    };
+    rafId = requestAnimationFrame(raf);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      snap.destroy();
+      lenis.destroy();
+    };
   }, []);
 
   useEffect(() => {
@@ -125,7 +166,7 @@ export const HomeFeed: React.FC = () => {
   return (
     <div className="min-h-screen">
       {/* ── Masthead (full-bleed rules, content to the container) ───────────── */}
-      <header className="snap-start">
+      <header ref={headerRef}>
 
         <div className="border-b border-surface-border">
           <div className={`${CONTAINER} flex flex-col gap-7 py-10 sm:flex-row sm:items-end sm:justify-between sm:py-12`}>
@@ -140,11 +181,11 @@ export const HomeFeed: React.FC = () => {
       </header>
 
       {/* The verification hero — the project's whole thesis, above the story grid. */}
-      <div className="snap-start">
+      <div ref={heroRef}>
         <VerificationHero />
       </div>
 
-      <main className={`${CONTAINER} snap-start py-12 sm:py-14`}>
+      <main ref={mainRef} className={`${CONTAINER} py-12 sm:py-14`}>
         {usingMock && <DemoDataBanner className="mb-10" />}
 
         <div className="mb-7 flex items-baseline justify-between">

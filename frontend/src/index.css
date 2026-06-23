@@ -145,14 +145,21 @@ body {
   color: var(--color-ink);
 }
 
-/* Apple-style section snap on the home route only (class toggled by HomeFeed).
-   Proximity, not mandatory — never trap inside the taller-than-viewport hero.
-   Gated on reduced-motion: opt-out users get no snap and no smooth scroll. */
-@media (prefers-reduced-motion: no-preference) {
-  html.snap-home {
-    scroll-snap-type: y proximity;
-    scroll-behavior: smooth;
-  }
+/* Lenis smooth scroll (home route only; class added by Lenis while active).
+   Required boilerplate: let content drive height, disable native smooth so
+   Lenis owns easing, and clip overflow while a programmatic scroll is stopped. */
+html.lenis,
+html.lenis body {
+  height: auto;
+}
+.lenis.lenis-smooth {
+  scroll-behavior: auto !important;
+}
+.lenis.lenis-smooth [data-lenis-prevent] {
+  overscroll-behavior: contain;
+}
+.lenis.lenis-stopped {
+  overflow: clip;
 }
 
 /* ---------------------------------------------------------------------------
