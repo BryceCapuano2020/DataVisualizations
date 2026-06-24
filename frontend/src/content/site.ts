@@ -135,6 +135,9 @@ export const site = {
     },
     /** The cinematic + interactive demo copy. */
     demo: {
+      /** Compact act heading used inside the demo modal (the "How it works" act frames it,
+          so the standalone page headline would read oddly here). */
+      modalHeading: 'Watch the gate recompute it.',
       /** Poster (first-load) framing — orients the guest before the walkthrough starts. */
       posterEyebrow: 'Live demo · 30 seconds',
       posterLede:
@@ -231,19 +234,12 @@ export const site = {
   },
 
   /**
-   * THE LANDING FLOW — the IA glue that orders the acts and hands off to the real
-   * story. `heroEyebrow`/`heroIntro` reframe the broadband cinematic as an
-   * intentional "how the check works" mechanic illustration (a clean teaching
-   * example), NOT a competing topic. `handoff` invites the visitor into the full,
-   * REAL certified broadband story (verification pre-enabled). Honest copy: the
-   * mechanic is illustrative; the handoff story is the genuine certified correlation.
+   * THE LANDING FLOW — the IA glue that hands the demo off to the real story.
+   * `handoff` invites the visitor into the full, REAL certified broadband story
+   * (verification pre-enabled). Honest copy: the demo mechanic is an illustrative
+   * teaching example; the handoff story is the genuine certified correlation.
    */
   landingFlow: {
-    /** Eyebrow above the reframed hero. */
-    heroEyebrow: 'How the check works',
-    /** One line framing the hero as a deliberate, simple teaching example. */
-    heroIntro:
-      'Step through the exact recompute, then drag the claim yourself — on a deliberately simple, clean example.',
     /** The handoff into the flagship broadband story. */
     handoff: {
       title: 'Now read the real one.',
@@ -897,45 +893,6 @@ export const site = {
     actOf: (n: number, total: number): string => `Act ${n} of ${total}`,
     /** Per-act labels for the progress rail (one per panel, in order). */
     acts: ['The stakes', 'Spot the lie', 'How it works', 'The handoff'] as string[],
-  },
-
-  /**
-   * THE GUIDED TOUR — a thin, opt-in controller (DemoTour) that walks a first-time
-   * visitor through the landing's demo acts with brief narration, then hands off into
-   * the real story (Acts 4–6 live on the story page). Each step `targetId` MUST match an
-   * `id` on the landing section it scrolls to. Pure UI prose; the controller carries no
-   * logic copy beyond these labels.
-   */
-  tour: {
-    /** Fixed launcher-button label (hidden while the tour runs). */
-    launch: 'Take the 90-second tour',
-    /** Exit button — returns to free scroll. */
-    exit: 'Let me explore',
-    /** Advance button. */
-    next: 'Next →',
-    /** Final-step button (ends the tour). */
-    done: 'Done',
-    /** Progress indicator, e.g. "Step 2 of 4". */
-    stepOf: (n: number, total: number): string => `Step ${n} of ${total}`,
-    /** The ordered steps. `targetId` matches the landing section ids exactly. */
-    steps: [
-      {
-        targetId: 'the-stakes',
-        text: 'A confident, sourceless claim like this is exactly what a generic AI will hand you — no receipts, no way to check it.',
-      },
-      {
-        targetId: 'spot-the-lie',
-        text: 'The same story, two ways. Press Check and the gate recomputes the real number live, in your browser, and rejects the lie.',
-      },
-      {
-        targetId: 'how-it-works',
-        text: 'Step through the exact recompute the gate runs — then drag the claim yourself and watch the data hold still.',
-      },
-      {
-        targetId: 'story-handoff',
-        text: 'The rest — interrogate a finding, the honest limits, the chain of custody — lives in the real story. Open it.',
-      },
-    ] as { targetId: string; text: string }[],
   },
 
   /** Section labels in the market-research (explainer) renderer. */

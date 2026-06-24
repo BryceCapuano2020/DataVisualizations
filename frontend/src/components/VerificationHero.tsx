@@ -193,8 +193,10 @@ export const VerificationHero: React.FC<{
             (the modal panel frames the act) and shows only a compact heading. ─────────── */}
         {embedded ? (
           <div className="max-w-3xl">
+            {/* Act-appropriate heading — the standalone page headline reads oddly under the
+                modal's "How it works" act, so use a crisp act-local line. */}
             <h2 className="font-display text-[1.4rem] font-bold leading-[1.15] tracking-[-0.01em] text-ink sm:text-[1.7rem]">
-              {copy.headlineLine1} <span className="text-accent">{copy.headlineLine2}</span>
+              {copy.demo.modalHeading}
             </h2>
           </div>
         ) : (

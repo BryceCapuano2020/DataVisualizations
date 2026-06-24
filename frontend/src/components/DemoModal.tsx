@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Modal } from './Modal';
 import { site } from '../content/site';
@@ -33,6 +33,23 @@ export const DemoModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
 
   const [panel, setPanel] = useState(0);
   const [heroStop, setHeroStop] = useState(0); // 0..HERO_LAST_STOP, only meaningful on the hero panel
+
+  // On panel change, move focus into the new panel so keyboard/SR users follow the flow
+  // (without fighting the native <dialog> focus). Skip the initial open (panel 0 keeps the
+  // dialog's default focus). Scoped to whole-panel changes, not hero sub-steps.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const firstPanel = useRef(true);
+  useEffect(() => {
+    if (!open) {
+      firstPanel.current = true; // reset so the next open doesn't steal focus on panel 0
+      return;
+    }
+    if (firstPanel.current) {
+      firstPanel.current = false;
+      return;
+    }
+    panelRef.current?.focus();
+  }, [panel, open]);
 
   const onHero = panel === HERO_PANEL;
   const isLast = panel === PANEL_COUNT - 1;
@@ -89,8 +106,18 @@ export const DemoModal: React.FC<{ open: boolean; onClose: () => void }> = ({ op
         </span>
       </div>
 
-      {/* The single active panel. */}
-      <div className="px-5 py-6 sm:px-8 sm:py-8">{panels[panel]}</div>
+      {/* The single active panel. `min-h` holds the box steady so short acts (Stakes, Handoff)
+          don't shrink it below the tall ones (Spot the lie, Hero) — they still scroll within the
+          Modal's max-h-[88vh]. Keyed per panel so the cross-fade replays on each step (and focus
+          lands here on change); the key excludes heroStop so the scatter never re-animates. */}
+      <div
+        key={panel}
+        ref={panelRef}
+        tabIndex={-1}
+        className="demo-step-in min-h-[60vh] px-5 py-6 focus:outline-none sm:px-8 sm:py-8"
+      >
+        {panels[panel]}
+      </div>
 
       {/* Footer — the ONLY pagination control set. */}
       <div className="sticky bottom-0 flex items-center justify-between gap-3 border-t border-surface-border bg-surface-card px-5 py-4 sm:px-8">

@@ -398,3 +398,16 @@ dialog::backdrop {
 @media (prefers-reduced-motion: reduce) {
   .modal-panel { animation: none !important; }
 }
+
+/* Per-step content cross-fade inside the paginated demo modal. Keyed per panel so it
+   replays on every step change (mirrors modal-panel-in's easing, a touch quicker). */
+@keyframes demo-step-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.demo-step-in {
+  animation: demo-step-in 0.18s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+@media (prefers-reduced-motion: reduce) {
+  .demo-step-in { animation: none !important; }
+}

@@ -110,9 +110,11 @@ export const SpotTheLie: React.FC<{ embedded?: boolean }> = ({ embedded = false 
 
   return (
     <div className={embedded ? '' : 'border-y border-surface-border bg-surface-card/30 py-12 sm:py-16'}>
-      {/* Eyebrow + prompt. */}
-      <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">{copy.label}</p>
-      <p className="mt-2 max-w-3xl font-serif text-[1.0rem] leading-relaxed text-ink-light sm:text-[1.075rem]">
+      {/* Eyebrow + prompt. The eyebrow is suppressed in the modal (the progress rail names the act). */}
+      {!embedded && (
+        <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">{copy.label}</p>
+      )}
+      <p className={`max-w-3xl font-serif text-[1.0rem] leading-relaxed text-ink-light sm:text-[1.075rem] ${embedded ? '' : 'mt-2'}`}>
         {copy.prompt}
       </p>
 

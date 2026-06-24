@@ -27,15 +27,18 @@ export const StakesPullQuote: React.FC<{ embedded?: boolean }> = ({ embedded = f
 
   const body = (
     <>
-      <p
-        id="stakes-heading"
-        className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent"
-      >
-        {copy.label}
-      </p>
+      {/* Eyebrow — suppressed in the modal, where the progress rail already names the act. */}
+      {!embedded && (
+        <p
+          id="stakes-heading"
+          className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent"
+        >
+          {copy.label}
+        </p>
+      )}
 
       {/* The pull-quote — the hero of the section. */}
-      <blockquote className="mt-6 max-w-4xl">
+      <blockquote className={`max-w-4xl ${embedded ? '' : 'mt-6'}`}>
         <p className="font-display text-[1.9rem] font-bold leading-[1.12] tracking-[-0.015em] text-ink sm:text-[3rem]">
           <span aria-hidden className="text-accent/50">“</span>
           {copy.quote}
@@ -69,7 +72,7 @@ export const StakesPullQuote: React.FC<{ embedded?: boolean }> = ({ embedded = f
     </>
   );
 
-  if (embedded) return <div aria-labelledby="stakes-heading">{body}</div>;
+  if (embedded) return <div>{body}</div>;
 
   return (
     <section id="the-stakes" className="border-b border-surface-border" aria-labelledby="stakes-heading">
