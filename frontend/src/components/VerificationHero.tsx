@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import exampleStory from '../data/example-story.json';
+import demoStory from '../data/demo-story.json';
 import { site } from '../content/site';
 import { pearson } from '../lib/recompute';
 import { formatValue } from '../lib/format';
@@ -37,10 +37,10 @@ import {
  * hardcoded), and the verdict reuses the gate's `PEARSON_TOLERANCE`.
  */
 
-const DATASET_ID = 'under5-rate-vs-income-2022';
-const X_FIELD = 'gdp_per_capita'; // income
-const Y_FIELD = 'rate_per_1000'; // child mortality
-const AI_CLAIM = -0.93; // the real caught fabrication from this story's history
+const DATASET_ID = 'broadband-unemployment-counties-2024';
+const X_FIELD = 'broadband_pct'; // home broadband access
+const Y_FIELD = 'unemployment_pct'; // unemployment
+const AI_CLAIM = -0.80; // the fabricated "tight link" foil — matches Spot-the-lie; real r on these rows is −0.24
 
 /** Verdict colors — shared by the number-line claim pin and the slider thumb (green = reproduced). */
 const VERDICT_GREEN = '#16a34a';
@@ -55,7 +55,7 @@ type Phase = 'poster' | 'claim' | 'scan' | 'recomputed' | 'verdict' | 'handoff';
 const STOPS: Phase[] = ['poster', 'claim', 'scan', 'recomputed', 'verdict', 'handoff'];
 
 interface Point {
-  country: string;
+  id: string;
   x: number;
   y: number;
 }
@@ -75,8 +75,6 @@ const scale = (v: number, d0: number, d1: number, p0: number, p1: number): numbe
 /** Single source of truth for the scan sweep: the CSS sweep duration AND per-point pulse delay.
     Paced ~30% slower than a snappy minimum so the beat breathes without dragging. */
 const SCAN_DUR_S = 2.7;
-/** A point's pulse duration — short and restrained, well inside the sweep. */
-const PULSE_DUR_S = 0.52;
 /** The sweep's start/end x in pixels (the CSS translateX runs from SWEEP_X0 to SWEEP_X1). */
 const SWEEP_X0 = PAD_L;
 const SWEEP_X1 = VW - PAD_R;
@@ -97,9 +95,9 @@ export const pointPulseDelay = (cx: number): number => {
   return Math.max(0, frac * SCAN_DUR_S);
 };
 
-/** Read the 14 fixed (income, mortality) points from the shipped dataset rows. */
+/** Read the 3,142 fixed (broadband %, unemployment %) county points from the shipped dataset rows. */
 function readPoints(): Point[] {
-  const ds = (exampleStory as { datasets: Array<{ id: string; rows: Record<string, unknown>[] }> }).datasets.find(
+  const ds = (demoStory as { datasets: Array<{ id: string; rows: Record<string, unknown>[] }> }).datasets.find(
     (d) => d.id === DATASET_ID,
   );
   if (!ds) return [];
@@ -108,7 +106,7 @@ function readPoints(): Point[] {
     const x = row[X_FIELD];
     const y = row[Y_FIELD];
     if (typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y)) {
-      out.push({ country: String(row['country'] ?? ''), x, y });
+      out.push({ id: String(row['fips'] ?? ''), x, y });
     }
   }
   return out;
@@ -120,21 +118,11 @@ const prefersReducedMotion = (): boolean =>
   window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /**
- * Axis tick labels, magnitude/unit-aware via the central formatter.
- *  - income (currency): compact thousands — "$1.5k", "$64k" — built on format.ts magnitude;
- *  - mortality (plain): "3", "79".
+ * Axis tick label for a percent axis ("36%", "7.6%", "0.57%"), via the central formatter.
+ * Both hero axes (home-broadband %, unemployment %) are percentages.
  */
-export const fmtIncomeTick = (v: number): string => {
-  if (!Number.isFinite(v)) return '—';
-  if (Math.abs(v) >= 1000) {
-    // Reuse the central plain formatter for the magnitude, then suffix "k".
-    const k = formatValue(v / 1000, { unitSpec: { kind: 'plain' }, sig: 2 });
-    return `$${k}k`;
-  }
-  return formatValue(v, { unitSpec: { kind: 'currency' } });
-};
-export const fmtMortalityTick = (v: number): string =>
-  formatValue(v, { unitSpec: { kind: 'plain' }, sig: 2 });
+export const fmtPctTick = (v: number): string =>
+  formatValue(v, { unitSpec: { kind: 'percent' }, sig: 2 });
 
 /** Signed 2dp, proper unicode minus — "−0.54". */
 const fmtR = (n: number): string => {
@@ -478,7 +466,7 @@ const ScatterPanel: React.FC<{
   xAxisLabel: string;
   yAxisLabel: string;
   caption: string;
-}> = ({ points, phase, claimed, actual, scanning, reduced, pointsVisible, title, xAxisLabel, yAxisLabel, caption }) => {
+}> = ({ points, phase, claimed, actual, scanning, reduced, title, xAxisLabel, yAxisLabel, caption }) => {
   const geom = useMemo(() => {
     const xs = points.map((p) => p.x);
     const ys = points.map((p) => p.y);
@@ -490,6 +478,25 @@ const ScatterPanel: React.FC<{
     const py = (y: number): number => scale(y, yMin, yMax, VH - PAD_B, PAD_T);
     return { px, py, xMin, xMax, yMin, yMax };
   }, [points]);
+
+  // Static dense cloud — the points never move or change, so build the circles once. Small radius
+  // + low fill-opacity so 3,142 dots read as a real distribution, not a solid blob.
+  const pointCircles = useMemo(
+    () =>
+      points.map((p, i) => (
+        <circle
+          key={p.id || i}
+          data-testid="hero-point"
+          cx={geom.px(p.x)}
+          cy={geom.py(p.y)}
+          r={1.6}
+          fill="var(--color-accent)"
+          fillOpacity={0.4}
+          strokeWidth={0}
+        />
+      )),
+    [points, geom],
+  );
 
   // The two lines in pixel space (through the centroid, slope = r·σy/σx). Recomputed only when
   // the geometry or the relevant r changes; both clipped to the plot rect on render.
@@ -520,7 +527,7 @@ const ScatterPanel: React.FC<{
       <svg
         viewBox={`0 0 ${VW} ${VH}`}
         role="img"
-        aria-label="Income versus child mortality for 14 countries — the fixed data points the claim is checked against"
+        aria-label="Home broadband versus unemployment across 3,142 U.S. counties — the fixed data points the claim is checked against"
         className="block h-auto w-full"
         preserveAspectRatio="xMidYMid meet"
       >
@@ -549,7 +556,7 @@ const ScatterPanel: React.FC<{
                 textAnchor={i === 0 ? 'start' : i === xTicks.length - 1 ? 'end' : 'middle'}
                 className="font-mono"
               >
-                {fmtIncomeTick(v)}
+                {fmtPctTick(v)}
               </text>
             </g>
           );
@@ -562,7 +569,7 @@ const ScatterPanel: React.FC<{
             <g key={`yt-${i}`}>
               <line x1={PAD_L - 4} y1={cy} x2={PAD_L} y2={cy} stroke="var(--color-surface-border-strong)" strokeWidth={1} />
               <text x={PAD_L - 7} y={cy + 3} fontSize={8.5} fill="var(--color-ink-muted)" textAnchor="end" className="font-mono">
-                {fmtMortalityTick(v)}
+                {fmtPctTick(v)}
               </text>
             </g>
           );
@@ -664,41 +671,11 @@ const ScatterPanel: React.FC<{
           </g>
         )}
 
-        {/* The 14 fixed points. On the scan stop each point is checked left→right via a CSS
-            animation-delay proportional to its x (pointPulseDelay):
-            - live: a brief scale + brightness pulse (hero-point-pulse);
-            - reduced-motion: an in-place brightness brighten/dim (hero-point-pulse-reduced),
-              no translate/scale.
-            The group is keyed per scan entry so the CSS animations restart on re-entry. */}
-        <g key={scanning ? `hero-points-scan-${phase}` : 'hero-points'} data-testid="hero-scan-pulse">
-          {points.map((p, i) => {
-            const cx = geom.px(p.x);
-            const delay = `${pointPulseDelay(cx).toFixed(3)}s`;
-            const pulseClass = scanning ? (reduced ? 'hero-point-pulse-reduced' : 'hero-point-pulse') : '';
-            return (
-              <circle
-                key={p.country || i}
-                data-testid="hero-point"
-                cx={cx}
-                cy={geom.py(p.y)}
-                r={5}
-                fill="var(--color-accent)"
-                fillOpacity={0.85}
-                stroke="var(--color-surface-inset)"
-                strokeWidth={0.75}
-                className={`transition-opacity duration-500 ${pulseClass}`}
-                style={
-                  {
-                    opacity: pointsVisible ? 1 : 0,
-                    transitionDelay: `${i * 35}ms`,
-                    ['--hero-pulse-delay' as string]: delay,
-                    ['--hero-pulse-dur' as string]: `${PULSE_DUR_S}s`,
-                  } as React.CSSProperties
-                }
-              />
-            );
-          })}
-        </g>
+        {/* The 3,142 fixed county points — a STATIC dense cloud. They never move or change, so
+            render once (memoized, keyed plainly so phase clicks don't reconcile 3k nodes). The
+            traveling sweep line above crossing this cloud IS the "scan hits every point" visual;
+            a per-point flash is invisible at this density and would jank, so there is none. */}
+        <g key="hero-points" data-testid="hero-scan-pulse">{pointCircles}</g>
       </svg>
       <figcaption className="border-t border-surface-border px-3 py-2 text-[11px] leading-snug text-ink-muted">
         {caption}

@@ -121,37 +121,37 @@ export const site = {
      */
     narration: {
       intro:
-        'A real chart from a published story: income vs. child mortality across 14 countries.',
+        'A real chart from the certified broadband story: home broadband vs. unemployment across all 3,142 U.S. counties.',
       step1:
-        'The AI makes a claim: income and child mortality are almost perfectly linked — a correlation of −0.93. On this scale, −1 is a perfect link and 0 is none.',
+        'The AI makes a claim: broadband access and unemployment are tightly linked — a correlation of −0.80. On this scale, −1 is a perfect link and 0 is none.',
       step2:
-        "We don't take its word for it. A deterministic program re-runs the correlation on the 14 real data points — no AI involved, just arithmetic.",
+        "We don't take its word for it. A deterministic program re-runs the correlation on all 3,142 real counties — no AI involved, just arithmetic.",
       step3:
-        'The data says −0.54: a real but moderate link, far weaker than the −0.93 the AI claimed.',
+        'The data says −0.24: a real but weak link, nowhere near the −0.80 the AI claimed.',
       step4:
-        'The claim misses the data by 0.39 — well beyond the 0.02 margin the gate allows. Rejected: a story like this never publishes.',
+        'The claim misses the data by 0.56 — far beyond the 0.02 margin the gate allows. Rejected: a story like this never publishes.',
       interactive:
-        "Your turn. Drag the AI's claim along the line. The 14 data points never move — only the claim does. There's just one spot the gate accepts.",
+        "Your turn. Drag the AI's claim along the line. The 3,142 data points never move — only the claim does. There's just one spot the gate accepts.",
     },
     /** The cinematic + interactive demo copy. */
     demo: {
       /** Poster (first-load) framing — orients the guest before the walkthrough starts. */
       posterEyebrow: 'Live demo · 30 seconds',
       posterLede:
-        'An AI claimed two things were almost perfectly linked. Watch a deterministic gate recompute it from the raw data — and reject the fabrication.',
+        'An AI claimed two things were tightly linked. Watch a deterministic gate recompute the correlation from all 3,142 counties — and reject the fabrication.',
       /** Figure title above the scatter — the published-chart heading. */
-      chartTitle: 'Income vs. child mortality — 14 countries (2022)',
+      chartTitle: 'Broadband vs. unemployment — 3,142 U.S. counties (2024)',
       /** Axis titles (with units) on the scatter. */
-      xAxisLabel: 'Income — GDP per capita ($)',
-      yAxisLabel: 'Child mortality (per 1,000)',
+      xAxisLabel: 'Home broadband (% of households)',
+      yAxisLabel: 'Unemployment (%)',
       /** Caption beneath the scatter — truthful about the sample. */
-      chartCaption: 'A real chart from a real story — child mortality vs. income, 14 countries.',
+      chartCaption: 'A real chart from the certified broadband story — every U.S. county, 2024.',
       /** The AI's claim sentence; `{value}` is the (fabricated, then draggable) r. */
-      aiClaimTemplate: 'Income and child mortality are almost perfectly linked — r = {value}.',
+      aiClaimTemplate: 'Broadband and unemployment are tightly linked — r = {value}.',
       /** Tiny chip labelling the claim as the AI's. */
       aiLabel: 'AI',
       /** The scan/recompute readout while the scan-line sweeps. */
-      recomputing: 'recomputing on 14 rows…',
+      recomputing: 'recomputing on 3,142 rows…',
       /** Label preceding the recomputed-from-data r. */
       actualLabel: 'recomputed from data · r =',
       /** Verdict badges. */
@@ -232,7 +232,7 @@ export const site = {
 
   /**
    * THE LANDING FLOW — the IA glue that orders the acts and hands off to the real
-   * story. `heroEyebrow`/`heroIntro` reframe the child-mortality cinematic as an
+   * story. `heroEyebrow`/`heroIntro` reframe the broadband cinematic as an
    * intentional "how the check works" mechanic illustration (a clean teaching
    * example), NOT a competing topic. `handoff` invites the visitor into the full,
    * REAL certified broadband story (verification pre-enabled). Honest copy: the

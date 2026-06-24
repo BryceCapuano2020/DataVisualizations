@@ -6,7 +6,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { PEARSON_TOLERANCE } from '../lib/verification';
-import { pointPulseDelay, fmtIncomeTick, fmtMortalityTick } from '../components/VerificationHero';
+import { pointPulseDelay, fmtPctTick } from '../components/VerificationHero';
 import {
   claimReproduces,
   clampStep,
@@ -160,17 +160,13 @@ describe('pointPulseDelay (scan-line crossing time per point)', () => {
   });
 });
 
-describe('axis tick formatters (published-figure labels)', () => {
-  it('income: compact thousands with a $ prefix', () => {
-    expect(fmtIncomeTick(1500)).toBe('$1.5k');
-    expect(fmtIncomeTick(64000)).toBe('$64k');
+describe('axis tick formatter (percent published-figure labels)', () => {
+  it('formats a whole percent', () => {
+    expect(fmtPctTick(36)).toBe('36.0%');
+    expect(fmtPctTick(100)).toBe('100.0%');
   });
-  it('income: sub-1k stays a plain dollar amount', () => {
-    expect(fmtIncomeTick(800)).toBe('$800');
-  });
-  it('mortality: plain magnitude, no unit affix', () => {
-    expect(fmtMortalityTick(3)).toBe('3');
-    expect(fmtMortalityTick(79)).toBe('79');
+  it('formats a sub-10 percent with a decimal', () => {
+    expect(fmtPctTick(7.6)).toBe('7.6%');
   });
 });
 
