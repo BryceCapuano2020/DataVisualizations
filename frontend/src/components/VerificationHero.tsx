@@ -130,7 +130,20 @@ const fmtR = (n: number): string => {
   return n < 0 ? `−${s}` : n > 0 ? `+${s}` : `0.00`;
 };
 
-export const VerificationHero: React.FC = () => {
+/** The number of walkthrough stops — exported so the demo modal can flatten them into its footer. */
+export const HERO_STOP_COUNT = STOPS.length;
+
+/**
+ * `embedded` + `stopIndex`/`onStopChange` put the hero in CONTROLLED mode for the demo modal:
+ * the modal's footer Back/Next drives the stops (so NavControls is suppressed and the big page
+ * pitch is dropped), while the scatter, narration, and verdict instrument stay intact. The
+ * uncontrolled standalone path (no props) is unchanged — internal state, NavControls, full pitch.
+ */
+export const VerificationHero: React.FC<{
+  embedded?: boolean;
+  stopIndex?: number;
+  onStopChange?: (i: number) => void;
+}> = ({ embedded = false, stopIndex: controlledStop, onStopChange }) => {
   const copy = site.landingHero;
   const reduced = useMemo(prefersReducedMotion, []);
   const points = useMemo(readPoints, []);
@@ -143,7 +156,12 @@ export const VerificationHero: React.FC = () => {
 
   // The walkthrough position. ALWAYS starts at the static poster — the walkthrough is the
   // hero's whole point, so every visitor (including reduced-motion and return visits) gets it.
-  const [stopIndex, setStopIndex] = useState<number>(0);
+  // Controlled when `controlledStop` is supplied (the modal owns the index); uncontrolled otherwise.
+  const [internalStop, setInternalStop] = useState<number>(0);
+  const controlled = controlledStop !== undefined;
+  const stopIndex = controlled ? controlledStop : internalStop;
+  const setStopIndex = (i: number): void =>
+    controlled ? onStopChange?.(i) : setInternalStop(i);
   const phase = STOPS[stopIndex];
 
   // Advance/retreat by one stop, clamped to the ends.
@@ -169,26 +187,31 @@ export const VerificationHero: React.FC = () => {
   // The plain-English voice-over for the current beat (intro → step1…4 → interactive).
   const narration = resolveNarration(phase, copy.narration);
 
-  return (
-    <section
-      className="border-b border-surface-border"
-      aria-label={`${copy.headlineLine1} ${copy.headlineLine2}`}
-    >
-      <div className="mx-auto w-full max-w-6xl px-5 py-12 sm:px-8 sm:py-16">
-        {/* ── Part 1: the pitch (static, reads before anything animates) ─────────── */}
-        <div className="max-w-3xl">
-          <h1 className="font-display text-[2rem] font-bold leading-[1.1] tracking-[-0.015em] text-ink sm:text-[2.9rem]">
-            {copy.headlineLine1}
-            <br />
-            <span className="text-accent">{copy.headlineLine2}</span>
-          </h1>
-          <p className="mt-5 max-w-2xl font-serif text-[1.0rem] leading-relaxed text-ink-light sm:text-[1.075rem]">
-            {copy.valueProp}
-          </p>
-          <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-muted">
-            {copy.watchCue}
-          </p>
-        </div>
+  const inner = (
+      <>
+        {/* ── Part 1: the pitch. Standalone shows the full page headline; embedded drops it
+            (the modal panel frames the act) and shows only a compact heading. ─────────── */}
+        {embedded ? (
+          <div className="max-w-3xl">
+            <h2 className="font-display text-[1.4rem] font-bold leading-[1.15] tracking-[-0.01em] text-ink sm:text-[1.7rem]">
+              {copy.headlineLine1} <span className="text-accent">{copy.headlineLine2}</span>
+            </h2>
+          </div>
+        ) : (
+          <div className="max-w-3xl">
+            <h1 className="font-display text-[2rem] font-bold leading-[1.1] tracking-[-0.015em] text-ink sm:text-[2.9rem]">
+              {copy.headlineLine1}
+              <br />
+              <span className="text-accent">{copy.headlineLine2}</span>
+            </h1>
+            <p className="mt-5 max-w-2xl font-serif text-[1.0rem] leading-relaxed text-ink-light sm:text-[1.075rem]">
+              {copy.valueProp}
+            </p>
+            <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-muted">
+              {copy.watchCue}
+            </p>
+          </div>
+        )}
 
         {/* ── Narration track: plain-English voice-over for the current beat ───────── */}
         {/* Fixed min-height (≈3 lines mobile) so the changing sentence never reflows the
@@ -320,18 +343,33 @@ export const VerificationHero: React.FC = () => {
               </p>
             </div>
 
-            {/* Walkthrough navigation — the viewer drives each step at their own pace. */}
-            <NavControls
-              phase={phase}
-              copy={copy}
-              onStart={next}
-              onNext={next}
-              onBack={back}
-              onRestart={restart}
-            />
+            {/* Walkthrough navigation — the viewer drives each step at their own pace. In the
+                demo modal the footer drives the stops, so NavControls is suppressed. */}
+            {!embedded && (
+              <NavControls
+                phase={phase}
+                copy={copy}
+                onStart={next}
+                onNext={next}
+                onBack={back}
+                onRestart={restart}
+              />
+            )}
           </div>
         </div>
-      </div>
+      </>
+  );
+
+  // Embedded: the modal panel owns width/padding and the dialog already carries an accessible
+  // name, so render bare. Standalone: the full section chrome + page measure.
+  if (embedded) return inner;
+
+  return (
+    <section
+      className="border-b border-surface-border"
+      aria-label={`${copy.headlineLine1} ${copy.headlineLine2}`}
+    >
+      <div className="mx-auto w-full max-w-6xl px-5 py-12 sm:px-8 sm:py-16">{inner}</div>
     </section>
   );
 };

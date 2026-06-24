@@ -1,16 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Lenis from 'lenis';
-import Snap from 'lenis/snap';
 import { listStories } from '../api/client';
 import type { StorySummary } from '../types/story';
 import exampleStory from '../data/example-story.json';
 import { Wordmark, ThroughRule } from '../components/Brand';
-import { StakesPullQuote } from '../components/StakesPullQuote';
-import { VerificationHero } from '../components/VerificationHero';
-import { SpotTheLie } from '../components/SpotTheLie';
-import { StoryHandoff } from '../components/StoryHandoff';
-import { DemoTour } from '../components/DemoTour';
+import { DemoModal } from '../components/DemoModal';
 import { DemoDataBanner } from '../components/DemoDataBanner';
 import { site } from '../content/site';
 
@@ -103,42 +98,22 @@ export const HomeFeed: React.FC = () => {
   const [stories, setStories] = useState<StorySummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [usingMock, setUsingMock] = useState(false);
+  const [demoOpen, setDemoOpen] = useState(false);
 
   const headerRef = useRef<HTMLElement>(null);
-  const heroRef = useRef<HTMLDivElement>(null);
-  const mainRef = useRef<HTMLElement>(null);
 
-  // Lenis smooth scroll + gentle section snapping, scoped to the home route.
-  // Native scroll is restored on unmount (story/review routes) and for users
-  // who prefer reduced motion (no Lenis at all → no inertia, no snap).
+  // Lenis smooth scroll, scoped to the home route. Native scroll is restored on unmount
+  // (story/review routes) and for users who prefer reduced motion (no Lenis → no inertia).
+  // The landing no longer has full-height act sections, so there are no snap targets.
   useEffect(() => {
     // Skip Lenis without a real browser layout/matchMedia (SSR, tests) or when
-    // the user prefers reduced motion → native scroll, no inertia, no snap.
+    // the user prefers reduced motion → native scroll, no inertia.
     if (typeof window.matchMedia !== 'function') return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
 
     // Fast, decisive Apple-like glide: quick start, quick settle.
-    const duration = 0.8;                                    // ~0.8s glide
     const easing = (t: number) => (t === 1 ? 1 : 1 - Math.pow(2, -10 * t)); // easeOutExpo
-
-    const lenis = new Lenis({
-      duration,
-      easing,
-      smoothWheel: true,
-    });
-
-    // Proximity snap: only engages near a boundary, so the taller-than-viewport
-    // hero never traps — the grid and page bottom stay reachable. Match the
-    // scroll's duration/easing so the snap glide feels identical.
-    const snap = new Snap(lenis, {
-      type: 'proximity',
-      distanceThreshold: '15%',                              // engage only within 15% of viewport
-      duration,
-      easing,
-    });
-    [headerRef, heroRef, mainRef].forEach(
-      (ref) => ref.current && snap.addElement(ref.current, { align: ['start'] }),
-    );
+    const lenis = new Lenis({ duration: 0.8, easing, smoothWheel: true });
 
     let rafId = 0;
     const raf = (time: number) => {
@@ -149,7 +124,6 @@ export const HomeFeed: React.FC = () => {
 
     return () => {
       cancelAnimationFrame(rafId);
-      snap.destroy();
       lenis.destroy();
     };
   }, []);
@@ -189,34 +163,31 @@ export const HomeFeed: React.FC = () => {
         <ThroughRule />
       </header>
 
-      {/* Act 1 — The stakes: a fabricated, sourceless AI claim, framed so you want to check it. */}
-      <StakesPullQuote />
-
-      {/* Act 2 — Spot the lie: generic-AI vs Throughline, with a real live catch. */}
-      <section id="spot-the-lie" className={CONTAINER}>
-        <SpotTheLie />
-      </section>
-
-      {/* The mechanic — the reframed verification hero, an intentional "how the check
-          works" illustration on a deliberately simple example (NOT a competing story). */}
-      <section id="how-it-works" className="border-t border-surface-border">
-        <div className={`${CONTAINER} pt-14 sm:pt-16`}>
-          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">
-            {site.landingFlow.heroEyebrow}
+      {/* Hero band — a calm, focused invitation: the thesis + ONE button into the demo popup. */}
+      <section className="border-b border-surface-border">
+        <div className={`${CONTAINER} py-16 sm:py-24`}>
+          <h1 className="max-w-3xl font-display text-[2rem] font-bold leading-[1.1] tracking-[-0.015em] text-ink sm:text-[2.9rem]">
+            {site.landingHero.headlineLine1}
+            <br />
+            <span className="text-accent">{site.landingHero.headlineLine2}</span>
+          </h1>
+          <p className="mt-5 max-w-2xl font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-[1.15rem]">
+            {site.landingHero.valueProp}
           </p>
-          <p className="mt-4 max-w-2xl font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-[1.15rem]">
-            {site.landingFlow.heroIntro}
-          </p>
-        </div>
-        <div ref={heroRef}>
-          <VerificationHero />
+          <button
+            type="button"
+            onClick={() => setDemoOpen(true)}
+            data-testid="demo-open"
+            className="mt-8 inline-flex min-h-[44px] w-fit items-center justify-center rounded-md bg-accent px-5 py-2.5 text-[13px] font-bold uppercase tracking-[0.14em] text-white shadow-sm transition-colors hover:bg-accent/90 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2"
+          >
+            {site.landingBand.open}
+          </button>
         </div>
       </section>
 
-      {/* The handoff — into the real, certified broadband story (verification pre-enabled). */}
-      <StoryHandoff />
+      <DemoModal open={demoOpen} onClose={() => setDemoOpen(false)} />
 
-      <main ref={mainRef} className={`${CONTAINER} py-12 sm:py-14`}>
+      <main className={`${CONTAINER} py-12 sm:py-14`}>
         {usingMock && <DemoDataBanner className="mb-10" />}
 
         <div className="mb-7 flex items-baseline justify-between">
@@ -244,9 +215,6 @@ export const HomeFeed: React.FC = () => {
           </ul>
         )}
       </main>
-
-      {/* The opt-in guided tour — a fixed launcher that walks the landing acts, then frees the visitor. */}
-      <DemoTour />
     </div>
   );
 };

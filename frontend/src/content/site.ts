@@ -872,6 +872,34 @@ export const site = {
   },
 
   /**
+   * THE LANDING HERO BAND — the calm above-the-fold invitation that replaces the old
+   * inline act stack. A headline + value-prop + ONE primary button that opens the
+   * paginated demo popup (DemoModal). Pure UI prose.
+   */
+  landingBand: {
+    /** The single primary button that opens the demo popup. */
+    open: 'See it catch a lie →',
+  },
+
+  /**
+   * THE DEMO MODAL — the paginated guided demo, hosted in a popup over a dimmed backdrop,
+   * ONE act per view (Stakes → Spot the lie → How it works → Handoff). The modal footer's
+   * Back/Next is the ONLY pagination control (it also drives the hero walkthrough's stops).
+   * `acts` labels each dot/page; the final primary reuses the handoff CTA. Pure UI prose.
+   */
+  demoModal: {
+    /** Accessible name for the dialog. */
+    ariaLabel: 'Throughline demo',
+    /** Footer pagination labels. */
+    back: '← Back',
+    next: 'Next →',
+    /** The tiny act label beside the progress dots, e.g. "Act 2 of 4". */
+    actOf: (n: number, total: number): string => `Act ${n} of ${total}`,
+    /** Per-act labels for the progress rail (one per panel, in order). */
+    acts: ['The stakes', 'Spot the lie', 'How it works', 'The handoff'] as string[],
+  },
+
+  /**
    * THE GUIDED TOUR — a thin, opt-in controller (DemoTour) that walks a first-time
    * visitor through the landing's demo acts with brief narration, then hands off into
    * the real story (Acts 4–6 live on the story page). Each step `targetId` MUST match an

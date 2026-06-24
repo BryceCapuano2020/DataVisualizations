@@ -11,7 +11,9 @@ import { site } from '../content/site';
  * and nothing here is certified. Its causal overreach is deliberate (Act 5 names it later); the
  * copy never implies the gate certified causation. Pure copy — no data, works fully offline.
  */
-export const StakesPullQuote: React.FC = () => {
+/** `embedded` strips the full-bleed section chrome + the scroll-to CTA so the act
+    renders as plain panel content inside the demo modal (the modal's Next replaces the CTA). */
+export const StakesPullQuote: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const copy = site.stakes;
 
   // Smooth-scroll nicety; the real <a href> still works without JS / smooth-scroll libs.
@@ -23,33 +25,34 @@ export const StakesPullQuote: React.FC = () => {
     }
   };
 
-  return (
-    <section id="the-stakes" className="border-b border-surface-border" aria-labelledby="stakes-heading">
-      <div className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">
-        <p
-          id="stakes-heading"
-          className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent"
-        >
-          {copy.label}
+  const body = (
+    <>
+      <p
+        id="stakes-heading"
+        className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent"
+      >
+        {copy.label}
+      </p>
+
+      {/* The pull-quote — the hero of the section. */}
+      <blockquote className="mt-6 max-w-4xl">
+        <p className="font-display text-[1.9rem] font-bold leading-[1.12] tracking-[-0.015em] text-ink sm:text-[3rem]">
+          <span aria-hidden className="text-accent/50">“</span>
+          {copy.quote}
+          <span aria-hidden className="text-accent/50">”</span>
         </p>
+        <footer className="mt-5 font-serif text-[14px] italic leading-relaxed text-ink-muted sm:text-[15px]">
+          {copy.attribution}
+        </footer>
+      </blockquote>
 
-        {/* The pull-quote — the hero of the section. */}
-        <blockquote className="mt-6 max-w-4xl">
-          <p className="font-display text-[1.9rem] font-bold leading-[1.12] tracking-[-0.015em] text-ink sm:text-[3rem]">
-            <span aria-hidden className="text-accent/50">“</span>
-            {copy.quote}
-            <span aria-hidden className="text-accent/50">”</span>
-          </p>
-          <footer className="mt-5 font-serif text-[14px] italic leading-relaxed text-ink-muted sm:text-[15px]">
-            {copy.attribution}
-          </footer>
-        </blockquote>
+      {/* The frame line — the invitation to check it. */}
+      <p className="mt-8 max-w-2xl font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-[1.15rem]">
+        {copy.frame}
+      </p>
 
-        {/* The frame line — the invitation to check it. */}
-        <p className="mt-8 max-w-2xl font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-[1.15rem]">
-          {copy.frame}
-        </p>
-
+      {/* The scroll-to CTA exists only on the standalone page; in the modal Next replaces it. */}
+      {!embedded && (
         <a
           href="#spot-the-lie"
           onClick={onCta}
@@ -58,11 +61,19 @@ export const StakesPullQuote: React.FC = () => {
         >
           {copy.cta}
         </a>
+      )}
 
-        <p className="mt-6 max-w-2xl text-[11px] italic leading-relaxed text-ink-muted">
-          {copy.note}
-        </p>
-      </div>
+      <p className={`max-w-2xl text-[11px] italic leading-relaxed text-ink-muted ${embedded ? 'mt-8' : 'mt-6'}`}>
+        {copy.note}
+      </p>
+    </>
+  );
+
+  if (embedded) return <div aria-labelledby="stakes-heading">{body}</div>;
+
+  return (
+    <section id="the-stakes" className="border-b border-surface-border" aria-labelledby="stakes-heading">
+      <div className="mx-auto w-full max-w-6xl px-5 py-16 sm:px-8 sm:py-24">{body}</div>
     </section>
   );
 };

@@ -7,9 +7,10 @@
  */
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import type { StorySummary } from '../types/story';
+import { site } from '../content/site';
 
 const listStories = vi.fn();
 vi.mock('../api/client', () => ({
@@ -72,34 +73,30 @@ describe('HomeFeed genre preview', () => {
   });
 });
 
-describe('HomeFeed landing IA', () => {
+describe('HomeFeed landing band', () => {
   beforeEach(() => {
     listStories.mockReset();
     listStories.mockResolvedValue([]);
   });
 
-  it('renders the acts in order: stakes → spot-the-lie → reframed hero', () => {
+  it('renders a calm hero band with one demo launcher and no inline acts', () => {
     renderFeed();
-    // Act 1 stakes quote, Act 2 spot-the-lie labels, and the reframed hero eyebrow.
-    expect(screen.getByTestId('stakes-cta')).toBeInTheDocument();
-    expect(screen.getByText(/Spot the lie/i)).toBeInTheDocument();
-    expect(screen.getByText('How the check works')).toBeInTheDocument();
+    // The hero band: thesis headline + the single launcher button.
+    expect(screen.getByText(site.landingHero.headlineLine2)).toBeInTheDocument();
+    expect(screen.getByTestId('demo-open')).toHaveTextContent(site.landingBand.open);
 
-    // Source order: spot-the-lie precedes the reframed hero (mechanic moved below it).
-    const spotTheLie = document.getElementById('spot-the-lie');
-    const heroEyebrow = screen.getByText('How the check works');
-    expect(spotTheLie).not.toBeNull();
-    expect(
-      spotTheLie!.compareDocumentPosition(heroEyebrow) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    // The demo is in a popup (a native <dialog>, mounted but closed until launched), not inline.
+    expect(screen.getByRole('dialog', { hidden: true })).not.toHaveAttribute('open');
+    // The old inline-act ids/CTAs are gone (the acts now live only inside the popup).
+    expect(screen.queryByTestId('stakes-cta')).not.toBeInTheDocument();
+    expect(document.getElementById('spot-the-lie')).toBeNull();
   });
 
-  it('hands off to the flagship broadband story with verification pre-enabled', () => {
+  it('opens the paginated demo popup on panel 0 (the stakes) when the launcher is pressed', () => {
     renderFeed();
-    const cta = screen.getByTestId('story-handoff-cta');
-    expect(cta).toHaveAttribute(
-      'href',
-      '/story/broadband-unemployment-by-county?verify=1',
-    );
+    fireEvent.click(screen.getByTestId('demo-open'));
+    // Panel 0 — the stakes pull-quote — and the single footer pagination control.
+    expect(screen.getByText(new RegExp(site.stakes.quote))).toBeInTheDocument();
+    expect(screen.getByTestId('demo-next')).toBeInTheDocument();
   });
 });

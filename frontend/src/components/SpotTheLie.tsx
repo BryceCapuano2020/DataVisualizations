@@ -84,7 +84,9 @@ const ColumnHead: React.FC<{ label: string; tagline: string; muted?: boolean }> 
   </div>
 );
 
-export const SpotTheLie: React.FC = () => {
+/** `embedded` drops the full-bleed `border-y … py-12` wrapper so the act renders as plain
+    modal-panel content. The two columns, the Check button, and the live recompute are untouched. */
+export const SpotTheLie: React.FC<{ embedded?: boolean }> = ({ embedded = false }) => {
   const copy = site.spotTheLie;
   const visual = useMemo(() => findCorrelationVisual(story), []);
   const descriptor = useMemo(() => {
@@ -107,7 +109,7 @@ export const SpotTheLie: React.FC = () => {
   const rowCount = descriptor.dataset.rows.length.toLocaleString('en-US');
 
   return (
-    <div className="border-y border-surface-border bg-surface-card/30 py-12 sm:py-16">
+    <div className={embedded ? '' : 'border-y border-surface-border bg-surface-card/30 py-12 sm:py-16'}>
       {/* Eyebrow + prompt. */}
       <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">{copy.label}</p>
       <p className="mt-2 max-w-3xl font-serif text-[1.0rem] leading-relaxed text-ink-light sm:text-[1.075rem]">
