@@ -130,9 +130,6 @@ export const MarketResearchStoryRenderer: React.FC<StoryRendererProps> = ({
               {site.marketResearch.whatToWatch}
             </h2>
           </div>
-          <p className="mb-4 font-serif text-sm italic leading-relaxed text-ink-muted">
-            {site.marketResearch.watchNote}
-          </p>
           <ul className="list-disc space-y-1.5 pl-5 font-serif text-sm leading-relaxed text-ink-light">
             {watchItems.map((item, i) => (
               <li key={i}>{item}</li>

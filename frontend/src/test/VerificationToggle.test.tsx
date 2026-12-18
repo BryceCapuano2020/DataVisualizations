@@ -36,7 +36,7 @@ describe('VerificationToggle', () => {
     const sw = screen.getByRole('switch', { name: site.verificationToggle.switchLabel });
     expect(sw).toHaveAttribute('aria-checked', 'false');
     // Reading-mode CTA copy is present.
-    expect(screen.getByText(site.verificationToggle.readingTitle + '.')).toBeInTheDocument();
+    expect(screen.getByText(site.verificationToggle.readingTitle)).toBeInTheDocument();
     expect(screen.getByText(site.verificationToggle.enable)).toBeInTheDocument();
   });
 

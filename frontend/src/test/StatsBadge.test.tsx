@@ -18,9 +18,6 @@ describe('StatsBadge', () => {
     // r = 0.62 (the value lives in a nested span)
     expect(screen.getByText('0.62')).toBeInTheDocument();
     expect(screen.getByText('40')).toBeInTheDocument();
-    expect(
-      screen.getByText(/association, not proof of cause/i),
-    ).toBeInTheDocument();
   });
 
   it('renders a certified CI inline when stats.ci is present, at its own level', () => {
@@ -45,7 +42,7 @@ describe('StatsBadge', () => {
       el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
     expect(screen.getByText(spanHas('95% CI'))).toBeInTheDocument();
     // Both bounds formatted via the badge's own (correlation) formatter.
-    expect(screen.getByText('[0.41–0.78]')).toBeInTheDocument();
+    expect(screen.getByText('[0.41 to 0.78]')).toBeInTheDocument();
   });
 
   it('computes the CI level from ci.level (0.9 → "90%")', () => {
@@ -88,7 +85,7 @@ describe('StatsBadge', () => {
       el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
     // Prefix from site.ts, both bounds via the correlation formatter (2dp).
     expect(screen.getByText(spanHas('Leave-one-out'))).toBeInTheDocument();
-    expect(screen.getByText('[0.55–0.68]')).toBeInTheDocument();
+    expect(screen.getByText('[0.55 to 0.68]')).toBeInTheDocument();
     // A sign-stable finding shows NO fragile marker.
     expect(screen.queryByText(/sign flips/i)).not.toBeInTheDocument();
   });
@@ -108,10 +105,10 @@ describe('StatsBadge', () => {
       },
     };
     render(<StatsBadge stats={stats} />);
-    expect(screen.getByText(/sign flips if one point is dropped/i)).toBeInTheDocument();
+    expect(screen.getByText(/sign flips/i)).toBeInTheDocument();
     // Range still spaces the dash because a bound carries a sign char. The
     // correlation formatter uses toFixed, so the lower bound is an ASCII "-".
-    expect(screen.getByText('[-0.04 – 0.19]')).toBeInTheDocument();
+    expect(screen.getByText('[-0.04 to 0.19]')).toBeInTheDocument();
   });
 
   it('omits the sign-fragile marker for a magnitude stat (sign_meaningful false) even if sign unstable', () => {
@@ -131,7 +128,7 @@ describe('StatsBadge', () => {
     const spanHas = (substr: string) => (_c: string, el: Element | null) =>
       el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
     expect(screen.getByText(spanHas('Leave-one-out'))).toBeInTheDocument();
-    expect(screen.getByText('[0.58–0.64]')).toBeInTheDocument();
+    expect(screen.getByText('[0.58 to 0.64]')).toBeInTheDocument();
     expect(screen.queryByText(/sign flips/i)).not.toBeInTheDocument();
   });
 
@@ -161,9 +158,9 @@ describe('StatsBadge', () => {
     const spanHas = (substr: string) => (_c: string, el: Element | null) =>
       el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
     expect(screen.getByText(spanHas('95% CI'))).toBeInTheDocument();
-    expect(screen.getByText('[0.41–0.78]')).toBeInTheDocument();
+    expect(screen.getByText('[0.41 to 0.78]')).toBeInTheDocument();
     expect(screen.getByText(spanHas('Leave-one-out'))).toBeInTheDocument();
-    expect(screen.getByText('[0.55–0.68]')).toBeInTheDocument();
+    expect(screen.getByText('[0.55 to 0.68]')).toBeInTheDocument();
   });
 
   it('renders a regression model badge with R², n, predictors and a VIF flag', () => {
@@ -199,7 +196,6 @@ describe('StatsBadge', () => {
     expect(screen.queryByText(spanText('collinear (VIF 1.8)'))).not.toBeInTheDocument();
 
     // Honesty reminder adapted for a model fit.
-    expect(screen.getByText(/a model fit, not proof of cause/i)).toBeInTheDocument();
   });
 
   it('labels a within-entity (fixed-effects) badge and shows the entity count', () => {
@@ -219,7 +215,6 @@ describe('StatsBadge', () => {
     const spanText = (substr: string) => (_c: string, el: Element | null) =>
       el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
     expect(screen.getByText(spanText('fixed effects · 8 entities'))).toBeInTheDocument();
-    expect(screen.getByText(/each variable is.*demeaned by its entity/i)).toBeInTheDocument();
     // Not labeled the ordinary multivariate way, and not flagged as a pooled panel.
     expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
     expect(screen.queryByText('pooled panel')).not.toBeInTheDocument();
@@ -244,7 +239,6 @@ describe('StatsBadge', () => {
     expect(screen.getByText('+0.01')).toBeInTheDocument(); // adjusted r
     expect(screen.getByText('194')).toBeInTheDocument();
     expect(screen.getByText('99%')).toBeInTheDocument();
-    expect(screen.getByText(/not evidence of a causal mechanism/i)).toBeInTheDocument();
     // It must not present itself as a regression/correlation badge.
     expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
     expect(screen.queryByText('Correlation')).not.toBeInTheDocument();
@@ -266,7 +260,6 @@ describe('StatsBadge', () => {
     expect(screen.getByText('0.61')).toBeInTheDocument(); // Gini
     expect(screen.getByText('58%')).toBeInTheDocument(); // top-5 share
     expect(screen.getByText('194')).toBeInTheDocument();
-    expect(screen.getByText(/not a claim about why/i)).toBeInTheDocument();
     // It must not present itself as another badge.
     expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
     expect(screen.queryByText('Association decomposition')).not.toBeInTheDocument();
@@ -288,7 +281,6 @@ describe('StatsBadge', () => {
     expect(screen.getByText('34%')).toBeInTheDocument(); // eta² as a percentage
     expect(screen.getByText('2 groups')).toBeInTheDocument();
     expect(screen.getByText('168')).toBeInTheDocument();
-    expect(screen.getByText(/not a claim that the grouping causes it/i)).toBeInTheDocument();
     // It must not present itself as another badge.
     expect(screen.queryByText('Concentration')).not.toBeInTheDocument();
     expect(screen.queryByText('Multivariate model')).not.toBeInTheDocument();
@@ -338,7 +330,6 @@ describe('StatsBadge', () => {
       el?.tagName === 'SPAN' &&
       ((el.textContent ?? '').replace(/\u00a0/g, ' ').includes(substr));
     expect(screen.getByText(spanHas('2019 → 2023'))).toBeInTheDocument();
-    expect(screen.getByText(/not a forecast/i)).toBeInTheDocument();
     // It must not present itself as another badge.
     expect(screen.queryByText('Concentration')).not.toBeInTheDocument();
     expect(screen.queryByText('Correlation')).not.toBeInTheDocument();
@@ -364,7 +355,6 @@ describe('StatsBadge', () => {
     // observed: a "daily_return" move with values > 1 reads as already-percent.
     expect(screen.getByText(spanIs('3.2%'))).toBeInTheDocument();
     expect(screen.getByText(spanIs('250'))).toBeInTheDocument(); // n
-    expect(screen.getByText(/not a prediction/i)).toBeInTheDocument();
     // It must not present itself as another badge.
     expect(screen.queryByText('Period return')).not.toBeInTheDocument();
     expect(screen.queryByText('Correlation')).not.toBeInTheDocument();

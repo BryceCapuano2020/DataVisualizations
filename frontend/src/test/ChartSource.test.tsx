@@ -139,11 +139,10 @@ describe('ChartSource — source-byte fingerprint', () => {
     expect(screen.queryByText('Source bytes')).not.toBeInTheDocument();
   });
 
-  it('shows the recomputed-from-these-rows note in the expanded panel', () => {
+  it('shows the row count in the expanded panel', () => {
     render(<ChartSource visual={baseVisual} dataset={baseDataset} datasets={[baseDataset]} />);
-    expect(screen.queryByText(/recomputed from exactly these rows/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View the numbers' }));
-    expect(screen.getByText(/recomputed from exactly these rows/)).toBeInTheDocument();
+    expect(screen.getByText(/^\d+ rows?$/)).toBeInTheDocument();
   });
 });
 

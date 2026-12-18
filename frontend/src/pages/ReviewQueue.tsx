@@ -63,7 +63,6 @@ export const ReviewQueue: React.FC = () => {
             {site.admin.queue.backHome}
           </Link>
           <h1 className="mb-2 font-display text-4xl font-bold tracking-[-0.01em] text-ink">{site.admin.queue.title}</h1>
-          <p className="font-serif text-ink-light">{site.admin.queue.subtitle}</p>
         </div>
 
         {/* Token control — always visible so it can be changed */}
@@ -90,7 +89,7 @@ export const ReviewQueue: React.FC = () => {
 
       {needsToken && !loading && (
         <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-5 py-4 text-sm text-amber-300">
-          {error ?? site.admin.queue.enterToken}
+          {error ?? site.admin.queue.tokenPlaceholder}
         </div>
       )}
 
@@ -107,7 +106,6 @@ export const ReviewQueue: React.FC = () => {
       {!loading && !needsToken && drafts.length === 0 && !error && (
         <div className="py-20 text-center">
           <p className="text-lg text-ink-light">{site.admin.queue.emptyTitle}</p>
-          <p className="mt-2 text-sm text-ink-muted">{site.admin.queue.emptyBody}</p>
         </div>
       )}
 

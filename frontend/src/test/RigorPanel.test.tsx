@@ -96,8 +96,6 @@ describe('RigorPanel — rendered', () => {
     expect(fpEl).toHaveTextContent(`0/${stats.cleanTotal}`);
     expect(fpEl).toHaveTextContent('0%');
     // The honest FP framing: a measured rate over clean inputs, not curation.
-    expect(fpEl).toHaveTextContent(/measured false-positive rate/i);
-    expect(fpEl).toHaveTextContent(/not a hand-picked set/i);
   });
 
   it('lists the documented boundaries as limits, not failures', () => {
@@ -107,6 +105,5 @@ describe('RigorPanel — rendered', () => {
     expect(screen.getByTestId('rigor-boundary-prose-only-number')).toBeInTheDocument();
     expect(screen.getByTestId('rigor-boundary-stale-but-valid-as-of')).toBeInTheDocument();
     // The prose-gap boundary ties to the find-the-limit element.
-    expect(boundaries).toHaveTextContent(/prose gap/i);
   });
 });

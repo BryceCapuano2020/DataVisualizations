@@ -60,8 +60,6 @@ describe('CertifiedOfflineProof (read-only heavy-device proof)', () => {
     expect(screen.getAllByTestId('certified-figure')[0]).toHaveTextContent('0.21');
     expect(screen.getByTestId('certified-n')).toHaveTextContent('3');
     // Honest framing: read-only + certified offline, NOT a live recompute.
-    expect(screen.getAllByText(/read-only/i).length).toBeGreaterThan(0);
-    expect(screen.getByText(/too heavy to safely recompute in your browser/i)).toBeInTheDocument();
     expect(screen.getByText(/certified offline/i)).toBeInTheDocument();
   });
 

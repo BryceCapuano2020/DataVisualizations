@@ -167,7 +167,7 @@ export interface FormatOptions {
  * fixed convention (use `formatFixed`).
  */
 export function formatValue(value: number, opts: FormatOptions = {}): string {
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '-';
   const spec = opts.unitSpec ?? resolveUnit(opts.unit, opts.field, opts.values);
   const signed = opts.signed ?? false;
 
@@ -201,7 +201,7 @@ export function formatValue(value: number, opts: FormatOptions = {}): string {
 
 /** A statistical coefficient at a FIXED convention precision (r, β, R², gini, η²). */
 export function formatFixed(value: number, decimals: number, signed = false): string {
-  if (!Number.isFinite(value)) return '—';
+  if (!Number.isFinite(value)) return '-';
   const body = Math.abs(value).toFixed(decimals);
   return `${sign(value, signed)}${body}`;
 }
@@ -227,11 +227,7 @@ export function formatConfidenceLevel(level: number): string {
 export function formatRange(low: number, high: number, fmt: (n: number) => string): string {
   const lo = fmt(low);
   const hi = fmt(high);
-  // Space the dash when either bound shows a sign char, so a "−"/"-" never reads
-  // as part of the separator ("−0.31 – 0.49", not "−0.31–0.49").
-  const signy = /^[-−+]/;
-  const sep = signy.test(lo) || signy.test(hi) ? ' – ' : '–';
-  return `[${lo}${sep}${hi}]`;
+  return `[${lo} to ${hi}]`;
 }
 
 // ---------------------------------------------------------------------------

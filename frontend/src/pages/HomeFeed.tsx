@@ -154,9 +154,6 @@ export const HomeFeed: React.FC = () => {
         <div className="border-b border-surface-border">
           <div className={`${CONTAINER} flex flex-col gap-7 py-10 sm:flex-row sm:items-end sm:justify-between sm:py-12`}>
             <Wordmark as="span" size="lg" />
-            <p className="max-w-md font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-right">
-              {site.hero.dek}
-            </p>
           </div>
         </div>
         {/* The signature through-line, spanning the full viewport. */}
@@ -171,9 +168,6 @@ export const HomeFeed: React.FC = () => {
             <br />
             <span className="text-accent">{site.landingHero.headlineLine2}</span>
           </h1>
-          <p className="mt-5 max-w-2xl font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-[1.15rem]">
-            {site.landingHero.valueProp}
-          </p>
           <button
             type="button"
             onClick={() => setDemoOpen(true)}
@@ -203,9 +197,6 @@ export const HomeFeed: React.FC = () => {
         ) : stories.length === 0 ? (
           <div className="rounded-lg border border-dashed border-surface-border-strong bg-surface-card/40 px-8 py-16 text-center">
             <p className="font-display text-2xl font-semibold text-ink">{site.feed.empty.title}</p>
-            <p className="mx-auto mt-3 max-w-sm font-serif text-[15px] leading-relaxed text-ink-muted">
-              {site.feed.empty.body}
-            </p>
           </div>
         ) : (
           <ul className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">

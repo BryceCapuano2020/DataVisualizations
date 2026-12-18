@@ -175,7 +175,6 @@ export const VerificationHero: React.FC<{
   // handoff the interactive controls drive `claimed`.
   const at = (p: Phase): boolean => STOPS.indexOf(phase) >= STOPS.indexOf(p);
   const interactive = phase === 'handoff';
-  const isPoster = phase === 'poster';
 
   // During the cinematic the claim is fixed at the AI fabrication; once interactive it tracks state.
   const shownClaim = interactive ? claimed : AI_CLAIM;
@@ -206,12 +205,6 @@ export const VerificationHero: React.FC<{
               <br />
               <span className="text-accent">{copy.headlineLine2}</span>
             </h1>
-            <p className="mt-5 max-w-2xl font-serif text-[1.0rem] leading-relaxed text-ink-light sm:text-[1.075rem]">
-              {copy.valueProp}
-            </p>
-            <p className="mt-5 text-[11px] font-semibold uppercase tracking-[0.18em] text-ink-muted">
-              {copy.watchCue}
-            </p>
           </div>
         )}
 
@@ -224,9 +217,11 @@ export const VerificationHero: React.FC<{
               {copy.stepOf(narration.step)}
             </p>
           )}
-          <p className="mt-1.5 font-serif text-[15px] leading-relaxed text-ink-light sm:text-base">
-            {narration.text}
-          </p>
+          {narration.text && (
+            <p className="mt-1.5 font-serif text-[15px] leading-relaxed text-ink-light sm:text-base">
+              {narration.text}
+            </p>
+          )}
         </div>
 
         {/* ── Parts 2 & 3: the instrument ────────────────────────────────────────── */}
@@ -244,7 +239,6 @@ export const VerificationHero: React.FC<{
             title={copy.demo.chartTitle}
             xAxisLabel={copy.demo.xAxisLabel}
             yAxisLabel={copy.demo.yAxisLabel}
-            caption={copy.demo.chartCaption}
           />
 
           {/* The verdict instrument (right): claim, recompute readout, verdict, number line. */}
@@ -252,26 +246,12 @@ export const VerificationHero: React.FC<{
             {/* Poster framing: on first load there is no claim/verdict content yet, so instead of
                 empty bordered cards we show an inviting eyebrow + lede above the START button — the
                 whole right column reads as one purposeful "press play" unit. */}
-            {isPoster && (
-              <div className="flex flex-col gap-3">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">
-                  {copy.demo.posterEyebrow}
-                </p>
-                <p className="font-serif text-[15px] leading-relaxed text-ink-light sm:text-base">
-                  {copy.demo.posterLede}
-                </p>
-              </div>
-            )}
-
             {/* The AI's claim — bordered card renders only once the claim phase has content. */}
             {at('claim') && (
               <div className="rounded-lg border border-surface-border bg-surface-card p-4">
                 <div className="flex items-center gap-2">
                   <span className="inline-flex items-center rounded-full bg-surface-inset px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-muted">
                     {copy.demo.aiLabel}
-                  </span>
-                  <span className="text-[11px] uppercase tracking-[0.14em] text-ink-muted">
-                    {interactive ? copy.demo.claimLabel : ''}
                   </span>
                 </div>
                 <p className="mt-2 font-serif text-[15px] leading-snug text-ink-light">
@@ -331,7 +311,6 @@ export const VerificationHero: React.FC<{
             <div
               className={`transition-opacity duration-700 ${interactive ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
             >
-              <p className="text-[12px] font-semibold text-ink-light">{copy.demo.yourTurn}</p>
               <VerdictLine
                 actual={actual}
                 claimed={claimed}
@@ -340,9 +319,6 @@ export const VerificationHero: React.FC<{
                 copy={copy}
                 interactive={interactive}
               />
-              <p className="mt-3 text-[11px] italic leading-relaxed text-ink-muted">
-                {copy.demo.invariantTagline}
-              </p>
             </div>
 
             {/* Walkthrough navigation — the viewer drives each step at their own pace. In the
@@ -505,8 +481,7 @@ const ScatterPanel: React.FC<{
   title: string;
   xAxisLabel: string;
   yAxisLabel: string;
-  caption: string;
-}> = ({ points, phase, claimed, actual, scanning, reduced, title, xAxisLabel, yAxisLabel, caption }) => {
+}> = ({ points, phase, claimed, actual, scanning, reduced, title, xAxisLabel, yAxisLabel }) => {
   const geom = useMemo(() => {
     const xs = points.map((p) => p.x);
     const ys = points.map((p) => p.y);
@@ -567,7 +542,7 @@ const ScatterPanel: React.FC<{
       <svg
         viewBox={`0 0 ${VW} ${VH}`}
         role="img"
-        aria-label="Home broadband versus unemployment across 3,142 U.S. counties — the fixed data points the claim is checked against"
+        aria-label="Home broadband versus unemployment across 3,142 U.S. counties"
         className="block h-auto w-full"
         preserveAspectRatio="xMidYMid meet"
       >
@@ -717,9 +692,6 @@ const ScatterPanel: React.FC<{
             a per-point flash is invisible at this density and would jank, so there is none. */}
         <g key="hero-points" data-testid="hero-scan-pulse">{pointCircles}</g>
       </svg>
-      <figcaption className="border-t border-surface-border px-3 py-2 text-[11px] leading-snug text-ink-muted">
-        {caption}
-      </figcaption>
     </figure>
   );
 };

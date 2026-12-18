@@ -35,7 +35,6 @@ export const VerificationToggle: React.FC = () => {
 
   const copy = site.verificationToggle;
   const title = enabled ? copy.verifyingTitle : copy.readingTitle;
-  const line = enabled ? copy.verifyingLine : copy.readingLine;
   const action = enabled ? copy.disable : copy.enable;
 
   const onShare = async (): Promise<void> => {
@@ -56,9 +55,7 @@ export const VerificationToggle: React.FC = () => {
           <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
           {copy.label}
         </span>
-        <p className="text-[13px] leading-relaxed text-ink-light">
-          <span className="font-semibold text-ink">{title}.</span> {line}
-        </p>
+        <p className="text-[13px] font-semibold leading-relaxed text-ink">{title}</p>
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-2 self-start sm:self-auto">
         <button

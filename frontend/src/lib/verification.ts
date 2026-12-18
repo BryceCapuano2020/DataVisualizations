@@ -135,7 +135,7 @@ export interface CertifiedOfflineDescriptor {
   n: number;
   /** The columns the device read, in display order (outcome/predictors/group as applicable). */
   columns: ProofColumn[];
-  /** A concise, honest, per-device description of what the certified figure means. */
+  /** A short per-device label. */
   description: string;
 }
 
@@ -358,9 +358,7 @@ function resolveCertifiedOffline(
         figures,
         n: typeof model.n === 'number' ? model.n : ds.rows.length,
         columns,
-        description: within
-          ? 'A within-entity (fixed-effects) OLS fit: every variable demeaned by its entity, so the betas are the over-time relationship inside entities. R² is the variance the predictors account for; each β is a standardized coefficient.'
-          : 'A multivariate OLS fit. R² is the share of the outcome’s variance the predictors account for together; each β is a standardized coefficient. Descriptive — a model fit, not proof of cause.',
+        description: within ? 'Within-entity fit' : 'Multivariate fit',
       };
     }
   }
@@ -388,8 +386,7 @@ function resolveCertifiedOffline(
         figures,
         n: typeof decomp.n === 'number' ? decomp.n : ds.rows.length,
         columns,
-        description:
-          'A descriptive association decomposition: the focal–outcome association attenuates from the unadjusted r to the adjusted r after holding the adjustor set constant, and the share is how much of the association the adjustors account for. Not mediation, a pathway, or a causal mechanism.',
+        description: 'Association decomposition',
       };
     }
   }
@@ -416,8 +413,7 @@ function resolveCertifiedOffline(
           { field: cat.outcome, role: 'outcome' },
           { field: cat.group, role: 'group' },
         ],
-        description:
-          'A between-group variance decomposition (one-way ANOVA R²): η² is the share of the outcome’s variance accounted for by the grouping. Descriptive — a variance-accounted-for fact, never a claim that the grouping causes the outcome.',
+        description: 'Variance share',
       };
     }
   }

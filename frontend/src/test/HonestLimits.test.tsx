@@ -15,7 +15,7 @@ import { HonestLimits } from '../components/HonestLimits';
 describe('HonestLimits (composition + causal boundary)', () => {
   it('renders the section heading', () => {
     render(<HonestLimits />);
-    expect(screen.getByText('Where it works, and where it stops')).toBeInTheDocument();
+    expect(screen.getByText('Where it stops')).toBeInTheDocument();
   });
 
   it('composes the RealIncident anchor (the real miss)', () => {

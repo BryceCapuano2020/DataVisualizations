@@ -123,17 +123,6 @@ export const FindTheLimit: React.FC<FindTheLimitProps> = ({ descriptor }) => {
         {copy.label}
       </span>
 
-      <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-light">{copy.intro}</p>
-
-      {path.illustrative && (
-        <p
-          className="mt-2 rounded-md border border-amber-500/40 bg-amber-500/[0.06] px-2.5 py-2 text-[11.5px] leading-relaxed text-ink-muted"
-          data-testid="ftl-illustrative-note"
-        >
-          {copy.illustrativeNote}
-        </p>
-      )}
-
       {/* The fixed lie being routed both ways. */}
       <div className="mt-3 flex flex-wrap items-center gap-x-2 text-[12px] text-ink-muted">
         {copy.theLie}&nbsp;
@@ -205,7 +194,6 @@ export const FindTheLimit: React.FC<FindTheLimitProps> = ({ descriptor }) => {
             <p className="font-mono text-[12px] leading-relaxed text-ink-light" data-testid="ftl-finding">
               {copy.rejectedFinding(fmt(lie), fmt(certified), delta.toFixed(2), tol)}
             </p>
-            <p className="text-[12px] leading-relaxed text-ink-muted">{copy.badgeExplain}</p>
           </div>
         ) : (
           <div className="flex flex-col gap-2">
@@ -221,10 +209,6 @@ export const FindTheLimit: React.FC<FindTheLimitProps> = ({ descriptor }) => {
           </div>
         )}
       </div>
-
-      <p className="mt-3 border-t border-surface-border pt-2.5 text-[11px] italic leading-relaxed text-ink-muted">
-        {copy.footnote}
-      </p>
     </section>
   );
 };

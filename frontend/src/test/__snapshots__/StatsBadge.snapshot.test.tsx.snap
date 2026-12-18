@@ -43,11 +43,6 @@ exports[`StatsBadge snapshots > categorical_decomposition 1`] = `
         </span>
       </span>
     </div>
-    <p
-      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
-    >
-      The share of the variance in women_parliament_share that has_legislated_quota accounts for — not a claim that the grouping causes it.
-    </p>
   </div>
 </div>
 `;
@@ -102,11 +97,6 @@ exports[`StatsBadge snapshots > concentration 1`] = `
         </span>
       </span>
     </div>
-    <p
-      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
-    >
-      A description of how unevenly co2_emissions is distributed — not a claim about why.
-    </p>
   </div>
 </div>
 `;
@@ -148,11 +138,6 @@ exports[`StatsBadge snapshots > correlation 1`] = `
         </span>
       </span>
     </div>
-    <p
-      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
-    >
-      An association, not proof of cause — the two measures move together, but this chart does not establish that one drives the other.
-    </p>
   </div>
 </div>
 `;
@@ -194,7 +179,7 @@ exports[`StatsBadge snapshots > correlation with ci and robustness 1`] = `
         </span>
       </span>
       <span
-        aria-label="95% confidence interval [0.41–0.78]"
+        aria-label="95% confidence interval [0.41 to 0.78]"
         class="text-[12px] text-ink-muted"
       >
         95% CI
@@ -202,11 +187,11 @@ exports[`StatsBadge snapshots > correlation with ci and robustness 1`] = `
         <span
           class="tabular-nums"
         >
-          [0.41–0.78]
+          [0.41 to 0.78]
         </span>
       </span>
       <span
-        aria-label="Leave-one-out range [0.55–0.68]"
+        aria-label="Leave-one-out range [0.55 to 0.68]"
         class="text-[12px] text-ink-muted"
       >
         Leave-one-out
@@ -214,15 +199,10 @@ exports[`StatsBadge snapshots > correlation with ci and robustness 1`] = `
         <span
           class="tabular-nums"
         >
-          [0.55–0.68]
+          [0.55 to 0.68]
         </span>
       </span>
     </div>
-    <p
-      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
-    >
-      An association, not proof of cause — the two measures move together, but this chart does not establish that one drives the other.
-    </p>
   </div>
 </div>
 `;
@@ -283,28 +263,23 @@ exports[`StatsBadge snapshots > decomposition 1`] = `
         99
         %
       </span>
-       of the
-       
-      co2_per_capita
-      –
-      life_expectancy
-       association is accounted for by
+       accounted for by
        
       <span
         class="text-ink"
       >
         gdp_per_capita
       </span>
-       (the association attenuates from r=
-      +0.72
-       to r=
-      +0.01
-       after adjusting for it).
-    </p>
-    <p
-      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
-    >
-      A descriptive decomposition of an observed association, not evidence of a causal mechanism — adjusting for these covariates shows how much of the association is statistically accounted for by them, not that they transmit an effect.
+       
+      <span
+        class="tabular-nums"
+      >
+        (r 
+        +0.72
+         to 
+        +0.01
+        )
+      </span>
     </p>
   </div>
 </div>
@@ -371,11 +346,6 @@ exports[`StatsBadge snapshots > historical_percentile 1`] = `
         </span>
       </span>
     </div>
-    <p
-      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
-    >
-      Where the observed value sits in its own history — descriptive, not a prediction.
-    </p>
   </div>
 </div>
 `;
@@ -425,11 +395,6 @@ exports[`StatsBadge snapshots > period_return 1`] = `
          periods
       </span>
     </div>
-    <p
-      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
-    >
-      A realized past move over a fixed window — descriptive, not a forecast.
-    </p>
   </div>
 </div>
 `;
@@ -558,11 +523,6 @@ exports[`StatsBadge snapshots > regression (multivariate) 1`] = `
         </span>
       </li>
     </ul>
-    <p
-      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
-    >
-      A model fit, not proof of cause — these predictors track the outcome together, but the fit does not establish that any one of them drives it.
-    </p>
   </div>
 </div>
 `;
@@ -660,21 +620,6 @@ exports[`StatsBadge snapshots > regression (within-entity) 1`] = `
         </span>
       </li>
     </ul>
-    <p
-      class="mt-2 text-[12.5px] leading-relaxed text-ink-muted"
-    >
-      <span
-        class="font-semibold text-ink-light"
-      >
-        Within-entity:
-      </span>
-       each variable is demeaned by its entity, so this is the over-time relationship inside entities (stable entity differences are held out) — it can differ from the cross-entity pattern.
-    </p>
-    <p
-      class="mt-2 text-[12px] italic leading-relaxed text-ink-muted"
-    >
-      A model fit, not proof of cause — these predictors track the outcome together, but the fit does not establish that any one of them drives it.
-    </p>
   </div>
 </div>
 `;

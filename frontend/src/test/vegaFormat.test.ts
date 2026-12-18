@@ -33,8 +33,8 @@ describe('vegaFormat — registered `dataviz` format function', () => {
   });
 
   it('a non-finite input renders the em-dash placeholder', () => {
-    expect(fn(NaN, { unitSpec: { kind: 'plain' } })).toBe('—');
-    expect(fn(undefined)).toBe('—');
+    expect(fn(NaN, { unitSpec: { kind: 'plain' } })).toBe('-');
+    expect(fn(undefined)).toBe('-');
   });
 });
 

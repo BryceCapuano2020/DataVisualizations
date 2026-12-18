@@ -93,9 +93,6 @@ export const StoryPage: React.FC = () => {
         <ArticleMasthead />
         <div className="py-24 text-center">
           <p className="font-display text-2xl font-semibold text-ink">{site.article.notFound.title}</p>
-          <p className="mx-auto mt-3 max-w-sm font-serif text-[15px] leading-relaxed text-ink-muted">
-            {error ?? site.article.notFound.body}
-          </p>
           <Link
             to="/"
             className="mt-6 inline-block kicker text-accent hover:text-accent-strong"

@@ -103,17 +103,16 @@ export function deriveRigor(stories: BakedStory[]): RigorStats {
 
 /** Whole-number percentage from a ratio (0 / total → "0%"). */
 const pct = (num: number, total: number): string =>
-  total === 0 ? '—' : `${Math.round((num / total) * 100)}%`;
+  total === 0 ? '-' : `${Math.round((num / total) * 100)}%`;
 
 /** A single measured metric: a big tabular-nums value over a labelled note. */
 const Metric: React.FC<{
   heading: string;
   value: string;
   sub: string;
-  note: string;
   tone: 'good' | 'rigor';
   testid: string;
-}> = ({ heading, value, sub, note, tone, testid }) => (
+}> = ({ heading, value, sub, tone, testid }) => (
   <div className="flex-1 rounded-md border border-surface-border bg-surface-card px-3.5 py-3" data-testid={testid}>
     <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
       {heading}
@@ -128,7 +127,6 @@ const Metric: React.FC<{
       </span>
       <span className="text-[11px] tabular-nums text-ink-muted">{sub}</span>
     </div>
-    <p className="mt-1.5 text-[11.5px] leading-relaxed text-ink-muted">{note}</p>
   </div>
 );
 
@@ -150,8 +148,6 @@ export const RigorPanel: React.FC = () => {
         {copy.label}
       </span>
 
-      <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-light">{copy.intro}</p>
-
       {/* The two measured numbers, side by side: catches (wow) + FP (rigor). */}
       <div className="mt-3.5 flex flex-col gap-2.5 sm:flex-row">
         <Metric
@@ -160,7 +156,6 @@ export const RigorPanel: React.FC = () => {
           heading={copy.catchRateHeading}
           value={copy.catchRateValue(stats.caught, stats.catchTotal)}
           sub={copy.catchRatePct(pct(stats.caught, stats.catchTotal))}
-          note={copy.catchRateNote}
         />
         <Metric
           testid="rigor-fp-rate"
@@ -168,7 +163,6 @@ export const RigorPanel: React.FC = () => {
           heading={copy.fpRateHeading}
           value={copy.fpRateValue(stats.falsePositives, stats.cleanTotal)}
           sub={copy.fpRatePct(pct(stats.falsePositives, stats.cleanTotal))}
-          note={copy.fpRateNote(stats.cleanTotal)}
         />
       </div>
 
@@ -178,7 +172,6 @@ export const RigorPanel: React.FC = () => {
           <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
             {copy.boundariesHeading}
           </span>
-          <p className="mt-1.5 text-[12px] leading-relaxed text-ink-muted">{copy.boundariesIntro}</p>
           <ul className="mt-2 flex flex-col gap-1.5">
             {stats.boundaries.map((b) => (
               <li
@@ -187,17 +180,12 @@ export const RigorPanel: React.FC = () => {
                 data-testid={`rigor-boundary-${b.mode}`}
               >
                 <span aria-hidden className="mt-1 inline-block h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/70" />
-                <span>{copy.boundaryLabels[b.mode] ?? b.label}</span>
+                <span>{copy.boundaryLabels[b.mode] ?? b.mode}</span>
               </li>
             ))}
           </ul>
-          <p className="mt-2 text-[11px] italic leading-relaxed text-ink-muted">{copy.boundariesTie}</p>
         </div>
       )}
-
-      <p className="mt-3 border-t border-surface-border pt-2.5 text-[11px] italic leading-relaxed text-ink-muted">
-        {copy.footnote(stats.storyCount)}
-      </p>
     </section>
   );
 };

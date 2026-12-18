@@ -9,10 +9,9 @@ import { StakesPullQuote } from '../components/StakesPullQuote';
 import { site } from '../content/site';
 
 describe('StakesPullQuote', () => {
-  it('renders the fabricated pull-quote and the frame line', () => {
+  it('renders the fabricated pull-quote', () => {
     render(<StakesPullQuote />);
     expect(screen.getByText(new RegExp(site.stakes.quote))).toBeInTheDocument();
-    expect(screen.getByText(site.stakes.frame)).toBeInTheDocument();
   });
 
   it('renders the CTA pointing at Act 2', () => {
