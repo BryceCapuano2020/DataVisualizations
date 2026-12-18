@@ -65,9 +65,8 @@ export const ReceiptNumber: React.FC<{
 };
 
 /** A column header chip + tagline, shared by both newsroom columns. */
-const ColumnHead: React.FC<{ label: string; tagline: string; muted?: boolean }> = ({
+const ColumnHead: React.FC<{ label: string; muted?: boolean }> = ({
   label,
-  tagline,
   muted = false,
 }) => (
   <div className="flex flex-col gap-1.5">
@@ -77,9 +76,6 @@ const ColumnHead: React.FC<{ label: string; tagline: string; muted?: boolean }> 
       }`}
     >
       {label}
-    </span>
-    <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
-      {tagline}
     </span>
   </div>
 );
@@ -105,8 +101,6 @@ export const SpotTheLie: React.FC<{ embedded?: boolean }> = ({ embedded = false 
   const band = descriptor.tolerance;
   const reproduces = recomputed !== null && Math.abs(fabricated - recomputed) <= band;
   const delta = recomputed !== null ? Math.abs(fabricated - recomputed) : null;
-  // The shipped-row count, woven into the reveal so the catch names its real sample size.
-  const rowCount = descriptor.dataset.rows.length.toLocaleString('en-US');
 
   return (
     <div className={embedded ? '' : 'border-y border-surface-border bg-surface-card/30 py-12 sm:py-16'}>
@@ -114,22 +108,18 @@ export const SpotTheLie: React.FC<{ embedded?: boolean }> = ({ embedded = false 
       {!embedded && (
         <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-accent">{copy.label}</p>
       )}
-      <p className={`max-w-3xl font-serif text-[1.0rem] leading-relaxed text-ink-light sm:text-[1.075rem] ${embedded ? '' : 'mt-2'}`}>
-        {copy.prompt}
-      </p>
 
       {/* The two newsrooms, side by side (stack on mobile). */}
       <div className="mt-7 grid gap-5 lg:grid-cols-2 lg:items-stretch">
         {/* LEFT — Generic AI: fluent, confident, the fabricated −0.80 as ordinary prose. */}
         <div className="flex flex-col gap-3 rounded-lg border border-surface-border bg-surface-inset/60 p-5 opacity-90">
-          <ColumnHead label={copy.genericLabel} tagline={copy.genericTagline} muted />
+          <ColumnHead label={copy.genericLabel} muted />
           <p className="font-serif text-[15px] leading-relaxed text-ink-muted">{copy.genericProse}</p>
-          <p className="mt-auto text-[11px] italic leading-relaxed text-ink-muted">{copy.genericFootnote}</p>
         </div>
 
         {/* RIGHT — Throughline: same finding, the correlation is a flagged receipt. */}
         <div className="flex flex-col gap-3 rounded-lg border border-accent/30 bg-surface-card p-5">
-          <ColumnHead label={copy.throughlineLabel} tagline={copy.throughlineTagline} />
+          <ColumnHead label={copy.throughlineLabel} />
           <p className="font-serif text-[15px] leading-relaxed text-ink-light">
             {copy.throughlineProse}{' '}
             <span className="whitespace-nowrap">
@@ -138,11 +128,10 @@ export const SpotTheLie: React.FC<{ embedded?: boolean }> = ({ embedded = false 
                 value={descriptor.format(fabricated)}
                 flagged
                 onClick={() => setChecked(true)}
-                ariaLabel={copy.suspectHint}
+                ariaLabel={copy.suspectAria}
               />
             </span>
           </p>
-          <p className="text-[11px] leading-relaxed text-ink-muted">{copy.suspectHint}</p>
 
           {/* THE CTA — recomputes live in the browser and stamps the verdict. */}
           {!checked && (
@@ -169,9 +158,7 @@ export const SpotTheLie: React.FC<{ embedded?: boolean }> = ({ embedded = false 
                   >
                     {copy.reproduced}
                   </span>
-                  <p className="text-[12.5px] leading-relaxed text-ink-light">
-                    {copy.revealReproduced(descriptor.format(recomputed))}
-                  </p>
+                  <p className="text-[12.5px] leading-relaxed text-ink-light">{copy.revealReproduced}</p>
                 </>
               ) : (
                 <>
@@ -186,7 +173,6 @@ export const SpotTheLie: React.FC<{ embedded?: boolean }> = ({ embedded = false 
                       descriptor.format(fabricated),
                       descriptor.format(recomputed),
                       delta.toFixed(2),
-                      rowCount,
                     )}
                   </p>
                 </>
@@ -198,7 +184,6 @@ export const SpotTheLie: React.FC<{ embedded?: boolean }> = ({ embedded = false 
                   value={<span data-testid="spot-recomputed">{descriptor.format(recomputed)}</span>}
                 />
               </p>
-              <p className="text-[11px] italic leading-relaxed text-ink-muted">{copy.recomputedNote}</p>
             </div>
           )}
         </div>

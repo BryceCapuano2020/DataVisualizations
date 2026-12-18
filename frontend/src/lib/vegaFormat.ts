@@ -29,7 +29,7 @@ export function registerVegaFormat(): void {
   registered = true;
   expressionFunction(DATAVIZ_FORMAT_TYPE, (datum: unknown, params?: FormatOptions) => {
     const n = Number(datum);
-    if (!Number.isFinite(n)) return '—';
+    if (!Number.isFinite(n)) return '-';
     return formatValue(n, params ?? {});
   });
 }

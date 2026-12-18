@@ -28,9 +28,6 @@ export const StoryHandoff: React.FC<{ embedded?: boolean }> = ({ embedded = fals
       >
         {copy.title}
       </h2>
-      <p className="mt-5 font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-[1.15rem]">
-        {copy.body}
-      </p>
       {/* The terminal CTA lives only on the standalone page; the modal footer owns it embedded. */}
       {!embedded && (
         <Link

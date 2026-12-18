@@ -47,7 +47,7 @@ describe('ChartErrorBoundary', () => {
       </ChartErrorBoundary>,
     );
     expect(screen.getByRole('alert')).toBeInTheDocument();
-    expect(screen.getByText("This chart couldn't be rendered.")).toBeInTheDocument();
+    expect(screen.getByText("Chart unavailable.")).toBeInTheDocument();
   });
 
   it('shows the visual id in the fallback', () => {
@@ -73,7 +73,7 @@ describe('ChartErrorBoundary', () => {
 
     // Fallback for the broken chart.
     expect(screen.getByRole('alert')).toBeInTheDocument();
-    expect(screen.getByText("This chart couldn't be rendered.")).toBeInTheDocument();
+    expect(screen.getByText("Chart unavailable.")).toBeInTheDocument();
 
     // Sibling good chart still present.
     expect(screen.getByTestId('good-chart')).toBeInTheDocument();

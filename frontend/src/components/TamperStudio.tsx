@@ -141,9 +141,6 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
   // Presets: "inflate" pushes toward the slider's far edge in the certified value's direction;
   // "flip" mirrors about zero (clamped). Both meaningful across devices.
   const inflateTo = certified >= 0 ? max - step : min + step;
-  const fmtTol = descriptor.relativeTolerance
-    ? `${descriptor.tolerance.toFixed(2)}·max(1,|claim|)`
-    : descriptor.tolerance.toFixed(2);
   const fmtTolShort = descriptor.tolerance.toFixed(2);
 
   return (
@@ -168,8 +165,6 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
           </span>
         )}
       </div>
-
-      <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-light">{deviceCopy.intro}</p>
 
       {/* The device's visual: correlation gets a fixed scatter + swinging line; the other
           CHEAP devices get a claimed-vs-recomputed value bar. */}
@@ -267,9 +262,7 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
             >
               {copy.certified}
             </span>
-            <span className="text-[12.5px] leading-relaxed text-ink-muted">
-              {copy.certifiedBody(fmtTol)}
-            </span>
+            <span className="text-[12.5px] leading-relaxed text-ink-muted">{copy.certifiedBody}</span>
           </div>
         ) : (
           <div className="flex flex-col gap-2">
@@ -284,7 +277,6 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
                 <span
                   className="inline-flex items-center gap-1 rounded-full bg-red-600/10 px-2 py-0.5 text-[11.5px] font-bold tabular-nums text-red-600"
                   data-testid="caught-in"
-                  title={copy.caughtInNote}
                 >
                   {copy.caughtIn(fmtCaught(caughtMs))}
                 </span>
@@ -296,11 +288,6 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
             >
               {copy.rejectedPlain(fmt(claimed), fmt(certified), delta.toFixed(2))}
             </p>
-            {caughtMs !== null && (
-              <p className="text-[11px] italic leading-relaxed text-ink-muted">
-                {copy.caughtInNote}.
-              </p>
-            )}
             <ExactValue summary={copy.exactMathLabel}>
               <p data-testid="rejected-finding">
                 {deviceCopy.rejectedFinding(fmt(claimed), fmt(certified), delta.toFixed(2), fmtTolShort)}
@@ -316,10 +303,6 @@ const TamperStudioInner: React.FC<{ descriptor: LiveDescriptor }> = ({ descripto
           </div>
         )}
       </div>
-
-      <p className="mt-3 border-t border-surface-border pt-2.5 text-[11px] italic leading-relaxed text-ink-muted">
-        {descriptor.device === 'correlation' ? copy.subsetNote : copy.subsetNoteGeneric}
-      </p>
     </section>
   );
 };
@@ -401,9 +384,7 @@ const CorrelationScatter: React.FC<{
           ))}
         </svg>
       </div>
-      <p className="mt-1.5 text-[11px] italic leading-relaxed text-ink-muted">
-        <span className="not-italic text-ink-light">{copy.claimedLineLabel}.</span> {copy.fixedNote}
-      </p>
+      <p className="mt-1.5 text-[11px] text-ink-light">{copy.claimedLineLabel}</p>
     </>
   );
 };
@@ -442,9 +423,6 @@ const ValueBar: React.FC<{
           testid="value-bar-claimed"
         />
       </div>
-      <p className="mt-2 text-[11px] italic leading-relaxed text-ink-muted">
-        {site.tamperStudio.fixedNoteGeneric}
-      </p>
     </div>
   );
 };

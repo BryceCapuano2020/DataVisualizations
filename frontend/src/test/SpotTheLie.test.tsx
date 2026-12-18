@@ -39,7 +39,7 @@ describe('SpotTheLie', () => {
     // The Generic AI column states −0.80 as ordinary prose text.
     expect(screen.getByText(/correlation of −0\.80/)).toBeInTheDocument();
     // The Throughline suspect is an interactive (button) receipt carrying the same claimed value.
-    const suspect = screen.getByRole('button', { name: /tap the flagged figure/i });
+    const suspect = screen.getByRole('button', { name: /check the flagged number/i });
     expect(suspect.tagName).toBe('BUTTON');
     expect(suspect).toHaveTextContent('−0.80');
   });
@@ -62,6 +62,6 @@ describe('SpotTheLie', () => {
     expect(screen.getByTestId('spot-recomputed')).toHaveTextContent(expectedValue);
 
     // The reveal carries the REAL computed gap.
-    expect(screen.getByTestId('spot-reveal')).toHaveTextContent(`off by ${expectedDelta}`);
+    expect(screen.getByTestId('spot-reveal')).toHaveTextContent(`Off by ${expectedDelta}`);
   });
 });

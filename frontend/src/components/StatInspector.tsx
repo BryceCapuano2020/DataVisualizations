@@ -64,7 +64,7 @@ export const RobustnessLine: React.FC<{ robustness?: Robustness; fmt: (n: number
     <span className="text-[12px] text-ink-muted" aria-label={site.statsBadges.robustness.ariaLabel(range)}>
       {site.statsBadges.robustness.prefix} <span className="tabular-nums">{range}</span>
       {fragile && (
-        <span className="italic"> · {site.statsBadges.robustness.signFragile}</span>
+        <span className="italic"> {site.statsBadges.robustness.signFragile}</span>
       )}
     </span>
   );
@@ -118,7 +118,7 @@ export const DropOutlierControl: React.FC<{ robustness?: Robustness; fmt: (n: nu
         <span>
           {dropped === null ? copy.fullSample : copy.dropped(dropped + 1)}&nbsp;=&nbsp;
           <span className="font-semibold tabular-nums text-ink" data-testid="drop-outlier-value">
-            {typeof current === 'number' ? fmt(current) : '—'}
+            {typeof current === 'number' ? fmt(current) : '-'}
           </span>
         </span>
         <span className="ml-auto inline-flex items-center gap-1">
@@ -180,9 +180,6 @@ export const DropOutlierControl: React.FC<{ robustness?: Robustness; fmt: (n: nu
           );
         })}
       </div>
-      <p className="mt-1.5 italic leading-relaxed">
-        {copy.methodLabel} (<Term name="leave_one_out">leave-one-out</Term>). {copy.note}
-      </p>
     </div>
   );
 };
@@ -245,7 +242,7 @@ export const ControlSwapControl: React.FC<{ swap?: ControlSwap; fmt: (n: number)
             <span className="italic" data-testid="control-swap-share">({copy.accountsFor(pctOf(share))})</span>
           ) : (
             <span className="italic" data-testid="control-swap-suppression">
-              ({copy.strengthens} — <Term name="suppression">suppression</Term>)
+              ({copy.strengthens}, <Term name="suppression">suppression</Term>)
             </span>
           )
         )}
@@ -257,9 +254,6 @@ export const ControlSwapControl: React.FC<{ swap?: ControlSwap; fmt: (n: number)
       {Array.isArray(swap.base_adjustors) && swap.base_adjustors.length > 0 && (
         <p className="mt-1.5">{copy.baseAdjustors(swap.base_adjustors.join(', '))}</p>
       )}
-      <p className="mt-1.5 italic leading-relaxed">
-        {copy.methodLabel} <Term name="control_swap">control for</Term>. {copy.note}
-      </p>
     </div>
   );
 };
@@ -314,7 +308,6 @@ export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[
     ? descriptor.tolerance * Math.max(1, Math.abs(certified))
     : descriptor.tolerance;
   const reproduces = Math.abs(recomputed - certified) <= band;
-  const tolLabel = descriptor.tolerance.toFixed(2);
 
   return (
     <div className="mt-2.5 border-t border-surface-border pt-2.5">
@@ -332,7 +325,6 @@ export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[
 
       {open && (
         <div className="mt-2 text-[12px] leading-relaxed text-ink-muted" data-testid="recompute-proof">
-          <p className="italic">{copy.intro}</p>
 
           {descriptor.device === 'correlation' ? (
             <CorrelationWork descriptor={descriptor} />
@@ -352,9 +344,7 @@ export const RecomputeProof: React.FC<{ stats?: VisualStats; datasets?: Dataset[
               >
                 {copy.reproduces}
               </span>
-              <span className="text-ink-muted">
-                {copy.reproducesBody(descriptor.valueLabel, descriptor.format(certified), tolLabel)}
-              </span>
+              <span className="text-ink-muted">{copy.reproducesBody}</span>
             </div>
           )}
         </div>
@@ -468,7 +458,7 @@ const GenericWork: React.FC<{
   const cell = (v: unknown): string => {
     const n = num(v);
     if (n !== null) return fmt2(n);
-    return v === undefined || v === null ? '—' : String(v);
+    return v === undefined || v === null ? '-' : String(v);
   };
 
   return (
@@ -580,7 +570,6 @@ export const CertifiedOfflineProof: React.FC<{
               {copy.readOnlyBadge}
             </span>
           </div>
-          <p className="mt-1.5 italic">{copy.intro}</p>
 
           {/* Certified figures (read-only). */}
           <div className="mt-2.5">
@@ -608,11 +597,8 @@ export const CertifiedOfflineProof: React.FC<{
           {/* Columns used + a capped sample of the shipped rows. */}
           <CertifiedRows descriptor={desc} />
 
-          <p className="mt-2.5 border-t border-surface-border pt-2 italic leading-relaxed">
+          <p className="mt-2.5 border-t border-surface-border pt-2 text-ink-light">
             {desc.description}
-          </p>
-          <p className="mt-1.5 text-[11px] italic leading-relaxed text-ink-muted">
-            {copy.readOnlyNote}
           </p>
 
           {rejection && <BakedRejectionReplay rejection={rejection} />}
@@ -637,7 +623,7 @@ const CertifiedRows: React.FC<{ descriptor: CertifiedOfflineDescriptor }> = ({ d
   const cell = (v: unknown): string => {
     const n = num(v);
     if (n !== null) return fmt2(n);
-    return v === undefined || v === null ? '—' : String(v);
+    return v === undefined || v === null ? '-' : String(v);
   };
 
   return (
@@ -711,7 +697,6 @@ const BakedRejectionReplay: React.FC<{ rejection: BakedRejection }> = ({ rejecti
           {f.message}
         </p>
       ))}
-      <p className="mt-1.5 text-[11px] italic text-ink-muted">{copy.recordedNote}</p>
     </div>
   );
 };

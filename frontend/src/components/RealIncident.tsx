@@ -55,8 +55,6 @@ export const RealIncident: React.FC = () => {
         {copy.label}
       </span>
 
-      <p className="mt-2.5 text-[12.5px] leading-relaxed text-ink-light">{copy.intro}</p>
-
       {/* The fixed receipt: claimed vs. real, with the commit reference. */}
       <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-2 rounded-md border border-surface-border bg-surface-card px-3.5 py-3">
         <Figure label={copy.claimedLabel} value={copy.claimedValue} tone="claim" />
@@ -72,10 +70,6 @@ export const RealIncident: React.FC = () => {
       </div>
 
       <p className="mt-3 text-[12px] leading-relaxed text-ink-muted">{copy.body}</p>
-
-      <p className="mt-2.5 border-t border-surface-border pt-2.5 text-[11px] italic leading-relaxed text-ink-muted">
-        {copy.lesson}
-      </p>
     </section>
   );
 };

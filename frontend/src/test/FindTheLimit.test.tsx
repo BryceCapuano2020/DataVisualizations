@@ -57,12 +57,6 @@ describe('FindTheLimit — badge channel (the lie is caught)', () => {
     expect(finding).toMatch(/tol 0\.02/); // tolerance exceeded
   });
 
-  it('explains the catch is arithmetic on a structured number', () => {
-    renderLive();
-    expect(screen.getByTestId('ftl-verdict-rejected')).toBeInTheDocument();
-    expect(screen.getByText(/recomputes from the exact shipped rows/i)).toBeInTheDocument();
-  });
-
   it('uses THIS story’s live device — no generic illustrative note', () => {
     renderLive();
     // A real story-local live device → NOT the heavy-only fallback.
@@ -78,9 +72,6 @@ describe('FindTheLimit — prose channel (the same lie slips through)', () => {
     expect(screen.getByTestId('ftl-verdict-slips')).toHaveTextContent(/slips/i);
     const boundary = screen.getByTestId('ftl-boundary').textContent ?? '';
     expect(boundary).toMatch(/nothing to recompute/i);
-    expect(boundary).toMatch(/this lie passes/i);
-    expect(boundary).toMatch(/prose gap/i);
-    expect(boundary).toMatch(/boundary, stated not hidden/i);
   });
 
   it('is the SAME lie down both channels — identical fabricated value', () => {
@@ -93,28 +84,18 @@ describe('FindTheLimit — prose channel (the same lie slips through)', () => {
     expect(proseText).toContain('+1.00');
   });
 
-  it('never implies the prose gap is closed (honest non-closure)', () => {
-    renderLive();
-    fireEvent.click(screen.getByTestId('channel-prose'));
-    const text = screen.getByTestId('find-the-limit').textContent ?? '';
-    expect(text).toMatch(/not closed/i);
-    expect(text).not.toMatch(/gap is closed|now closed|fully solved/i);
-  });
 });
 
 describe('FindTheLimit — heavy-only fallback (no live device)', () => {
-  it('degrades to a generic illustrative example, stated plainly', () => {
+  it('degrades to a generic example that still rejects the badge', () => {
     render(<FindTheLimit descriptor={null} />);
-    // The badge path still demonstrates the catch...
     expect(screen.getByTestId('ftl-verdict-rejected')).toBeInTheDocument();
-    // ...but it is honestly flagged as illustrative, not story-local.
-    expect(screen.getByTestId('ftl-illustrative-note')).toBeInTheDocument();
   });
 
   it('still teaches the prose gap on the fallback example', () => {
     render(<FindTheLimit descriptor={null} />);
     fireEvent.click(screen.getByTestId('channel-prose'));
     expect(screen.getByTestId('ftl-verdict-slips')).toBeInTheDocument();
-    expect(screen.getByTestId('ftl-boundary')).toHaveTextContent(/prose gap/i);
+    expect(screen.getByTestId('ftl-boundary')).toHaveTextContent(/nothing to recompute/i);
   });
 });

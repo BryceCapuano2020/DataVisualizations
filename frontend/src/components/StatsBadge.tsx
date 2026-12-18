@@ -170,13 +170,6 @@ const RegressionBadge: React.FC<{
           })}
         </ul>
       )}
-      {model.within && (
-        <p className="mt-2 text-[12.5px] leading-relaxed text-ink-muted">
-          <span className="font-semibold text-ink-light">Within-entity:</span> each variable is
-          demeaned by its entity, so this is the over-time relationship inside entities (stable
-          entity differences are held out) — it can differ from the cross-entity pattern.
-        </p>
-      )}
       <ControlSwapControl swap={stats.control_swap} fmt={fmtR} />
       <DropOutlierControl robustness={stats.robustness} fmt={(n) => fmt(n)} />
       {enabled && (
@@ -187,9 +180,6 @@ const RegressionBadge: React.FC<{
           visualId={visualId}
         />
       )}
-      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        {site.statsBadges.regression.disclaimer}
-      </p>
     </div>
   );
 };
@@ -241,10 +231,11 @@ const DecompositionBadge: React.FC<{
         <RobustnessLine robustness={stats.robustness} fmt={fmtR} />
       </div>
       <p className="mt-2.5 text-[13px] leading-relaxed text-ink-light">
-        <span className="font-semibold tabular-nums text-ink">{sharePct}%</span> of the{' '}
-        {decomp.focal.name}–{decomp.outcome} association is accounted for by{' '}
-        <span className="text-ink">{adjustorNames}</span> (the association attenuates from r=
-        {fmtR(decomp.total_r)} to r={fmtR(decomp.adjusted_r)} after adjusting for it).
+        <span className="font-semibold tabular-nums text-ink">{sharePct}%</span> accounted for by{' '}
+        <span className="text-ink">{adjustorNames}</span>{' '}
+        <span className="tabular-nums">
+          (r {fmtR(decomp.total_r)} to {fmtR(decomp.adjusted_r)})
+        </span>
       </p>
       <ControlSwapControl swap={stats.control_swap} fmt={fmtR} />
       <DropOutlierControl robustness={stats.robustness} fmt={fmtR} />
@@ -256,9 +247,6 @@ const DecompositionBadge: React.FC<{
           visualId={visualId}
         />
       )}
-      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        {site.statsBadges.decomposition.disclaimer}
-      </p>
     </div>
   );
 };
@@ -306,9 +294,6 @@ const ConcentrationBadge: React.FC<{
       </div>
       <DropOutlierControl robustness={stats.robustness} fmt={(g) => g.toFixed(2)} />
       {enabled && <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />}
-      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        {site.statsBadges.concentration.disclaimer(conc.value_column)}
-      </p>
     </div>
   );
 };
@@ -358,9 +343,6 @@ const CategoricalDecompositionBadge: React.FC<{
           visualId={visualId}
         />
       )}
-      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        {site.statsBadges.categorical.disclaimer(cat.outcome, cat.group)}
-      </p>
     </div>
   );
 };
@@ -405,9 +387,6 @@ const PeriodReturnBadge: React.FC<{
         )}
       </div>
       {enabled && <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />}
-      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        {site.statsBadges.periodReturn.disclaimer}
-      </p>
     </div>
   );
 };
@@ -480,9 +459,6 @@ const HistoricalPercentileBadge: React.FC<{
         )}
       </div>
       {enabled && <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />}
-      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        {site.statsBadges.historicalPercentile.disclaimer}
-      </p>
     </div>
   );
 };
@@ -602,9 +578,6 @@ export const StatsBadge: React.FC<StatsBadgeProps> = ({ stats, datasets, slug, v
       </div>
       <DropOutlierControl robustness={stats.robustness} fmt={fmt} />
       {enabled && <RecomputeProof stats={stats} datasets={datasets ?? FALLBACK_DATASETS} />}
-      <p className="mt-2 text-[12px] italic leading-relaxed text-ink-muted">
-        {site.statsBadges.correlation.disclaimer}
-      </p>
     </div>
   );
 };

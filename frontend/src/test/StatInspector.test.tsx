@@ -61,7 +61,7 @@ describe('moved certified-value presenters', () => {
     const spanHas = (substr: string) => (_c: string, el: Element | null) =>
       el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
     expect(screen.getByText(spanHas('95% CI'))).toBeInTheDocument();
-    expect(screen.getByText('[0.41–0.78]')).toBeInTheDocument();
+    expect(screen.getByText('[0.41 to 0.78]')).toBeInTheDocument();
   });
 
   it('RobustnessLine still renders its leave-one-out range', () => {
@@ -81,6 +81,6 @@ describe('moved certified-value presenters', () => {
     const spanHas = (substr: string) => (_c: string, el: Element | null) =>
       el?.tagName === 'SPAN' && (el.textContent ?? '').includes(substr);
     expect(screen.getByText(spanHas('Leave-one-out'))).toBeInTheDocument();
-    expect(screen.getByText('[0.55–0.68]')).toBeInTheDocument();
+    expect(screen.getByText('[0.55 to 0.68]')).toBeInTheDocument();
   });
 });

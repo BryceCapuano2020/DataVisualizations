@@ -147,9 +147,6 @@ export const IndustryForecasterStoryRenderer: React.FC<StoryRendererProps> = ({
               {site.industryForecaster.forwardClaims}
             </h2>
           </div>
-          <p className="mb-5 font-serif text-sm italic leading-relaxed text-ink-muted">
-            {site.industryForecaster.forwardClaimsNote}
-          </p>
           <ul className="space-y-4">
             {forwardClaims.map((fc, i) => {
               const hasSource = typeof fc.source === 'string' && fc.source.trim().length > 0;
@@ -217,9 +214,6 @@ export const IndustryForecasterStoryRenderer: React.FC<StoryRendererProps> = ({
               {site.industryForecaster.whatToWatch}
             </h2>
           </div>
-          <p className="mb-4 font-serif text-sm italic leading-relaxed text-ink-muted">
-            {site.industryForecaster.watchNote}
-          </p>
           <ul className="list-disc space-y-1.5 pl-5 font-serif text-sm leading-relaxed text-ink-light">
             {watchItems.map((item, i) => (
               <li key={i}>{item}</li>

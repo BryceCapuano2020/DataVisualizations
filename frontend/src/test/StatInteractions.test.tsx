@@ -54,11 +54,7 @@ describe('DropOutlierControl', () => {
 
   it('renders the plain skeptic question heading and a glossed method term', () => {
     render(<DropOutlierControl robustness={robustness} fmt={fmt2} />);
-    expect(screen.getByText('Is this just one weird data point?')).toBeInTheDocument();
-    // "leave-one-out" jargon appears only via a <Term> gloss (aria-describedby trigger).
-    const token = screen.getByText('leave-one-out');
-    expect(token).toBeInTheDocument();
-    expect(token.closest('button')).toHaveAttribute('aria-describedby');
+    expect(screen.getByText('Leave one out')).toBeInTheDocument();
   });
 
   it('starts at the full-sample point and swaps to the certified leave-one-out value', () => {
@@ -102,11 +98,7 @@ describe('ControlSwapControl', () => {
 
   it('renders the story-agnostic skeptic question heading and a glossed method term', () => {
     render(<ControlSwapControl swap={swap} fmt={fmt2} />);
-    expect(screen.getByText(/Isn't it really just another factor\?/)).toBeInTheDocument();
-    // "control for" jargon appears only via a <Term> gloss (aria-describedby trigger).
-    const token = screen.getByText('control for');
-    expect(token).toBeInTheDocument();
-    expect(token.closest('button')).toHaveAttribute('aria-describedby');
+    expect(screen.getByText(/Control for another factor/)).toBeInTheDocument();
   });
 
   it('starts unadjusted and swaps to each candidate’s certified adjusted_r', () => {

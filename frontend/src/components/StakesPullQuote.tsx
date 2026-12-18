@@ -44,15 +44,7 @@ export const StakesPullQuote: React.FC<{ embedded?: boolean }> = ({ embedded = f
           {copy.quote}
           <span aria-hidden className="text-accent/50">”</span>
         </p>
-        <footer className="mt-5 font-serif text-[14px] italic leading-relaxed text-ink-muted sm:text-[15px]">
-          {copy.attribution}
-        </footer>
       </blockquote>
-
-      {/* The frame line — the invitation to check it. */}
-      <p className="mt-8 max-w-2xl font-serif text-[1.05rem] leading-relaxed text-ink-light sm:text-[1.15rem]">
-        {copy.frame}
-      </p>
 
       {/* The scroll-to CTA exists only on the standalone page; in the modal Next replaces it. */}
       {!embedded && (
@@ -65,10 +57,6 @@ export const StakesPullQuote: React.FC<{ embedded?: boolean }> = ({ embedded = f
           {copy.cta}
         </a>
       )}
-
-      <p className={`max-w-2xl text-[11px] italic leading-relaxed text-ink-muted ${embedded ? 'mt-8' : 'mt-6'}`}>
-        {copy.note}
-      </p>
     </>
   );
 

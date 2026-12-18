@@ -49,7 +49,6 @@ export const HonestLimits: React.FC = () => {
         <h2 className="mt-2.5 font-display text-[20px] font-semibold leading-tight text-ink">
           {copy.heading}
         </h2>
-        <p className="mt-2 text-[12.5px] leading-relaxed text-ink-light">{copy.intro}</p>
       </div>
 
       {/* The real miss — mounted unchanged. */}

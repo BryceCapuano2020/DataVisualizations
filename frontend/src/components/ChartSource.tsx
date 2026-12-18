@@ -222,7 +222,7 @@ export const ChartSource: React.FC<ChartSourceProps> = (props) => {
                       </a>
                       <span className="text-ink-muted/70"> · {a.license} · retrieved {formatDate(a.retrieved_at)}</span>
                       {a.methodology_note && (
-                        <span className="text-ink-muted/70"> — {a.methodology_note}</span>
+                        <span className="text-ink-muted/70"> {a.methodology_note}</span>
                       )}
                     </li>
                   ))}
@@ -267,7 +267,7 @@ export const ChartSource: React.FC<ChartSourceProps> = (props) => {
                         key={c.name}
                         className="border-b border-surface-border/60 px-3 py-1.5 text-ink-muted whitespace-nowrap"
                       >
-                        {row[c.name] === null || row[c.name] === undefined ? '—' : String(row[c.name])}
+                        {row[c.name] === null || row[c.name] === undefined ? '-' : String(row[c.name])}
                       </td>
                     ))}
                   </tr>
@@ -276,11 +276,7 @@ export const ChartSource: React.FC<ChartSourceProps> = (props) => {
             </table>
           </div>
           <p className="text-[11px] text-ink-muted/70">
-            {site.provenance.auditNote(
-              `${nRows.toLocaleString()} ${nRows === 1 ? 'row' : 'rows'}`,
-              roots.length > 0,
-            )}{' '}
-            {site.provenance.recomputedNote}
+            {`${nRows.toLocaleString()} ${nRows === 1 ? 'row' : 'rows'}`}
           </p>
         </div>
       )}
@@ -330,7 +326,6 @@ export const ChainOfCustody: React.FC<{
     <>
       {headline && (
         <div className="mt-4 flex flex-wrap items-center gap-2 text-[12px] text-ink-muted">
-          <span>{site.provenance.followThisNumber}</span>
           <ReceiptNumber
             value={`${headline.label} = ${headline.value}`}
             ariaLabel={site.provenance.followAria}

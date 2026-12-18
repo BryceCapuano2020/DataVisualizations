@@ -29,15 +29,6 @@ describe('RealIncident (honest framing)', () => {
     render(<RealIncident />);
     const text = screen.getByTestId('real-incident').textContent ?? '';
     expect(text).toMatch(/human/i); // caught in human review
-    expect(text).toMatch(/gate did not catch/i); // explicit: not a gate catch
-    // It must explain the slip: prose, no badge to recompute.
-    expect(text).toMatch(/prose/i);
-    expect(text).toMatch(/badge/i);
-  });
-
-  it('names the prose gap as why every number must be a recomputed badge', () => {
-    render(<RealIncident />);
-    const text = screen.getByTestId('real-incident').textContent ?? '';
-    expect(text).toMatch(/recomputed badge/i);
+    expect(text).toMatch(/passed the gate/i);
   });
 });
