@@ -253,9 +253,6 @@ export const VerificationHero: React.FC<{
                   <span className="inline-flex items-center rounded-full bg-surface-inset px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.16em] text-ink-muted">
                     {copy.demo.aiLabel}
                   </span>
-                  <span className="text-[11px] uppercase tracking-[0.14em] text-ink-muted">
-                    {interactive ? copy.demo.claimLabel : ''}
-                  </span>
                 </div>
                 <p className="mt-2 font-serif text-[15px] leading-snug text-ink-light">
                   {interactive ? (
